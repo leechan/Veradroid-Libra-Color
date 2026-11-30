@@ -322,11 +322,7 @@ public class WifiActivity extends Activity {
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setStroke(2, Color.BLACK);
-        bg.setCornerRadius(dp(4));
-        box.setBackground(bg);
+        box.setBackground(Ui.dialogBg(this));
         box.setPadding(dp(18), dp(12), dp(18), dp(14));
 
         LinearLayout head = new LinearLayout(this);
@@ -396,7 +392,7 @@ public class WifiActivity extends Activity {
 
         int sig = 0;
         try { sig = Integer.parseInt(f[2]); } catch (NumberFormatException ignored) { }
-        r.addView(new SignalBars(this, Math.max(1, Math.min(5, sig))), new LinearLayout.LayoutParams(dp(42), dp(26)));
+        r.addView(new SignalBars(this, Math.max(1, Math.min(5, sig))), new LinearLayout.LayoutParams(dp(18), dp(20)));
 
         if (!on) {
             r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {

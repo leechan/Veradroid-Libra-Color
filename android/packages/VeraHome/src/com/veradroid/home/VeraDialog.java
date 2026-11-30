@@ -51,16 +51,8 @@ final class VeraDialog {
             LinearLayout box = new LinearLayout(a);
             box.setOrientation(LinearLayout.VERTICAL);
             box.setPadding(dp(20), dp(14), dp(20), dp(12));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.WHITE);
-            bg.setStroke(2, Color.BLACK);
-            bg.setCornerRadius(dp(4));
-            box.setBackground(bg);
+            box.setBackground(Ui.dialogBg(a));
             final boolean blk = Blocks.on(a);
-            if (blk) {
-                box.setBackground(Blocks.frameDouble(a));
-                box.setPadding(dp(20), dp(14), dp(20) + Blocks.shade(a), dp(12) + Blocks.shade(a));
-            }
 
             // 标题栏固定：标题在左，「取消」在右
             LinearLayout header = new LinearLayout(a);

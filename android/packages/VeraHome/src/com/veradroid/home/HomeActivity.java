@@ -1557,11 +1557,7 @@ public class HomeActivity extends Activity {
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setStroke(2, Color.BLACK);
-        bg.setCornerRadius(dp(6));
-        box.setBackground(bg);
+        box.setBackground(Ui.dialogBg(this));
         box.setPadding(dp(24), dp(20), dp(24), dp(16));
         box.addView(text(title, 24, true));
         TextView m = text(msg, 17, false);

@@ -149,6 +149,15 @@ final class Ui {
      * 以前的流程是 按下→高亮帧→抬起→（排队）点击→新页面。可以长按的控件不动，仍走系统的处理。
      * 手指移出控件（或被外面的滚动接管）就不算点击。
      */
+    /** 所有弹窗共用的底：白纸 + 2px 黑边 + 14dp 圆角（以前各处 4/6/直角混用）。 */
+    static GradientDrawable dialogBg(Context c) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setStroke(2, Color.BLACK);
+        bg.setCornerRadius(dp(c, 14));
+        return bg;
+    }
+
     /** 弹窗遮罩：加在 Activity 的内容层上（弹窗窗口本身保持小块，只刷弹窗那块），关掉时再移除。 */
     static void scrim(android.app.Activity a, final android.app.Dialog d) {
         try {
@@ -185,6 +194,7 @@ final class Ui {
                 if (code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_DPAD_DOWN) dir = 1;
                 else if (code == KeyEvent.KEYCODE_PAGE_UP || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_DPAD_UP) dir = -1;
                 if (dir == 0) return false;
+                if (e.getRepeatCount() > 0) return true;   // 长按重复事件吃掉，但不再翻（否则一按就一串刷新）
                 if (sv.page(dir)) sv.postInvalidate();
                 return true;
             }

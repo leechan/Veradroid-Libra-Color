@@ -24,8 +24,11 @@ svg.i{width:18px;height:18px;flex:0 0 auto;vertical-align:-3px;stroke:currentCol
 #app{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
 #side{position:sticky;top:0;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
 .brand{display:flex;align-items:center;gap:10px;padding:4px 8px 14px}
-.brand .logo{width:34px;height:34px;border-radius:9px;background:var(--fg);color:var(--bg);display:grid;place-items:center;font-weight:800}
-.brand b{display:block;font-size:15px}.brand small{color:var(--muted);font-size:12px}
+.brand .logo{width:34px;height:34px;border-radius:9px;background:var(--fg);color:var(--bg);display:grid;place-items:center;font-weight:800;flex-shrink:0;}
+.brand b{display:block;font-size:15px}
+.brand>div{min-width:0}
+.brand small{display:block;color:var(--muted);font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand small.ver{font-size:11px;opacity:.85}
 .nav{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;color:var(--fg);text-decoration:none;cursor:pointer;border:0;background:none;font:inherit;text-align:left;width:100%}
 .nav:hover{background:var(--panel2)}.nav.on{background:var(--acc-soft);color:var(--acc);font-weight:600}
 .nav .badge{margin-left:auto}
@@ -217,7 +220,7 @@ img.shot{max-width:100%;max-height:75vh;border-radius:10px;border:1px solid var(
 
 <div id="app">
 <aside id="side" aria-label="导航">
- <div class="brand"><div class="logo">V</div><div><b>VeraDroid</b><small id="sideDev">管理</small></div></div>
+ <div class="brand"><div class="logo">V</div><div><b>VeraDroid</b><small id="sideDev">Colorful You</small><small class="ver" id="sideVer"></small></div></div>
  <div id="navList"></div>
  <div style="margin-top:auto" class="sub">
   <button class="nav" id="themeBtn" title="切换浅色 / 深色"></button>
@@ -520,7 +523,8 @@ function applyTheme(){var m=localStorage.getItem('vd-theme')||'';if(m)document.d
 $('themeBtn').onclick=function(){var m=localStorage.getItem('vd-theme')||'';try{localStorage.setItem('vd-theme',m===''?'dark':m==='dark'?'light':'')}catch(e){}applyTheme()};
 
 function init(){refreshToken().then(function(){return api('/api/state')}).then(function(j){LOGGED=true;
- $('sideDev').textContent=(j.name||'')+(j.home?' · 桌面 '+j.home:'');
+ $('sideDev').textContent=(function(n){n=(n||'').trim();return n||'VeraDroid'})(j.devname);
+ $('sideVer').textContent=((j.home||'').split('-')[0]||'');
  var h=(location.hash||'').slice(1);show($('s-'+h)?h:cur)}).catch(function(){})}
 
 /* =================================================================== donuts / meters */

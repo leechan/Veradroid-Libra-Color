@@ -280,15 +280,12 @@ img.shot{max-width:100%;max-height:75vh;border-radius:10px;border:1px solid var(
 </section>
 
 <!-- ================================================================ 传书 -->
-<section id="s-up" data-title="传书" hidden>
+<section id="s-fonts" data-title="字体" hidden>
  <div class="grid">
-  <div class="card"><div class="h"><svg class="i" data-i="book"></svg>把书传到 Kobo</div>
-   <div class="set"><span class="lbl">存到哪里<span class="sub">APK 安装包不受影响：上传后自动安装</span></span>
-    <span class="seg" id="upTo"><button data-v="books" class="on">Android 的 Books</button><button data-v="kindle">Kobo 书库</button></span></div>
-   <div class="drop" id="upDrop" style="margin-top:12px"><svg class="i" data-i="upload" style="width:30px;height:30px"></svg><p>把书（epub、pdf、mobi、azw3、txt…）或 APK 拖到这里</p><button class="btn pri" id="upPick">选择文件</button><input type="file" id="upFile" multiple hidden></div></div>
-  <div class="card"><div class="h"><svg class="i" data-i="link"></svg>从链接下载</div><p class="sub">粘贴 http(s) 直链，Kobo 自己去下载。</p>
-   <div class="btns"><input type="text" id="link" placeholder="https://…" style="flex:1"><button class="btn pri" id="linkBtn">开始下载</button></div>
-   <div class="h" style="margin-top:18px"><svg class="i" data-i="list"></svg>Kobo 上的任务</div><div id="tlist" class="sub">还没有任务</div></div>
+  <div class="card"><div class="h"><svg class="i" data-i="font"></svg>导入字体</div>
+   <p class="sub">支持 TTF / OTF / TTC。<span id="fontWarn"></span>上传后可在「我的 → 显示与刷新 → 系统字体」里选择。</p>
+   <div class="drop" id="fontDrop" style="margin-top:12px"><svg class="i" data-i="upload" style="width:30px;height:30px"></svg><p>把字体文件拖到这里</p><button class="btn pri" id="fontPick">选择字体文件</button><input type="file" id="fontFile" accept=".ttf,.otf,.ttc" multiple hidden></div></div>
+  <div class="card"><div class="h"><svg class="i" data-i="list"></svg>已导入字体</div><div id="fontList"><div class="sub">正在读取…</div></div></div>
  </div>
 </section>
 
@@ -318,7 +315,7 @@ img.shot{max-width:100%;max-height:75vh;border-radius:10px;border:1px solid var(
 <!-- ================================================================ 日志 -->
 <section id="s-log" data-title="日志" hidden>
  <div class="card"><div class="h"><svg class="i" data-i="list"></svg>日志<span class="sp"></span>
-  <select id="logWhich"><option value="main">VeraDroid 运行日志</option><option value="update">自动更新日志</option><option value="ssh">SSH 日志</option><option value="fsck">系统盘检查日志</option></select>
+  <select id="logWhich"><option value="main">VeraDroid 运行日志</option><option value="ssh">SSH 日志</option><option value="fsck">系统盘检查日志</option></select>
   <select id="logN"><option>200</option><option selected>500</option><option>2000</option></select>
   <select id="logLvl"><option value="">全部</option><option value="w">只看警告和错误</option><option value="e">只看错误</option></select>
   <input type="search" id="logQ" placeholder="搜索" style="width:140px">
@@ -365,9 +362,6 @@ img.shot{max-width:100%;max-height:75vh;border-radius:10px;border:1px solid var(
    <button class="btn sm pri" id="shotBtn">截取当前屏幕</button><button class="btn sm" id="clearBtn">清除残影</button><a class="btn sm" id="shotSave" hidden download="kobo-screen.png"><svg class="i" data-i="download"></svg>PNG</a></div>
    <div id="shotBox" class="empty"><svg class="i" data-i="camera"></svg>点“截取当前屏幕”看看 Kobo 上现在显示的是什么</div></div>
   <div class="card"><div class="h"><svg class="i" data-i="sun"></svg>显示<span class="sp"></span><span class="sub">和下拉面板同步，立即生效</span></div><div id="dispSets"><div class="skel"></div><div class="skel"></div></div></div>
-  <div class="card"><div class="h"><svg class="i" data-i="refresh"></svg>更新</div><div id="updSets"></div>
-   <div class="btns" style="margin-top:10px"><button class="btn sm" id="updBtn">检查更新</button></div><div id="updInfo" class="sub" style="margin-top:8px"></div>
-   <p class="sub">这里只查看服务器上的版本，不会下载安装。</p></div>
   <div class="card" id="lightCard" hidden><div class="h"><svg class="i" data-i="sun"></svg>前光</div><div id="lightSets"></div></div>
   <div class="card"><div class="h"><svg class="i" data-i="clipboard"></svg>发送文字到 Kobo</div><p class="sub">放进 Android 的剪贴板，在应用里长按输入框“粘贴”。</p>
    <textarea id="clip" rows="3" placeholder="网址、验证码、一段话…"></textarea><div class="btns" style="margin-top:8px"><button class="btn pri sm" id="clipBtn">发送</button></div></div>
@@ -501,7 +495,7 @@ function login(){var b=$('loginBtn');b.disabled=true;
   if(j.ok){$('login').hidden=true;$('pin').value='';$('lmsg').textContent='';init()}else{$('lmsg').textContent=j.msg||'PIN 不对';$('pin').select()}}).catch(function(){b.disabled=false;$('lmsg').textContent='连不上 Kobo：传输是不是关了？'})}
 
 /* =================================================================== navigation */
-var NAV=[['ov','概览','home'],['files','文件','folder'],['up','传书','book'],['apps','应用','grid'],['run','运行','activity'],['sys','系统','settings'],['theme','壁纸与图标','palette'],['ssh','SSH 与诊断','terminal'],['log','日志','list'],['-'],['bt','蓝牙','bluetooth'],['storage','存储空间','drive']];
+var NAV=[['ov','概览','home'],['files','文件','folder'],['apps','应用','grid'],['fonts','字体','font'],['theme','壁纸和图标','palette'],['run','运行','activity'],['sys','系统','settings'],['ssh','SSH 与诊断','terminal'],['log','日志','list'],['-'],['bt','蓝牙','bluetooth'],['storage','存储空间','drive']];
 var TABS=['ov','files','apps','sys'],cur='ov',timers={};
 function buildNav(){var h='';NAV.forEach(function(n){if(n[0]==='-'){h+='<div class="navsep"></div>';return}h+='<button class="nav" data-go="'+n[0]+'">'+svg(n[2])+'<span>'+n[1]+'</span><span class="badge" id="nb-'+n[0]+'" hidden></span></button>'});$('navList').innerHTML=h;
  var t='';TABS.forEach(function(k){var n=NAV.filter(function(x){return x[0]===k})[0];t+='<button data-go="'+k+'">'+svg(n[2])+'<span>'+n[1]+'</span></button>'});t+='<button id="moreTab">'+svg('more')+'<span>更多</span></button>';$('tabbar').innerHTML=t}
@@ -516,7 +510,7 @@ function show(t){if(!$('s-'+t))t='ov';cur=t;var secs=document.querySelectorAll('
  try{history.replaceState(null,'','#'+t)}catch(e){}
  stopTimers();every('tasks',3000,pollTasks);
  ({ov:function(){loadOv();every('ov',8000,loadOv)},files:function(){fsOpen(FS.root,FS.path)},apps:function(){loadApps();loadCompile();every('comp',4000,loadCompile)},
-   run:function(){loadRun();every('run',5000,function(){if($('runAuto').checked)loadRun()})},log:function(){loadLog()},ssh:function(){loadSsh();loadAdb()},bt:loadBt,storage:loadStorage,sys:loadSys,theme:loadTheme,up:pollTasks}[t]||function(){})();
+   run:function(){loadRun();every('run',5000,function(){if($('runAuto').checked)loadRun()})},log:function(){loadLog()},ssh:function(){loadSsh();loadAdb()},bt:loadBt,storage:loadStorage,sys:loadSys,theme:loadTheme,fonts:loadFonts}[t]||function(){})();
  window.scrollTo(0,0)}
 function applyTheme(){var m=localStorage.getItem('vd-theme')||'';if(m)document.documentElement.setAttribute('data-theme',m);else document.documentElement.removeAttribute('data-theme');
  var dark=m==='dark'||(!m&&matchMedia('(prefers-color-scheme: dark)').matches);$('themeBtn').innerHTML=svg(dark?'sun':'moon')+'<span>'+(m?(dark?'深色（手动）':'浅色（手动）'):'跟随系统')+'</span>'}
@@ -543,7 +537,6 @@ function loadOv(){api('/api/overview').then(function(j){OV=j;var h=j.hostinfo||{
  var s='';s+=chip(h.frozen==='1'?'warn':'ok','',h.frozen==='1'?'Android 已冻结':'Android 运行中');
  s+=chip(h.fwpaused==='1'?'acc':'','',h.fwpaused==='1'?'Kobo 界面已暂停':'Kobo 界面运行中');
  s+=chip(j.sshRunning?'warn':'','terminal',j.sshRunning?'SSH 开着':'SSH 关闭');
- s+=chip(h.autoupdate==='0'?'':'ok','refresh',h.autoupdate==='0'?'自动更新关':'自动更新开');
  if(h.mode==='chroot')s+=chip('','', 'chroot 模式');
  setHTML('ovState',s);
  setHTML('ovTimes',kv([['Kobo 已开机',dur(h.uptime||j.uptime)],['Android 已运行',h.androidup?dur(h.androidup):'']]));
@@ -606,19 +599,31 @@ function bindDrop(el,fn,hot){var n=0;el.addEventListener('dragenter',function(e)
  el.addEventListener('drop',function(e){if(!hasFiles(e))return;e.preventDefault();n=0;(hot||el).classList.remove('hot');fn(e.dataTransfer)})}
 function hasFiles(e){var t=e.dataTransfer&&e.dataTransfer.types;return t&&Array.prototype.indexOf.call(t,'Files')>=0}
 
-/* =================================================================== 传书 */
-var upTo='books';
-$('upTo').onclick=function(e){var v=e.target.getAttribute('data-v');if(!v)return;upTo=v;var b=this.querySelectorAll('button');for(var i=0;i<b.length;i++)b[i].classList.toggle('on',b[i]===e.target)};
-$('upPick').onclick=function(){$('upFile').click()};
-$('upFile').onchange=function(){sendSimple(this.files,'/api/upload?to='+upTo);this.value=''};
-bindDrop($('upDrop'),function(dt){sendSimple(dt.files,'/api/upload?to='+upTo)});
+/* =================================================================== 字体 */
 function sendSimple(files,url,after){for(var i=0;i<files.length;i++)qAdd(files[i],url,null,after)}
-$('linkBtn').onclick=function(){var u=$('link').value.trim();if(!/^https?:\/\//i.test(u)){toast('请输入 http(s) 开头的链接','err');return}
- post('/api/link',{url:u,to:upTo}).then(function(j){if(j.ok){$('link').value='';toast('已开始下载','ok');pollTasks()}else toast(j.msg||'失败','err')})};
+function loadFonts(){api('/api/fonts').then(function(j){
+ var l=j.fonts||[],h='';
+ if(!l.length)h='<div class="sub">还没有导入字体。支持 TTF / OTF / TTC。</div>';
+ else h='<div class="list">'+l.map(function(f){
+   return '<div class="dev"><div class="grow"><div class="nm ell">'+esc(f.name)+'</div><div class="sub">'+fmt(f.size)+'</div></div><div class="btns"><button class="btn sm" data-fdel="'+esc(f.name)+'">'+svg('trash')+'删除</button></div></div>';
+ }).join('')+'</div>';
+ setHTML('fontList',h);
+ var w=$('fontWarn'); if(w)w.textContent=j.writable?'':'字体目录当前不可写，上传可能失败。';
+}).catch(function(){setHTML('fontList','<div class="sub">读取失败，稍后重试。</div>')})}
+$('fontPick').onclick=function(){$('fontFile').click()};
+$('fontFile').onchange=function(){fontUpload(this.files);this.value=''};
+bindDrop($('fontDrop'),function(dt){fontUpload(dt.files)});
 function pollTasks(){api('/api/tasks').then(function(j){var t=(j.tasks||[]).slice().reverse(),h='',running=0;t.forEach(function(x){
  var k=x.kind==='install'?'安装':x.kind==='download'?'下载':'接收';if(x.state==='running')running++;
  h+='<div class="item"><span class="badge '+(x.state==='error'?'err':x.state==='done'?'ok':'acc')+'">'+k+'</span><div class="grow"><div class="ell">'+esc(x.name)+'</div><div class="sub">'+(x.state==='running'&&x.total>0?Math.floor(x.done*100/x.total)+'% · ':'')+esc(x.msg)+'</div></div></div>'});
- setHTML('tlist',h?'<div class="list">'+h+'</div>':'还没有任务');var nb=$('nb-up');nb.hidden=!running;nb.textContent=running}).catch(function(){})}
+ setHTML('tlist',h?'<div class="list">'+h+'</div>':'还没有任务');var nb=$('nb-up');if(nb){nb.hidden=!running;nb.textContent=running}}).catch(function(){})}
+
+function fontUpload(files){var fs=Array.prototype.filter.call(files,function(f){return /\.(ttf|otf|ttc)$/i.test(f.name)});
+ if(!fs.length){toast('这里只收 TTF / OTF / TTC 字体文件','err');return}
+ sendSimple(fs,'/api/upload?to=fonts',function(){setTimeout(loadFonts,800)})}
+document.addEventListener('click',function(e){var b=e.target.closest('[data-fdel]');if(!b)return;
+ var n=b.getAttribute('data-fdel');if(!confirm('删除字体“'+n+'”？'))return;
+ post('/api/fonts/delete',{name:n}).then(function(j){toast(j.ok?'已删除':(j.msg||'删除失败'),j.ok?'ok':'err');loadFonts()})});
 
 /* =================================================================== 文件 */
 var FS={root:'sdcard',path:'',items:[],shown:[],free:0,ro:null,sel:{},cur:-1,anchor:-1,sort:'name',asc:true,view:'list',filter:'',clip:null,tree:{},open:{'sdcard:':1,'kindle:':1}};
@@ -918,7 +923,7 @@ function renderRun(){var j=PROCS;if(!j)return;var mt=j.memTotal||0,ma=j.memAvail
  $('ptab').innerHTML=h+'</tbody>';
  setHTML('hostSum',j.host?chip(j.frozen?'warn':'ok','',j.frozen?'Android 已冻结':'Android 运行中'+(j.androidup?' '+dur(j.androidup):''))+' '+chip(j.fwpaused?'acc':'','',j.fwpaused?'Kobo 界面已暂停':'Kobo 界面运行中'):chip('err','','宿主没有回应'));
  var hh='<thead><tr><th>进程</th><th class="r">PID</th><th class="r">内存 (RSS)</th><th>状态</th></tr></thead><tbody>';
- var NM={'veradroid-epd':'显示桥（把 Android 画面送到墨水屏）','veradroid-input':'触摸 / 手势','slirp4netns':'Android 的网络',vdshutwatch:'关机保护',cmd:'命令监听（脚本）',watchdog:'看门狗（脚本）',sleep:'休眠监视（脚本）',autoupdate:'自动更新（脚本）',boot:'开机进度（脚本）',shutw:'关机钩子',awesome:'Kobo 窗口管理器',cvm:'Kobo 界面（Java）',dropbear:'SSH 服务'};
+ var NM={'veradroid-epd':'显示桥（把 Android 画面送到墨水屏）','veradroid-input':'触摸 / 手势','slirp4netns':'Android 的网络',vdshutwatch:'关机保护',cmd:'命令监听（脚本）',watchdog:'看门狗（脚本）',sleep:'休眠监视（脚本）',boot:'开机进度（脚本）',shutw:'关机钩子',awesome:'Kobo 窗口管理器',cvm:'Kobo 界面（Java）',dropbear:'SSH 服务'};
  (j.hostprocs||[]).forEach(function(p){hh+='<tr><td>'+esc(p.name)+(NM[p.name]?'<div class="sub">'+NM[p.name]+'</div>':'')+'</td><td class="r">'+esc(p.pid)+'</td><td class="r">'+fmtK(+p.rss)+'</td><td>'+stBadge(p.state)+'</td></tr>'});
  $('htab').innerHTML=hh+'</tbody>'}
 $('ptab').onclick=function(e){var th=e.target.closest('th[data-k]');if(th){var k=th.getAttribute('data-k');if(PSORT.k===k)PSORT.asc=!PSORT.asc;else{PSORT.k=k;PSORT.asc=k==='name'}renderRun();return}
@@ -995,9 +1000,7 @@ var DISP=[['KFB_MODE','刷新方式','画面变化时的刷新波形',[['0','均
 var SETS={};
 function loadSys(){api('/api/sys/settings').then(function(j){SETS=j.settings||{};var st=j.status||{};
  $('dispSets').innerHTML=DISP.map(function(d){var v=SETS[d[0]];return'<div class="set"><span class="lbl">'+d[1]+(d[2]?'<span class="sub">'+d[2]+'</span>':'')+'</span><span class="seg" data-k="'+d[0]+'">'+d[3].map(function(o){return'<button data-v="'+o[0]+'" class="'+(String(v)===o[0]||(d[0]==='KFB_ANIM_MODE'&&o[0]==='1'&&+v>0)?'on':'')+'">'+o[1]+'</button>'}).join('')+'</span></div>'}).join('');
- var l='';if(st.haslight==='1')l+=slider('light','亮度',st.light,st.lightmax);if(st.haswarmth==='1')l+=slider('warmth','色温',st.warmth,24);$('lightCard').hidden=!l;$('lightSets').innerHTML=l;
- $('updSets').innerHTML='<div class="set"><span class="lbl">自动更新 VeraDroid<span class="sub">整包；每 6 小时看一次，只在回到 Kobo 时安装'+(j.vdversion?' · 当前 '+esc(j.vdversion):'')+'</span></span><label class="switch"><input type="checkbox" data-au="host"'+(j.hostAutoUpdate!==false?' checked':'')+'><span></span></label></div>'
-  +'<div class="set"><span class="lbl">自动更新桌面应用<span class="sub">'+(j.home?'当前 '+esc(j.home):'')+'</span></span><label class="switch"><input type="checkbox" data-au="app"'+(j.appAutoUpdate?' checked':'')+'><span></span></label></div>'}).catch(function(){})}
+ var l='';if(st.haslight==='1')l+=slider('light','亮度',st.light,st.lightmax);if(st.haswarmth==='1')l+=slider('warmth','色温',st.warmth,24);$('lightCard').hidden=!l;$('lightSets').innerHTML=l;})}
 function slider(w,l,v,mx){return'<div class="set"><span class="lbl">'+l+' <b id="v-'+w+'">'+esc(v)+'</b><span class="sub">0 – '+esc(mx)+'</span></span><input type="range" min="0" max="'+esc(mx)+'" value="'+esc(v)+'" data-l="'+w+'" style="flex:1;max-width:260px"></div>'}
 $('dispSets').onclick=function(e){var b=e.target.closest('button[data-v]');if(!b)return;var s=b.parentNode,k=s.getAttribute('data-k'),v=b.getAttribute('data-v');if(b.classList.contains('on'))return;
  var prev=s.querySelector('.on');var bs=s.querySelectorAll('button');for(var i=0;i<bs.length;i++)bs[i].classList.remove('on');b.classList.add('on','pending');
@@ -1007,7 +1010,6 @@ $('dispSets').onclick=function(e){var b=e.target.closest('button[data-v]');if(!b
   .catch(function(err){b.classList.remove('on','pending');if(prev)prev.classList.add('on');toast(err.message,'err')})};
 $('lightSets').oninput=function(e){var w=e.target.getAttribute('data-l');if(w)$('v-'+w).textContent=e.target.value};
 $('lightSets').onchange=function(e){var w=e.target.getAttribute('data-l');if(w)post('/api/sys/light',{what:w,value:+e.target.value}).then(function(j){toast(j.ok?'已调整':(j.msg||'失败'),j.ok?'ok':'err')})};
-$('updSets').onchange=function(e){var w=e.target.getAttribute('data-au');if(!w)return;var on=e.target.checked;post('/api/sys/autoupdate',{which:w,on:on}).then(function(j){if(!j.ok){e.target.checked=!on;toast(j.msg||'失败','err')}else toast(on?'已打开自动更新':'已关闭自动更新','ok')})};
 var shotURL='';
 function shot(){var b=$('shotBtn');b.disabled=true;b.innerHTML='<span class="spin"></span>截屏中';
  fetch('/api/screenshot?t='+Date.now(),{credentials:'same-origin'}).then(function(r){if(r.status==401){sessionExpired();throw new Error('login')}if(!r.ok)throw new Error('截屏失败');return r.blob()}).then(function(bl){
@@ -1016,9 +1018,6 @@ function shot(){var b=$('shotBtn');b.disabled=true;b.innerHTML='<span class="spi
 $('shotBtn').onclick=shot;$('shotAuto').onchange=function(){if(this.checked){shot();every('shot',10000,shot)}else{clearInterval(timers.shot);delete timers.shot}};
 $('clearBtn').onclick=function(){post('/api/sys/refresh').then(function(){toast('已整屏刷新','ok');if($('shotAuto').checked)setTimeout(shot,1500)})};
 $('clipBtn').onclick=function(){var t=$('clip').value;if(!t)return;post('/api/sys/clipboard',{text:t}).then(function(j){toast(j.ok?'已发送到 Kobo 的剪贴板':(j.msg||'失败'),j.ok?'ok':'err');if(j.ok)$('clip').value=''})};
-$('updBtn').onclick=function(){$('updInfo').innerHTML='<span class="spin"></span> 正在查询…';api('/api/sys/update').then(function(j){var s=[];
- if(j.latest)s.push('VeraDroid：当前 '+esc(j.current||'?')+'，服务器上 '+esc(j.latest)+' '+(j.current&&j.latest!==j.current?chip('acc','','有新版本'):chip('ok','check','已是最新')));else if(j.latestError)s.push('VeraDroid：'+esc(j.latestError));
- s.push(j.homeError?'桌面：'+esc(j.homeError):'桌面应用：当前 '+esc(j.home||'?')+' '+(j.homeUpdate?chip('acc','','有新版本 '+(j.homeLatest||'')):chip('ok','check','已是最新')));$('updInfo').innerHTML=s.join('<br>')})};
 function power(w,msg){confirmBox(w==='restart'?'重启 Android？':'返回 Kobo？',msg,w==='restart'?'重启':'返回 Kobo',true).then(function(ok){if(ok)post('/api/sys/'+w).then(function(){toast(w==='restart'?'正在重启 Android，大约半分钟…':'正在返回 Kobo…')})})}
 $('rebootBtn').onclick=function(){power('restart','大约半分钟后重新开机。这个网页会断开，传输要在 Kobo 上重新打开。')};
 $('exitBtn').onclick=function(){power('exit','Android 会被冻结，这个网页也会断开，直到再次打开 VeraDroid。')};

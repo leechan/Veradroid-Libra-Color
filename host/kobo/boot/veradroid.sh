@@ -224,6 +224,7 @@ echo "$VD" > "$W/vd"
 container_start || { sh "$VD/boot/stop.sh" >/dev/null 2>&1; exit 1; }
 bat_baseline
 net_start
+type wifi_boot_ensure >/dev/null 2>&1 && ( wifi_boot_ensure ) </dev/null >>"$LOG" 2>&1 &
 echo "$APP" > "$X/ctl/app"
 splash_update 20
 dedup_start

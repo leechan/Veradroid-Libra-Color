@@ -214,7 +214,7 @@ final class ColorHome {
         plate.setBackground(Palette.roundStroke(a, 0xEFFFFFFF, Palette.blend(Palette.BORDER, Palette.INK, 0.38f), 2, 46));
         ImageView iv = new ImageView(a);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        iv.setImageDrawable(a.iconFor(ri));
+        a.bindAppIcon(ri, iv);   // 图标在后台补，先占位，首页不用等图标画完
         plate.addView(iv, new FrameLayout.LayoutParams(dp(74), dp(74), Gravity.CENTER));
         c.addView(plate, new LinearLayout.LayoutParams(MATCH, dp(108)));
 

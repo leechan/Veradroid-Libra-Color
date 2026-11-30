@@ -152,19 +152,18 @@ final class Icons {
             c.drawCircle(20.5f, 5.0f, 1.0f, sf);
             break; }
         case SHUFFLE: {
-            // 随机：两根交叉的箭头
-            Path a = new Path();
-            a.moveTo(3.5f, 7.5f); a.lineTo(8.5f, 7.5f); a.quadTo(12, 7.5f, 14, 12);
-            a.quadTo(16, 16.5f, 19, 16.5f); a.lineTo(20.5f, 16.5f);
-            c.drawPath(a, p);
-            Path b = new Path();
-            b.moveTo(3.5f, 16.5f); b.lineTo(8.5f, 16.5f); b.quadTo(12, 16.5f, 14, 12);
-            b.quadTo(16, 7.5f, 19, 7.5f); b.lineTo(20.5f, 7.5f);
-            c.drawPath(b, p);
-            c.drawLine(17.5f, 4.8f, 20.5f, 7.5f, p);
-            c.drawLine(20.5f, 7.5f, 17.5f, 10.2f, p);
-            c.drawLine(17.5f, 13.8f, 20.5f, 16.5f, p);
-            c.drawLine(20.5f, 16.5f, 17.5f, 19.2f, p);
+            // 随机：一张照片 + 右下角的循环箭头
+            c.drawRoundRect(new RectF(4, 4.5f, 18.6f, 18), 2.4f, 2.4f, p);
+            Path mt = new Path();
+            mt.moveTo(5.6f, 15.6f); mt.lineTo(9.6f, 11.2f); mt.lineTo(12.6f, 14.2f);
+            mt.lineTo(15.2f, 11.6f); mt.lineTo(17.2f, 13.6f);
+            c.drawPath(mt, p);
+            Paint sun = new Paint(p);
+            sun.setStyle(Paint.Style.FILL);
+            c.drawCircle(15.4f, 8.2f, 1.25f, sun);
+            // 右下角的循环箭头
+            c.drawArc(new RectF(14.2f, 13.2f, 21.4f, 20.4f), -45, 250, false, p);
+            poly(c, p, 19.4f, 12.1f, 22.2f, 14.4f, 19.0f, 16.4f);
             break; }
         case ANDROID: {
             // a friendly Android head: dome, antennas, two eyes

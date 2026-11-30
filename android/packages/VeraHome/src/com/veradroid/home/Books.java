@@ -213,10 +213,19 @@ final class Books {
                 // 文件名里没有 song / heiti / kai 的导入字体在“系统字体”里看不到。
                 if (dir.endsWith("/KindleFonts") && !wanted(n)) continue;
                 if (f.length() < 1024) continue;   // 空文件 / 没传完
-                String label = label(f.getName());
-                boolean dup = false;
-                for (Font o : out) if (o.name.equals(label)) { dup = true; break; }
-                if (!dup) out.add(new Font(label, f.getAbsolutePath()));
+                String label = FontMeta.of(f);                 // 优先显示字体内部名字
+                if (label == null) label = label(f.getName()); // 读不出来再退回文件名
+                // 两个文件名里都带 “wenkai”（自带霞鹭文楷 + 用户上传的霞鹭其它字重）会得到同一个中文标签：
+                // 以前在这里按标签去重，后一个被直接丢掉。重名时退回文件名，再重名才加序号。
+                String base = f.getName();
+                int dot = base.lastIndexOf('.');
+                if (dot > 0) base = base.substring(0, dot);
+                if (taken(out, label)) {
+                    label = base;
+                    int k = 2;
+                    while (taken(out, label)) { label = base + " (" + k + ")"; k++; }
+                }
+                out.add(new Font(label, f.getAbsolutePath()));
             }
         }
         return out;
@@ -232,6 +241,11 @@ final class Books {
     private static void addFont(List<Font> out, String path, String name) {
         File f = new File(path);
         if (f.isFile()) out.add(new Font(name, path));
+    }
+
+    private static boolean taken(List<Font> out, String name) {
+        for (Font o : out) if (o.name.equals(name)) return true;
+        return false;
     }
 
     private static String label(String file) {

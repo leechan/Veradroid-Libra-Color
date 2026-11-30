@@ -403,6 +403,39 @@ wifi_diag() {
     } >> "$f" 2>/dev/null
 }
 
+# MTK 组合芯片的射频电源：/dev/wmtWifi 写 0 = 关，写 1 = 开（Android 的 wifi HAL 也是这么做的）。
+# 这一步不动内核模块，可以反复用：唤醒后/连接失败时先试它。
+wifi_wmt_off() {
+    [ -e /dev/wmtWifi ] || return 1
+    ( printf '0' > /dev/wmtWifi ) 2>/dev/null || return 1
+    sleep 1
+    return 0
+}
+wifi_wmt_on() {
+    [ -e /dev/wmtWifi ] || return 1
+    ( printf '1' > /dev/wmtWifi ) 2>/dev/null || return 1
+    sleep 1
+    return 0
+}
+
+# 只做射频断电/上电 + 重启 supplicant，不卸模块：能救「射频卡住/扫不到」的大多数情况。
+wifi_radio_cycle() {
+    dev=$(kobo_wifi_if)
+    t "wifi: radio cycle (WMT off/on, no module unload)"
+    command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" terminate >/dev/null 2>&1 || true
+    killall -q -TERM wpa_supplicant 2>/dev/null || true
+    usleep 300000
+    ifconfig "$dev" down 2>/dev/null || true
+    rm -f "/var/run/wpa_supplicant/$dev"
+    wifi_wmt_off
+    wifi_wmt_on
+    ifconfig "$dev" up 2>/dev/null || true
+    kobo_wpa_ensure >/dev/null 2>&1 || true
+    command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" reconnect >/dev/null 2>&1 || true
+    sleep 1
+    t "wifi: radio cycle done iface=$([ -d /sys/class/net/$dev ] && echo yes || echo no)"
+}
+
 # 长时间休眠后 MTK 组合 Wi-Fi 有时整个卡住：supplicant 起得来，但扫不到 / 连不上、拿不到地址。
 # 把接口彻底 down/up 一次、清掉旧 socket 再重启 supplicant，多数情况下能救回来。
 wifi_hard_recover() {
@@ -414,7 +447,8 @@ wifi_hard_recover() {
     killall -q -KILL wpa_supplicant 2>/dev/null || true
     rm -f "/var/run/wpa_supplicant/$dev"
     ifconfig "$dev" down 2>/dev/null || true
-    sleep 1
+    wifi_wmt_off
+    wifi_wmt_on
     ifconfig "$dev" up 2>/dev/null || true
     sleep 1
     kobo_wpa_ensure >/dev/null 2>&1 || t "wifi: hard recover: supplicant restart failed"
@@ -459,37 +493,48 @@ wifi_stack_load_missing() {
 }
 
 wifi_stack_restart() {
+    # 只有在 wlan0 真的不见了（模块加载失败）时才走这里。
+    # 关键顺序：先经 WMT 把射频断电（释放 consys 电源 GPIO），再卸模块；
+    # 否则重装后会出现 "WMT turn on WIFI fail / pwr_on fail(-3)"，只能重启整机。
     dev=$(kobo_wifi_if)
     for m in wlan_drv_gen4m wmt_chrdev_wifi wmt_cdev_bt wmt_drv; do
         [ -f "$WIFI_KO_DIR_MTK/$m.ko" ] || { t "wifi restart: $m.ko missing"; return 1; }
     done
-    t "wifi: restarting combo stack"
-    type wifi_diag >/dev/null 2>&1 && wifi_diag "before stack restart"
+    t "wifi: full module restart (radio off first)"
     command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" terminate >/dev/null 2>&1 || true
     killall -q -TERM wpa_supplicant 2>/dev/null || true
-    killall -q -TERM wmt_launcher 2>/dev/null || true
     usleep 300000
     killall -q -KILL wpa_supplicant wmt_launcher 2>/dev/null || true
     ifconfig "$dev" down 2>/dev/null || true
     rm -f "/var/run/wpa_supplicant/$dev"
-    sleep 1
+    if ! wifi_wmt_off; then
+        t "wifi restart: no /dev/wmtWifi, trying module reload anyway"
+    fi
+    sleep 2
     for m in wlan_drv_gen4m wmt_chrdev_wifi wmt_cdev_bt wmt_drv; do
         rmmod "$m" 2>/dev/null || true
         if grep -q "^$m " /proc/modules 2>/dev/null; then
-            t "wifi restart: cannot unload $m, rolling back"
-            wifi_stack_load_missing
-            ifconfig "$dev" up 2>/dev/null || true
-            kobo_wpa_ensure >/dev/null 2>&1 || true
+            t "wifi restart: cannot unload $m, falling back to radio cycle"
+            wifi_wmt_on
+            wifi_radio_cycle
             return 1
         fi
         sleep 1
     done
     wifi_stack_load_missing
-    sleep 3
+    _i=0
+    while [ ! -d "/sys/class/net/$dev" ] && [ "$_i" -lt 15 ]; do sleep 1; _i=$((_i + 1)); done
     if [ ! -d "/sys/class/net/$dev" ]; then
-        t "wifi restart: $dev did not appear"
+        t "wifi restart: $dev did not appear after ${_i}s; trying WMT power on anyway"
+        wifi_wmt_on
+        _i=0
+        while [ ! -d "/sys/class/net/$dev" ] && [ "$_i" -lt 10 ]; do sleep 1; _i=$((_i + 1)); done
+    fi
+    if [ ! -d "/sys/class/net/$dev" ]; then
+        t "wifi restart: $dev still missing (modules: $(grep -E 'wlan_drv|wmt_' /proc/modules | cut -d' ' -f1 | tr '\n' ' '))"
         return 1
     fi
+    wifi_wmt_on
     ifconfig "$dev" up 2>/dev/null || true
     kobo_wpa_ensure >/dev/null 2>&1 || t "wifi restart: supplicant failed"
     command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" reconnect >/dev/null 2>&1 || true
@@ -507,11 +552,28 @@ wifi_scan_ok() {
     [ "${n:-0}" -gt 0 ]
 }
 
+# wpa_cli 的混合转义（\xNN + 原样字符）还原成原始字节，用来显示当前网络名。
+kobo_ssid_unescape() {
+    printf '%s' "$1" | awk '
+        BEGIN { for (i = 0; i < 256; i++) d[sprintf("%02x", i)] = i }
+        {
+            s = $0; out = ""
+            while (length(s) > 0) {
+                if (substr(s, 1, 2) == "\\x") {
+                    h = tolower(substr(s, 3, 2))
+                    if (h ~ /^[0-9a-f][0-9a-f]$/) { out = out sprintf("%c", d[h]); s = substr(s, 5); continue }
+                }
+                out = out substr(s, 1, 1); s = substr(s, 2)
+            }
+            printf "%s", out
+        }'
+}
+
 kobo_wifi_current() {
     dev=$(kobo_wifi_if); cur=
     if [ -S "/var/run/wpa_supplicant/$dev" ] && command -v wpa_cli >/dev/null 2>&1; then
         cur=$(wpa_cli -i "$dev" status 2>/dev/null | sed -n 's/^ssid=//p' | head -1)
-        case "$cur" in *'\x'*) cur=$(wifi_hex2str "$(printf '%s' "$cur" | sed 's/\\x//g')") ;; esac
+        case "$cur" in *'\x'*) cur=$(kobo_ssid_unescape "$cur") ;; esac
     fi
     if [ -z "$cur" ] && command -v iwconfig >/dev/null 2>&1; then
         cur=$(iwconfig "$dev" 2>/dev/null | sed -n 's/.*ESSID:"\([^"]*\)".*/\1/p' | head -1)
@@ -577,9 +639,36 @@ wifi_wait_resume() {
     done
 }
 
-# 十六进制 → 原始字节（SSID / 密码）。用 %b 展开，别把用户数据当格式串。
+# 十六进制 → 原始字节（SSID / 密码）。走八进制转义：busybox 的 printf 对 \xNN 支持不一致，
+# 中文 SSID / ASCII 密码都可能被解成字面量，导致“附近没有这个网络”或密码错误。
 wifi_hex2str() {
-    printf '%b' "$(printf '%s' "$1" | sed 's/../\\x&/g')"
+    _h=$1; _fmt=
+    while [ -n "$_h" ]; do
+        _b=${_h%"${_h#??}"}
+        _h=${_h#??}
+        _fmt="$_fmt\\$(printf '%03o' $((0x$_b)))"
+    done
+    [ -n "$_fmt" ] && printf "$_fmt"
+}
+
+# 把 wpa_cli 输出的 SSID 字段统一成小写十六进制。
+# 这个字段是“混合”的：非 ASCII 输出成 \xNN，可打印字符保持原样（例如 \xe5\xa5\xbd...-2.4G），
+# 所以不能简单去掉 \x 前缀，要逐字节转换。
+kobo_ssid_hex() {
+    printf '%s' "$1" | awk '
+        BEGIN { for (i = 1; i < 128; i++) ord[sprintf("%c", i)] = i }
+        {
+            s = $0; out = ""
+            while (length(s) > 0) {
+                if (substr(s, 1, 2) == "\\x") {
+                    h = tolower(substr(s, 3, 2))
+                    if (h ~ /^[0-9a-f][0-9a-f]$/) { out = out h; s = substr(s, 5); continue }
+                }
+                c = substr(s, 1, 1); s = substr(s, 2)
+                out = out sprintf("%02x", ord[c])
+            }
+            print out
+        }'
 }
 
 # 接口 up + supplicant 就绪（socket 和进程都要在）
@@ -717,6 +806,23 @@ kobo_wifi_scan() {
         }' | sort -t"$(printf '\t')" -k3,3nr
 }
 
+# 这个 SSID 现在在不在附近：先看现有扫描缓存，没有就再扫一次（最多 8 秒）。
+# 主要用来避免对着一个已经不在范围的 5G 名字死等、然后误触发硬恢复/重载模块。
+kobo_wifi_scan_has_ssid() { # $1 = ssid（原始字节）；输出 yes/no
+    dev=$(kobo_wifi_if)
+    _want=$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n')
+    wpa_cli -i "$dev" scan_results 2>/dev/null | tail -n +2 | cut -f5- | while IFS= read -r _s; do
+        [ -n "$_s" ] || continue
+        [ "$(kobo_ssid_hex "$_s")" = "$_want" ] && { echo yes; exit 0; }
+    done
+}
+
+kobo_wifi_ssid_near() { # $1 = ssid（原始字节）
+    [ "$(kobo_wifi_scan_has_ssid "$1")" = yes ] && return 0
+    kobo_wifi_scan_wait 8 >/dev/null 2>&1 || true
+    [ "$(kobo_wifi_scan_has_ssid "$1")" = yes ]
+}
+
 # 等关联：输出 completed / auth / timeout；返回 0 / 2 / 1
 kobo_wifi_wait_assoc() { # $1 = 最多等几秒
     dev=$(kobo_wifi_if); _i=0; _st=
@@ -728,10 +834,10 @@ kobo_wifi_wait_assoc() { # $1 = 最多等几秒
         sleep 1; _i=$((_i + 1))
     done
     if _msg=$(tail -n +"$((${WIFI_LOG_MARK:-0} + 1))" /var/log/messages 2>/dev/null | grep -i -m1 -E "pre-shared key|4-Way Handshake failed|wrong password|authentication with .* timed out") ; then
-        t "wifi: assoc failed: $_msg"
+        t "wifi: assoc failed: $_msg" >&2
         echo auth; return 2
     fi
-    t "wifi: assoc timeout (wpa_state=$(printf '%s' "$_st" | sed -n 's/^wpa_state=//p'))"
+    t "wifi: assoc timeout (wpa_state=$(printf '%s' "$_st" | sed -n 's/^wpa_state=//p'))" >&2
     echo timeout; return 1
 }
 
@@ -750,12 +856,12 @@ kobo_wifi_dhcp() { # 输出 ok / noip
     _i=0
     while [ "$_i" -lt 20 ]; do
         if [ -n "$(kobo_wifi_ip)" ]; then
-            t "wifi: dhcp ip=$(kobo_wifi_ip)"
+            t "wifi: dhcp ip=$(kobo_wifi_ip)" >&2
             echo ok; return 0
         fi
         sleep 1; _i=$((_i + 1))
     done
-    t "wifi: dhcp gave no address"
+    t "wifi: dhcp gave no address" >&2
     echo noip; return 1
 }
 
@@ -763,10 +869,10 @@ kobo_wifi_dhcp() { # 输出 ok / noip
 kobo_wifi_find_network() { # $1 = ssid（原始字节）
     dev=$(kobo_wifi_if)
     command -v wpa_cli >/dev/null 2>&1 || return 1
+    _want=$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n')
     wpa_cli -i "$dev" list_networks 2>/dev/null | tail -n +2 | while IFS="$(printf '\t')" read -r nid ssid rest; do
         [ -n "$nid" ] || continue
-        case "$ssid" in *'\x'*) ssid=$(wifi_hex2str "$(printf '%s' "$ssid" | sed 's/\\x//g')") ;; esac
-        if [ "$ssid" = "$1" ]; then echo "$nid"; return 0; fi
+        if [ "$(kobo_ssid_hex "$ssid")" = "$_want" ]; then echo "$nid"; return 0; fi
     done
 }
 

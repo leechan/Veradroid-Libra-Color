@@ -113,15 +113,32 @@ wifi_connect() {
 
     # 1) supplicant / 接口就绪（唤醒后经常是死的）
     if ! kobo_wifi_up; then
-        t "wifi: supplicant not ready before connect, recovering"
-        type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
+        if [ ! -d "/sys/class/net/$dev" ]; then
+            t "wifi: $dev missing before connect, safe module restart"
+            type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart
+        else
+            t "wifi: supplicant not ready before connect, hard recover"
+            type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
+        fi
+        if ! kobo_wifi_up; then
+            # 接口在但 supplicant 起不来：先做一次射频循环（不动模块）再试
+            t "wifi: supplicant not up, radio cycle then retry"
+            type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
+        fi
         if ! kobo_wifi_up; then
             type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: no supplicant"
             wifi_connect_finish "$hex" nodev; return 1
         fi
     fi
 
-    # 2) 选网 / 建网
+    # 2) 先确认这个 SSID 真的在附近：不在就直接报 notfound，
+    #    不去死等、更不重载模块栈（那样会把本来正常的 Wi-Fi 弄没）
+    if ! kobo_wifi_ssid_near "$want"; then
+        t "wifi: $want not in range, giving up early"
+        wifi_connect_finish "$hex" notfound; return 0
+    fi
+
+    # 3) 选网 / 建网
     if [ -n "$psk" ]; then
         kobo_wifi_connect_new "$want" "$psk" || { wifi_connect_finish "$hex" create; return 0; }
     else
@@ -133,7 +150,11 @@ wifi_connect() {
 
     if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
     if [ "$r" != completed ]; then
-        # 一次硬恢复（重启 supplicant、清旧 socket、必要时 wext）再试
+        # 只在 SSID 仍然在附近时才做一次硬恢复（只重启 supplicant，不动模块）
+        if ! kobo_wifi_ssid_near "$want"; then
+            t "wifi: $want disappeared after assoc timeout"
+            wifi_connect_finish "$hex" notfound; return 0
+        fi
         type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: assoc failed ($r)"
         type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
         if [ -n "$psk" ]; then kobo_wifi_connect_new "$want" "$psk" || kobo_wifi_select "$want" || true
@@ -142,19 +163,6 @@ wifi_connect() {
         WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
         r=$(kobo_wifi_wait_assoc 15)
         t "wifi: connect $want retry assoc=$r"
-    fi
-    if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
-    if [ "$r" != completed ]; then
-        # 最后手段：整个组合模块栈重启一次（含蓝牙模块）再试
-        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: before stack restart"
-        if type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart; then
-            if [ -n "$psk" ]; then kobo_wifi_connect_new "$want" "$psk" || kobo_wifi_select "$want" || true
-            else kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || true
-            fi
-            WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
-            r=$(kobo_wifi_wait_assoc 15)
-            t "wifi: connect $want after stack restart assoc=$r"
-        fi
     fi
     if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
     if [ "$r" != completed ]; then
@@ -333,7 +341,7 @@ cmd_listen() {
         poke)    touch "$W/lastinput" "$X/lasttouch" 2>/dev/null || true; chmod 644 "$X/lasttouch" 2>/dev/null || true ;;
         wifi)
             case "$a" in
-                0|1) ( kobo_wifi_set "$a"; [ "$a" = 1 ] && { hostnet_write 2>/dev/null || true; dns_apply 2>/dev/null || true; }; status_write ) </dev/null >>"$LOG" 2>&1 & ;;
+                0|1) ( if [ "$a" = 0 ]; then touch "$SYS/wifi.off" 2>/dev/null; else rm -f "$SYS/wifi.off" 2>/dev/null; fi; kobo_wifi_set "$a"; [ "$a" = 1 ] && { hostnet_write 2>/dev/null || true; dns_apply 2>/dev/null || true; }; status_write ) </dev/null >>"$LOG" 2>&1 & ;;
                 *)   status_write ;;
             esac ;;
         wifilist) ( wifi_list ) & ;;

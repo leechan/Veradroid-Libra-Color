@@ -68,6 +68,7 @@ final class WebAdmin {
         if (post && files.handlePost(r, in, out)) return true;
         if (!post) {
             if (p.equals("/api/overview")) { Transfer.json(out, 200, overview()); return true; }
+            if (p.equals("/api/fonts")) { Transfer.json(out, 200, fonts()); return true; }
             if (p.equals("/api/fs/list")) { Transfer.json(out, 200, fsList(r.q.get("root"), r.q.get("path"))); return true; }
             if (p.equals("/api/fs/du")) { Transfer.json(out, 200, fsDu(r.q.get("root"), r.q.get("path"))); return true; }
             if (p.equals("/api/fs/get")) { fsGet(r.q.get("root"), r.q.get("path"), out); return true; }
@@ -84,13 +85,14 @@ final class WebAdmin {
             return false;
         }
         // 只读自己的接口的请求体：上传（/api/upload）等老接口的请求体要原样留给 Transfer
-        if (!(p.startsWith("/api/fs/") || p.startsWith("/api/app/") || p.startsWith("/api/ssh/") || p.startsWith("/api/adb/") || p.startsWith("/api/sys/") || p.startsWith("/api/bt/") || p.equals("/api/theme/icon/clear"))) return false;
+        if (!(p.startsWith("/api/fs/") || p.startsWith("/api/app/") || p.startsWith("/api/ssh/") || p.startsWith("/api/adb/") || p.startsWith("/api/sys/") || p.startsWith("/api/bt/") || p.equals("/api/fonts/delete") || p.equals("/api/theme/icon/clear"))) return false;
         JSONObject b;
         try { b = new JSONObject(new String(t.body(r, in, 16384), "UTF-8")); }
         catch (Exception e) { b = new JSONObject(); }
         if (p.equals("/api/fs/mkdir")) { Transfer.json(out, 200, fsMkdir(b.optString("root"), b.optString("path"), b.optString("name"))); return true; }
         if (p.equals("/api/fs/rename")) { Transfer.json(out, 200, fsRename(b.optString("root"), b.optString("path"), b.optString("name"), b.optString("to"))); return true; }
         if (p.equals("/api/fs/delete")) { Transfer.json(out, 200, fsDelete(b.optString("root"), b.optString("path"), b.optJSONArray("names"))); return true; }
+        if (p.equals("/api/fonts/delete")) { Transfer.json(out, 200, fontDelete(b.optString("name"))); return true; }
         if (p.equals("/api/app/stop")) { Transfer.json(out, 200, forceStop(b.optString("pkg"))); return true; }
         if (p.equals("/api/app/clearcache")) { Transfer.json(out, 200, clearCache(b.optString("pkg"))); return true; }
         if (p.equals("/api/theme/icon/clear")) {
@@ -1052,4 +1054,42 @@ final class WebAdmin {
         return Transfer.obj("ok", true);
     }
 
+
+    // ------------------------------------------------------------------ 字体
+
+    private static final File FONT_DIR = new File("/data/media/0/Fonts");
+
+    private static boolean isFontName(String n) {
+        String l = n == null ? "" : n.toLowerCase(java.util.Locale.US);
+        return l.endsWith(".ttf") || l.endsWith(".otf") || l.endsWith(".ttc");
+    }
+
+    private JSONObject fonts() throws Exception {
+        JSONArray a = new JSONArray();
+        File dir = FONT_DIR;
+        File[] fs = dir.listFiles();
+        if (fs != null) {
+            java.util.Arrays.sort(fs, new java.util.Comparator<File>() {
+                @Override public int compare(File x, File y) { return x.getName().compareToIgnoreCase(y.getName()); }
+            });
+            for (File f : fs) {
+                String n = f.getName();
+                if (!f.isFile() || n.startsWith(".") || !isFontName(n)) continue;
+                a.put(Transfer.obj("name", n, "size", f.length(), "time", f.lastModified()));
+            }
+        }
+        return Transfer.obj("ok", true, "dir", dir.getAbsolutePath(), "writable", true, "fonts", a);
+    }
+
+    private JSONObject fontDelete(String name) throws Exception {
+        if (name == null || name.length() == 0 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
+            || name.startsWith(".") || !isFontName(name)) {
+            return Transfer.obj("ok", false, "msg", "文件名不对");
+        }
+        java.util.Map<String, String> kv = HostReq.kv(HostReq.run(ctx, "fontdel", "", name, 20000));
+        if ("1".equals(kv.get("ok"))) return Transfer.obj("ok", true);
+        String e = kv.containsKey("error") ? kv.get("error") : "宿主没有回应";
+        return Transfer.obj("ok", false, "msg",
+            "notfound".equals(e) ? "没有这个字体" : "delete".equals(e) ? "删除失败" : e);
+    }
 }

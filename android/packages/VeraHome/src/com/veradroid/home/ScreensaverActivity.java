@@ -329,13 +329,16 @@ public class ScreensaverActivity extends Activity {
             cell.setBackground(bg);
             cell.setPadding(dp(4), dp(4), dp(4), dp(4));
             if (it.key.equals("random")) {
+                // 图标 + 下方文字，整组居中
+                cell.setGravity(Gravity.CENTER);
                 Icons.IconView ic = new Icons.IconView(this, Icons.Kind.SHUFFLE);
                 ic.setColor(Palette.PLUM);
                 cell.addView(ic, new LinearLayout.LayoutParams(dp(52), dp(52)));
                 TextView r = Ui.text(this, "随机", 18, true);
                 r.setTextColor(Palette.PLUM);
                 r.setGravity(Gravity.CENTER);
-                cell.addView(r, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+                r.setPadding(0, dp(8), 0, 0);
+                cell.addView(r, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             } else if (it.why != null) {
                 TextView bad = Ui.text(this, "用不了\n" + shortWhy(it.why), 15, true);
                 bad.setGravity(Gravity.CENTER);

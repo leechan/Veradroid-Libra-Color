@@ -112,11 +112,10 @@ wifi_resume_body() {
     [ "$(cat "$W/wifi.was" 2>/dev/null)" = 1 ] || return 0   # Wi-Fi was off before sleep: leave it off
     dev=$(kobo_wifi_if)
     if [ ! -d "/sys/class/net/$dev" ]; then
-        t "wifi: interface missing after wake, restarting the whole stack"
+        t "wifi: interface missing after wake, safe module restart"
         type wifi_diag >/dev/null 2>&1 && wifi_diag "wake: no interface"
         type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart
-        sleep 2
-        [ -d "/sys/class/net/$dev" ] || { t "wifi: still no interface after stack restart"; return 1; }
+        [ -d "/sys/class/net/$dev" ] || { t "wifi: still no interface"; return 1; }
     fi
     st=$(cat "/sys/class/net/$dev/operstate" 2>/dev/null)
     ip=$(kobo_wifi_ip)
@@ -157,19 +156,14 @@ wifi_resume_body() {
         type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
     fi
     if ! wifi_net_ok; then
-        # 最后手段：按依赖顺序把整个 Wi-Fi 模块栈重启一次（含蓝牙模块，否则 wmt_drv 卸不掉）
-        type wifi_diag >/dev/null 2>&1 && wifi_diag "wake: before stack restart"
-        if type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart; then
-            kobo_wifi_set 1
-            i=0
-            while [ $i -lt 25 ]; do
-                wifi_net_ok && break
-                sleep 1; i=$((i + 1))
-            done
-            hostnet_write 2>/dev/null || true
-            type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
-        fi
-        type wifi_diag >/dev/null 2>&1 && wifi_diag "wake: after stack restart"
+        # 射频卡住（有接口、扫不到/连不上）先做一次不断电模块的射频循环
+        t "wifi: still no network after wake, radio cycle"
+        type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
+        kobo_wifi_set 1
+        i=0
+        while [ $i -lt 15 ]; do wifi_net_ok && break; sleep 1; i=$((i + 1)); done
+        hostnet_write 2>/dev/null || true
+        type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
     fi
     t "wifi: resumed oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null) ip=$(kobo_wifi_ip)"
 }
@@ -209,6 +203,35 @@ hostnet_fix_rules() {
         done
     done
     return 0
+}
+
+# 进 Android 后把 Wi-Fi 拉起来：接口在、已有地址就直接用；接口没了才重载模块栈，
+# 否则只做一次 kobo_wifi_set 1（supplicant + DHCP），不会动模块。
+wifi_boot_ensure() {
+    [ -f "$SYS/wifi.off" ] && return 0
+    dev=$(kobo_wifi_if)
+    if [ -d "/sys/class/net/$dev" ] && [ -n "$(kobo_wifi_ip)" ] && wifi_net_ok; then
+        hostnet_write 2>/dev/null || true
+        t "wifi: boot ensure: already online ($(kobo_wifi_ip))"
+        return 0
+    fi
+    if [ ! -d "/sys/class/net/$dev" ]; then
+        t "wifi: boot ensure: $dev missing, doing safe module restart (radio off first)"
+        type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart
+    fi
+    if [ ! -d "/sys/class/net/$dev" ]; then
+        t "wifi: boot ensure: $dev still missing"
+        return 1
+    fi
+    kobo_wifi_set 1
+    if [ -z "$(kobo_wifi_ip)" ]; then
+        t "wifi: boot ensure: no address, radio cycle + retry"
+        type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
+        kobo_wifi_set 1
+    fi
+    hostnet_write 2>/dev/null || true
+    type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
+    t "wifi: boot ensure done ip=$(kobo_wifi_ip)"
 }
 
 net_start() {

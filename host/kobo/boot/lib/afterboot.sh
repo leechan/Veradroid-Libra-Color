@@ -255,6 +255,12 @@ RDME
     # /sdcard/VeraDroid（壁纸图库、自定义图标）也是 VeraHome 建的 0700 目录，同样要跟着换属主：rc089 矩阵 kt6-5192 上重装后
     # VeraHome 从 10006 变成 10001，这个目录还属于 10006，网页传壁纸报“空间不够：剩余 0 MB”、VeraDroid/icons 里的图标不生效。
     case "$hu" in ''|*[!0-9]*) ;; *) for hd in .vdhome VeraDroid; do [ -d $SYS/data/media/0/$hd ] && chown -R "$hu" $SYS/data/media/0/$hd 2>/dev/null; done ;; esac
+    # 网页「字体」上传要写 /data/media/0/Fonts：以前这个目录是 root:root 0755，
+    # 桌面应用（普通 uid）写不进去，网页会报 Permission denied。开机时交给当前 VeraHome。
+    mkdir -p "$VD/fonts" 2>/dev/null
+    chmod 755 "$VD/fonts" 2>/dev/null
+    find "$VD/fonts" -type f -print0 2>/dev/null | xargs -0 chmod 644 2>/dev/null
+
     # WeRead and other readers keep downloads under /sdcard/Android/data and
     # /sdcard/WeRead.  The parents are often 0770 root:root after a clean
     # install, so the app's DownloadService never finishes.

@@ -46,6 +46,8 @@ wa_do() {
     storageresize) case "$arg" in ''|*[!0-9]*) echo "error=nan" ;; *) type st_request >/dev/null 2>&1 && st_request "$arg" || echo "error=notool" ;; esac | wa_put "$n" "$u" ;;
     storageauto)   case "$arg" in 0|1) type st_cmd >/dev/null 2>&1 && st_cmd auto "$arg" >/dev/null 2>&1; echo "ok=1"; type st_info >/dev/null 2>&1 && st_info ;; *) echo "error=bad value" ;; esac | wa_put "$n" "$u" ;;
     wifipsk)       wa_wifipsk "$arg" "$data" | wa_put "$n" "$u" ;;
+    fontput)       wa_fontput "$data" | wa_put "$n" "$u" ;;
+    fontdel)       wa_fontdel "$data" | wa_put "$n" "$u" ;;
     libput)        wa_libput "$arg" "$u" "$data" | wa_put "$n" "$u" ;;
     adbstart)      echo "adb.error=noipv6" | wa_put "$n" "$u" ;;
     adbstop|adbstate) echo "ok=1" | wa_put "$n" "$u" ;;
@@ -171,6 +173,38 @@ wa_wifipsk() {
     case "$hp" in ''|*[!0-9a-f]*) echo "ok=0"; echo "error=bad_psk"; return 0 ;; esac
     ( umask 077; printf '%s %s\n' "$hn" "$hp" > "$W/wifi.psk.tmp" && mv -f "$W/wifi.psk.tmp" "$W/wifi.psk" )
     echo "ok=1"
+}
+
+# 字体导入：data = "<应用私有目录里的绝对路径>|<文件名>"。root 移进 Fonts 并 chown 给 VeraHome。
+wa_fontput() {
+    pair=$1; src=${pair%%|*}; name=${pair#*|}
+    case "$name" in ''|.*|*/*) echo "ok=0"; echo "error=name"; return 0 ;; esac
+    case "$name" in *.ttf|*.TTF|*.otf|*.OTF|*.ttc|*.TTC) ;; *) echo "ok=0"; echo "error=type"; return 0 ;; esac
+    case "$src" in *..*) echo "ok=0"; echo "error=source"; return 0 ;; esac
+    case "$src" in
+        /data/media/0/.upload/*) host_src="$SYS$src" ;;
+        /data/data/"$WA_PKG"/*)  host_src="$SYS/data/user/0/$WA_PKG/${src#/data/data/$WA_PKG/}" ;;
+        /data/user/0/"$WA_PKG"/*) host_src="$SYS$src" ;;
+        *) echo "ok=0"; echo "error=source"; return 0 ;;
+    esac
+    [ -f "$host_src" ] || { echo "ok=0"; echo "error=nofile"; return 0; }
+    # Android 的 /data/media/0/Fonts 是 bind 到设备包的 fonts/（container.sh），不是 sys/data 下的目录
+    d=$VD/fonts
+    mkdir -p "$d" 2>/dev/null || { echo "ok=0"; echo "error=mkdir"; return 0; }
+    final=$name; base=${name%.*}; ext=; [ "$base" != "$name" ] && ext=.${name##*.}; k=2
+    while [ -e "$d/$final" ] && [ $k -le 99 ]; do final="$base ($k)$ext"; k=$((k + 1)); done
+    mv -f "$host_src" "$d/$final" 2>/dev/null || { echo "ok=0"; echo "error=move"; return 0; }
+    chmod 644 "$d/$final" 2>/dev/null
+    echo "ok=1"; echo "name=$final"
+}
+
+wa_fontdel() {
+    name=$1
+    case "$name" in ''|.*|*/*) echo "ok=0"; echo "error=name"; return 0 ;; esac
+    case "$name" in *.ttf|*.TTF|*.otf|*.OTF|*.ttc|*.TTC) ;; *) echo "ok=0"; echo "error=type"; return 0 ;; esac
+    d=$VD/fonts
+    [ -f "$d/$name" ] || { echo "ok=0"; echo "error=notfound"; return 0; }
+    rm -f "$d/$name" 2>/dev/null && echo "ok=1" || { echo "ok=0"; echo "error=delete"; }
 }
 
 wa_libput() {

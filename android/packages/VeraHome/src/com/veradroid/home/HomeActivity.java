@@ -69,6 +69,21 @@ public class HomeActivity extends Activity {
     private final Map<String, Long> installed = new HashMap<String, Long>();
     private final Map<String, String> appLabels = new HashMap<String, String>();
     private final Map<String, Drawable> iconCache = new HashMap<String, Drawable>();
+    // 应用图标改成后台加载：格子先显示首字母占位，图标好了再补上（启动时不再等几十个图标都画完才出内容）
+    private final Map<String, java.util.List<ImageView>> iconWaiters = new HashMap<String, java.util.List<ImageView>>();
+    private final java.util.Set<String> iconReadyBatch = new java.util.HashSet<String>();
+    private boolean iconFlushQueued;
+    private final Runnable iconFlush = new Runnable() { @Override public void run() {
+        iconFlushQueued = false;
+        if (isFinishing()) return;
+        for (String pkg : new java.util.ArrayList<String>(iconReadyBatch)) {
+            Drawable d = iconCache.get(pkg);
+            java.util.List<ImageView> l = iconWaiters.remove(pkg);
+            if (d == null || l == null) continue;
+            for (ImageView v : l) if (pkg.equals(v.getTag())) v.setImageDrawable(d);
+        }
+        iconReadyBatch.clear();
+    } };
     private PackageManager pm;
     private SharedPreferences prefs;
     private boolean resumed, inSettings;
@@ -1151,6 +1166,18 @@ public class HomeActivity extends Activity {
     private String iconKey() { return iconPx() + "|" + iconStyle() + "|" + themeVer; }
 
     /** 网格里的图标：一张正好 iconPx 见方的位图，解一次、缩一次就留着用（画的时候不再缩放）。 */
+    /** 图标还没到就空着；后台补好以后由 iconFlush 换上去（首页启动不用等所有图标）。 */
+    void bindAppIcon(ResolveInfo ri, ImageView iv) {
+        String pkg = ri.activityInfo.packageName;
+        iv.setTag(pkg);
+        Drawable d = iconCache.get(pkg);
+        if (d != null) { iv.setImageDrawable(d); return; }
+        iv.setImageDrawable(null);   // 图标没到就空着，等后台补上（不要首字母占位）
+        java.util.List<ImageView> l = iconWaiters.get(pkg);
+        if (l == null) { l = new java.util.ArrayList<ImageView>(); iconWaiters.put(pkg, l); }
+        l.add(iv);
+    }
+
     Drawable iconFor(ResolveInfo ri) {
         String pkg = ri.activityInfo.packageName;
         Drawable cached = iconCache.get(pkg);
@@ -1276,6 +1303,7 @@ public class HomeActivity extends Activity {
                 final Map<String, Long> inst = new HashMap<String, Long>();
                 final Map<String, String> labels = new HashMap<String, String>();
                 final Map<String, Drawable> icons = new HashMap<String, Drawable>();
+                final Map<String, Long> updBy = new HashMap<String, Long>();
                 final Map<String, android.content.pm.PackageInfo> piby = new HashMap<String, android.content.pm.PackageInfo>();
                 try { for (android.content.pm.PackageInfo _pi : pm.getInstalledPackages(0)) piby.put(_pi.packageName, _pi); } catch (Throwable ignored) { }
                 try {
@@ -1290,7 +1318,7 @@ public class HomeActivity extends Activity {
                         try { labels.put(pkg, String.valueOf(ri.loadLabel(pm))); } catch (Throwable ignored) { }
                         long upd = 0;
                         try { android.content.pm.PackageInfo pi = piby.get(pkg); if (pi != null) { inst.put(pkg, pi.firstInstallTime); upd = pi.lastUpdateTime; } } catch (Exception ignored) { }
-                        try { icons.put(pkg, cachedIcon(ri, size, style, upd, ik)); } catch (Throwable ignored) { }
+                        updBy.put(pkg, upd);
                     }
                     final Collator zh = Collator.getInstance(Locale.CHINA);
                     Collections.sort(list, new Comparator<ResolveInfo>() {
@@ -1333,11 +1361,35 @@ public class HomeActivity extends Activity {
                         apps.clear(); apps.addAll(list);
                         installed.clear(); installed.putAll(inst);
                         appLabels.clear(); appLabels.putAll(labels);
-                        if (ik.equals(iconKey())) { iconCache.clear(); iconCache.putAll(icons); iconCacheKey = ik; }
+                        if (ik.equals(iconKey())) {
+                            if (!ik.equals(iconCacheKey)) iconCache.clear();   // 图标设置变了才清，平时沿用上一轮已经画好的
+                            iconCacheKey = ik;
+                        }
                         appsLoadedAt = System.currentTimeMillis();
                         loadedSort = mode;
                         if (same) gridRenderedAt = appsLoadedAt; else renderGrid();
                         if (blocks != null) blocks.appsChanged();
+
+                        // 相位 B：图标在后台一个一个补，攒一小批再刷一次，避免每个图标都闪一下
+                        new Thread(new Runnable() { @Override public void run() {
+                            Ui.lowPriority();
+                            for (final ResolveInfo ri : list) {
+                                if (gen != reloadGen) return;
+                                final String pkg = ri.activityInfo.packageName;
+                                if (iconCache.get(pkg) != null && ik.equals(iconCacheKey)) continue;
+                                final Drawable d;
+                                try {
+                                    Long u = updBy.get(pkg);
+                                    d = cachedIcon(ri, size, style, u == null ? 0 : u, ik);
+                                } catch (Throwable t) { continue; }
+                                handler.post(new Runnable() { @Override public void run() {
+                                    if (gen != reloadGen || isFinishing()) return;
+                                    iconCache.put(pkg, d);
+                                    iconReadyBatch.add(pkg);
+                                    if (!iconFlushQueued) { iconFlushQueued = true; handler.postDelayed(iconFlush, 150); }
+                                } });
+                            }
+                        } }, "home-icons").start();
                     }
                 });
             }

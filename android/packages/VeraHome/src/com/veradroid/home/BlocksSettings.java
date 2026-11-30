@@ -207,6 +207,7 @@ final class BlocksSettings {
             @Override public void onToggle(boolean on) { host("KFB_ANIM_MODE=" + (on ? animLast[0] : 0)); } })));
         add(g, Blocks.row(a, "立即整屏刷新", "Clear ghosting", Blocks.button(a, "刷新", false, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("clear"); } })));
+        fontGroup(c, cfg);
         LinearLayout fg = group(c, "文字与插图");
         if (HostLink.isKobo()) {
             add(fg, Blocks.row(a, "文字笔锋加黑", "E-Ink glyph-edge Gamma (images untouched)", new Blocks.Stepper(a, FONTGAMMA_L, idx(FONTGAMMA_V, cfg.get("KFB_FONT_GAMMA"), 2), new Blocks.Stepper.Listener() {
@@ -238,6 +239,25 @@ final class BlocksSettings {
     }
 
     // ------------------------------------------------------------------ 1b. 高级显示设置
+
+    /** 文字渲染与系统字体：单独一块，放在「刷新与画质」后面当第二组。 */
+    private LinearLayout fontGroup(LinearLayout c, Map<String, String> cfg) {
+        LinearLayout sf = group(c, "文字渲染与系统字体");
+        if (HostLink.isKobo()) {
+            add(sf, Blocks.row(a, "全局 NEON 文字与字形加速", "Skia NEON & glyph cache for all apps", toggle(!"0".equals(cfg.get("KFB_SKIA_OPT")), new Icons.Toggle.Listener() {
+                @Override public void onToggle(boolean on) { host("KFB_SKIA_OPT=" + (on ? 1 : 0)); } })));
+        }
+        add(sf, Blocks.navRow(a, "系统字体", "当前：" + prefs.getString("system_font_name", "系统默认") + "（桌面、设置、阅读器一起换）", new View.OnClickListener() {
+            @Override public void onClick(View v) { a.fontDialog(); } }));
+        add(sf, Blocks.row(a, "应用到所有应用", "Apply system font to all apps (restart)", toggle(prefs.getBoolean("system_font_all", true), new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) {
+                prefs.edit().putBoolean("system_font_all", on).commit();
+                a.systemFontAll(on ? prefs.getString("system_font_path", null) : null);
+            } })));
+        add(sf, Blocks.navRow(a, "导入字体", "在传输网页上传 .ttf / .otf 自动进入字体库", new View.OnClickListener() {
+            @Override public void onClick(View v) { a.startActivity(new Intent(a, TransferActivity.class)); } }));
+        return sf;
+    }
 
     private LinearLayout displayAdvContent() {
         LinearLayout c = content();
@@ -284,20 +304,6 @@ final class BlocksSettings {
             @Override public void onStep(int i) { host("KFB_LIGHTF=" + Panel.LIGHTF_V[i]); } })));
         add(wf, Blocks.row(a, "深色加深", "Darken light text", toggle("1".equals(cfg.get("KFB_DARKEN")), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { host("KFB_DARKEN=" + (on ? 1 : 0)); } })));
-        LinearLayout sf = group(c, "文字渲染与系统字体");
-        if (HostLink.isKobo()) {
-            add(sf, Blocks.row(a, "全局 NEON 文字与字形加速", "Skia NEON & glyph cache for all apps", toggle(!"0".equals(cfg.get("KFB_SKIA_OPT")), new Icons.Toggle.Listener() {
-                @Override public void onToggle(boolean on) { host("KFB_SKIA_OPT=" + (on ? 1 : 0)); } })));
-        }
-        add(sf, Blocks.navRow(a, "系统字体", "当前：" + prefs.getString("system_font_name", "系统默认") + "（桌面、设置、阅读器一起换）", new View.OnClickListener() {
-            @Override public void onClick(View v) { a.fontDialog(); } }));
-        add(sf, Blocks.row(a, "应用到所有应用", "Apply system font to all apps (restart)", toggle(prefs.getBoolean("system_font_all", true), new Icons.Toggle.Listener() {
-            @Override public void onToggle(boolean on) {
-                prefs.edit().putBoolean("system_font_all", on).commit();
-                a.systemFontAll(on ? prefs.getString("system_font_path", null) : null);
-            } })));
-        add(sf, Blocks.navRow(a, "导入字体", "在传输网页上传 .ttf / .otf 自动进入字体库", new View.OnClickListener() {
-            @Override public void onClick(View v) { a.startActivity(new Intent(a, TransferActivity.class)); } }));
         return c;
     }
 

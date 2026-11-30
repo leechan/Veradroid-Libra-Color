@@ -612,7 +612,11 @@ final class Transfer {
     private void afterFile(File f, Task t) {
         received++;
         if (isApk(f.getName())) install(f, t);
-        else if (isFont(f.getName())) { t.state = "done"; t.msg = "字体已导入，去设置→显示选择"; }
+        else if (isFont(f.getName())) {
+            java.util.Map<String, String> kv = HostReq.kv(HostReq.run(ctx, "fontput", "", f.getAbsolutePath() + "|" + f.getName(), 120000));
+            if ("1".equals(kv.get("ok"))) { t.state = "done"; t.msg = "字体已导入，去设置→显示选择"; f.delete(); }
+            else { t.state = "error"; t.msg = "导入字体失败：" + (kv.containsKey("error") ? kv.get("error") : "宿主没有回应"); }
+        }
         else { t.state = "done"; t.msg = "已保存"; }
         f.setReadable(true, false);
     }
@@ -724,9 +728,9 @@ final class Transfer {
     private File targetDir(String name, String to) {
         if (isApk(name)) return tmpDir();
         if (isFont(name)) {
-            File f = new File("/data/media/0/Fonts");
-            f.mkdirs();
-            return f;
+            // 字体先收到应用私有目录，传完由宿主（root）移进 /data/media/0/Fonts 并设属主：
+            // 那个目录/旧文件可能是 root 所有，应用直接写会 Permission denied。
+            return tmpDir();
         }
         return dirFor(to);
     }

@@ -540,6 +540,22 @@ enum mode { IDLE, PENDING, PASS, EDGE_B, EDGE_T, EDGE_L, TWO, SWALLOW, EDGE_FWD,
 static enum mode md = IDLE;
 static enum mode edge_kind = IDLE;     /* which edge strip (EDGE_B / EDGE_T) an EDGE_FWD touch started in */
 static int EDGE_HOLD_MS = 60;          /* how long a touch in the edge strip is held before Android gets it (a back swipe fits inside) */
+static int EDGE_HOLD_TOP = -1;         /* top edge (pull-down panel) hold; -1 = same as EDGE_HOLD_MS. Long on purpose:
+                                          a pull-down must never reach the app first (WeRead's search box would take the tap
+                                          and pop the keyboard), while a plain tap is still delivered on lift. */
+static int edge_hold(int md) { return (md == EDGE_T && EDGE_HOLD_TOP >= 0) ? EDGE_HOLD_TOP : EDGE_HOLD_MS; }
+static int EDGE_SWIPE_TOP = -1;        /* top edge pull-down distance; -1 = same as EDGE_SWIPE (a short pull is easier) */
+static int edge_swipe_th(int md) { return (md == EDGE_T && EDGE_SWIPE_TOP > 0) ? EDGE_SWIPE_TOP : EDGE_SWIPE; }
+/* 顶边：手指是否已经动过（>6px）。没动 = 点击，可以早点交给应用；动了 = 下拉，继续按住等面板 */
+static int edge_moved(int md) {
+    if (md != EDGE_T) return 0;
+    int s = 0;
+    for (int i = 0; i < MAXSLOT; i++) if (sl[i].active) { s = i; break; }
+    if (!sl[s].active) return 0;
+    int sx = sl[s].sx >= 0 ? sl[s].sx : sl[s].x;
+    int sy = sl[s].sy >= 0 ? sl[s].sy : sl[s].y;
+    return abs(sl[s].x - sx) > 16 || abs(sl[s].y - sy) > 16;   /* 点击时的轻微漂移不算“下拉” */
+}
 static int EDGE_SWIPE = 80;            /* vertical distance that turns an edge touch into back / panel */
 static struct input_event held[MAXEV];
 static int nheld = 0;
@@ -1337,7 +1353,10 @@ static void handle_frame(struct input_event *fr, int n)
                 md = TWO; two_t0 = now_ms();
                 two_begin();
             } else if (eb) md = EDGE_B;
-            else if (gest && G_EDGE_PANEL && sy < (EDGE_TOP >= 0 ? EDGE_TOP : EDGE)) md = EDGE_T;
+            else if (gest && G_EDGE_PANEL && sy < (EDGE_TOP >= 0 ? EDGE_TOP : EDGE)) {
+                md = EDGE_T;
+                logf_("top edge: start y=%d (strip %d)", sy, EDGE_TOP >= 0 ? EDGE_TOP : EDGE);
+            }
             else if (gest && G_EDGE_LIGHT && el_begin(sx, sy)) md = EDGE_L;
             else if (!two_any()) {          /* all two-finger gestures off: zero-wait pass-through to Android */
                 flush_held(); md = PASS;
@@ -1403,7 +1422,7 @@ static void handle_frame(struct input_event *fr, int n)
         int sy = sl[cur_slot].sy >= 0 ? sl[cur_slot].sy : sl[cur_slot].y;
         int dx = sl[cur_slot].x - sx;
         int dy = sl[cur_slot].y - sy;
-        int swipe = !corner_fired && ((md == EDGE_B && dy < -EDGE_SWIPE) || (md == EDGE_T && dy > EDGE_SWIPE)) && abs(dy) > abs(dx);
+        int swipe = !corner_fired && ((md == EDGE_B && dy < -EDGE_SWIPE) || (md == EDGE_T && dy > edge_swipe_th(md))) && abs(dy) > abs(dx);
         if (active == 0) {
             if (swipe) {                    /* a fast flick that ended before the swipe was seen while held */
                 corner_fired = 1;
@@ -1411,16 +1430,28 @@ static void handle_frame(struct input_event *fr, int n)
             } else if (!corner_fired) {     /* a tap: deliver the held press and this release to Android */
                 for (int i = 0; i < n && nheld < MAXEV; i++) held[nheld++] = fr[i];
                 flush_held();
+                if (md == EDGE_B) logf_("bottom edge: tap flushed (%lld ms)", now_ms() - t_down);
+                else if (md == EDGE_T) logf_("top edge: tap flushed on lift (%lld ms)", now_ms() - t_down);
             }
             md = IDLE; nheld = 0;
         } else if (swipe) {
             corner_fired = 1;               /* fire as soon as the swipe is long enough; the held press never reaches Android */
             nheld = 0;
             if (md == EDGE_B) eb_swipe(0);  /* thirds with a hold action: armed (EDGE_ARM) until lift / hold */
-            else action("panel", NULL);
+            else {
+                logf_("top edge: panel dy=%d after %lld ms", dy, now_ms() - t_down);
+                action("panel", NULL);
+            }
         } else if (!corner_fired) {
             for (int i = 0; i < n && nheld < MAXEV; i++) held[nheld++] = fr[i];
-            if (now_ms() - t_down >= EDGE_HOLD_MS || nheld >= MAXEV - 8) {
+            /* 顶边往上滑 / 横向滑明显不是“下拉面板”：立刻交给应用去滚，别按住不放；
+               没动过的点击到时间就交给应用（键盘/搜索框照常），动过的下拉继续按住等面板 */
+            /* 只有明显横向（>24px 且横向是纵向的两倍）才算“不是下拉”；斜着下拉时别提前交给应用 */
+            int up_top = (md == EDGE_T) && (dy < -12 || (abs(dx) > 24 && abs(dx) > 2 * abs(dy)));
+            int tap_ok = now_ms() - t_down >= edge_hold(md) && !edge_moved(md);
+            if (up_top || tap_ok || nheld >= MAXEV - 8) {
+                if (md == EDGE_T) logf_("top edge: %s forwarded (dx=%d dy=%d %lld ms)",
+                                        up_top ? "up/horizontal" : "tap", dx, dy, now_ms() - t_down);
                 flush_held();              /* not a gesture (yet): Android gets the press, the rest of the touch is forwarded */
                 edge_kind = md;
                 md = EDGE_FWD;
@@ -1480,7 +1511,11 @@ static void handle_frame(struct input_event *fr, int n)
         int dx = sl[cur_slot].x - sx;
         int dy = sl[cur_slot].y - sy;
         dz_forward(fr, n);
-        if (active == 0) { md = IDLE; break; }
+        if (active == 0) {
+            if (edge_kind == EDGE_B) logf_("bottom edge: lift forwarded (%lld ms)", now_ms() - t_down);
+            if (edge_kind == EDGE_T) logf_("top edge: tap forwarded then lift (%lld ms)", now_ms() - t_down);
+            md = IDLE; break;
+        }
         if (!corner_fired && ((edge_kind == EDGE_B && dy < -EDGE_SWIPE) || (edge_kind == EDGE_T && dy > EDGE_SWIPE)) && abs(dy) > abs(dx)) {
             corner_fired = 1;               /* the swipe turned out to be a gesture after all: take the touch back from Android */
             cancel_to_android();
@@ -2055,6 +2090,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--corner") && i + 1 < argc) CORNER = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--corner-ms") && i + 1 < argc) CORNER_MS = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--edge-hold") && i + 1 < argc) EDGE_HOLD_MS = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--edge-hold-top") && i + 1 < argc) EDGE_HOLD_TOP = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--edge-swipe-top") && i + 1 < argc) EDGE_SWIPE_TOP = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--edge-swipe") && i + 1 < argc) EDGE_SWIPE = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--edge-back") && i + 1 < argc) EDGE_BACK = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-gestures")) GESTURES = 0;
@@ -2204,7 +2241,7 @@ int main(int argc, char **argv)
         int pto = -1;
         long long dl = -1;
         if (md == PENDING) dl = t_down + WINDOW_MS;
-        else if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1) dl = t_down + EDGE_HOLD_MS;
+        else if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1) dl = t_down + edge_hold(md);
         else if (md == EDGE_L && !el_active && count_active() == 1) dl = el_t0 + EL_HOLD_MS;
         else if (md == EDGE_ARM) dl = now_t + 10;
         else if (md == TWO && !two_done && G_TWO_LONG) dl = two_t0 + 2000;
@@ -2262,7 +2299,7 @@ int main(int argc, char **argv)
                     two_begin();
                 } else { flush_held(); md = PASS; }
             }
-            if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1 && now_ms() - t_down >= EDGE_HOLD_MS) {
+            if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1 && now_ms() - t_down >= edge_hold(md) && !edge_moved(md)) {
                 flush_held();                    /* held still in the edge strip (long press there): let Android have it now */
                 edge_kind = md;
                 md = EDGE_FWD;

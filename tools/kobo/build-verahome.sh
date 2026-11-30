@@ -126,10 +126,21 @@ find "$WORK/cls" -name '*.class' > "$WORK/cls.list"
     @"$WORK/cls.list"
 
 echo "[4/5] Packaging APK with aapt2 (AndroidManifest.xml + assets + classes.dex) ..."
+# 桌面显示的版本号跟宿主包一致（host/kobo/VERSION，例如 1.1.6-kobo-multi）
+VER_NAME=$(head -n 1 "$TOP/host/kobo/VERSION" 2>/dev/null | tr -d '\r\n')
+[ -n "$VER_NAME" ] || VER_NAME=1.0.0
+VER_CODE=$(printf '%s' "$VER_NAME" | awk -F'[^0-9]' '{ if ($1 + 0 > 0) printf "%d%02d%02d", $1, $2, $3; else print 100 }')
+[ -n "$VER_CODE" ] || VER_CODE=100
+echo "      versionName=$VER_NAME versionCode=$VER_CODE"
+# aapt2 的 --version-* 只在 manifest 没写时才生效，这里直接改一份 manifest
+sed -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$VER_CODE\"/" \
+    -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"$VER_NAME\"/" \
+    "$SRC_DIR/AndroidManifest.xml" > "$WORK/AndroidManifest.xml"
+grep -q "versionName=\"$VER_NAME\"" "$WORK/AndroidManifest.xml" || { echo "build-verahome: failed to inject version" >&2; exit 2; }
 "$AAPT2" link \
     -o "$WORK/unsigned.apk" \
     -I "$ANDROID_JAR" \
-    --manifest "$SRC_DIR/AndroidManifest.xml" \
+    --manifest "$WORK/AndroidManifest.xml" \
     -A "$SRC_DIR/assets" \
     --min-sdk-version 25 \
     --target-sdk-version 25 \

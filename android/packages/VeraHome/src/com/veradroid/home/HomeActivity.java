@@ -1578,18 +1578,14 @@ public class HomeActivity extends Activity {
         }
         box.addView(row);
         final int boxW = (int) (getResources().getDisplayMetrics().widthPixels * 0.82);
-        FrameLayout root = new FrameLayout(this);
-        View scrim = new View(this);
-        scrim.setBackgroundColor(0x40000000);
-        scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
-        root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(box, new FrameLayout.LayoutParams(boxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-        d.setContentView(root);
+        d.setContentView(box);
+        Ui.scrim(this, d);
         d.show();
         Window w = d.getWindow();
         if (w != null) {
+            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            w.setLayout(boxW, ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setWindowAnimations(0);
         }
     }

@@ -360,20 +360,15 @@ public class WifiActivity extends Activity {
         sv.addView(body, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bodyH));
 
-        FrameLayout root = new FrameLayout(this);
-        View scrim = new View(this);
-        scrim.setBackgroundColor(0x40000000);
-        scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
-        root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(box, new FrameLayout.LayoutParams(boxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-
-        d.setContentView(root);
+        d.setContentView(box);
+        Ui.scrim(this, d);
         d.show();
         Window w = d.getWindow();
         if (w != null) {
+            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             w.setWindowAnimations(0);
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            w.setLayout(boxW, ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setGravity(Gravity.CENTER);
         }
         Ui.pageKeys(d, sv);

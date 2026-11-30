@@ -365,6 +365,7 @@ public class HostService extends Service {
                 w.setWindowAnimations(0);
             }
             d.show();
+            if (w != null) w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             if (w != null) w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.86), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
             usbDialog = d;
         } catch (Throwable e) { android.util.Log.w("VeraHome", "usb dialog: " + e); }
@@ -410,6 +411,7 @@ public class HostService extends Service {
                 w.setWindowAnimations(0);
             }
             d.show();
+            if (w != null) w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             if (w != null) w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.86), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
             noticeDialog = d; noticeText = m;
         } catch (Throwable t) { android.util.Log.w("VeraHome", "notice dialog: " + t); }

@@ -184,7 +184,7 @@ class PageScrollView extends ScrollView {
 
     /**
      * 条目（内容坐标的 [上, 下]），按从上到下：内容的每个子控件；比七成屏幕还高的竖排分组（LinearLayout，设置页的长分组）
-     * 再拆成它里面的每一行。矮一些的卡片（首页的天气、日历）整张算一条，不会被拆开、丢了框的下边。
+     * 再拆成它里面的每一行。矮一些的卡片（首页的日历、诗词）整张算一条，不会被拆开、丢了框的下边。
      */
     private java.util.List<int[]> leaves() {
         java.util.List<int[]> out = new java.util.ArrayList<int[]>();

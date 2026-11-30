@@ -30,8 +30,6 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -81,14 +79,12 @@ final class WebAdmin {
             if (p.equals("/api/screenshot")) { screenshot(out); return true; }
             if (p.equals("/api/sys/settings")) { Transfer.json(out, 200, sysSettings()); return true; }
             if (p.equals("/api/sys/storage")) { Transfer.json(out, 200, kvJson(HostReq.run(ctx, "storage", null, null, 20000))); return true; }
-            if (p.equals("/api/sys/update")) { Transfer.json(out, 200, updateInfo()); return true; }
             if (p.equals("/api/bt")) { Transfer.json(out, 200, btState("1".equals(r.q.get("refresh")))); return true; }
-            if (p.equals("/api/diag/result")) { Transfer.json(out, 200, diagResult()); return true; }
             if (p.equals("/api/du")) { Transfer.json(out, 200, kvJson(HostReq.run(ctx, "du", null, null, 180000))); return true; }
             return false;
         }
         // 只读自己的接口的请求体：上传（/api/upload）等老接口的请求体要原样留给 Transfer
-        if (!(p.startsWith("/api/fs/") || p.startsWith("/api/app/") || p.startsWith("/api/ssh/") || p.startsWith("/api/adb/") || p.startsWith("/api/sys/") || p.startsWith("/api/bt/") || p.startsWith("/api/diag/") || p.equals("/api/theme/icon/clear"))) return false;
+        if (!(p.startsWith("/api/fs/") || p.startsWith("/api/app/") || p.startsWith("/api/ssh/") || p.startsWith("/api/adb/") || p.startsWith("/api/sys/") || p.startsWith("/api/bt/") || p.equals("/api/theme/icon/clear"))) return false;
         JSONObject b;
         try { b = new JSONObject(new String(t.body(r, in, 16384), "UTF-8")); }
         catch (Exception e) { b = new JSONObject(); }
@@ -132,11 +128,6 @@ final class WebAdmin {
             int n = b.optInt("n", 0);
             if (n < 1 || n > 100) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", "编号不对")); return true; }
             Transfer.json(out, 200, adb(HostReq.run(ctx, "adbkeydel", String.valueOf(n), null, 30000)));
-            return true;
-        }
-        if (p.equals("/api/diag/upload")) {
-            HostLink.cmd("diag-upload");
-            Transfer.json(out, 200, Transfer.obj("ok", true, "since", System.currentTimeMillis()));
             return true;
         }
         if (p.equals("/api/sys/display")) { Transfer.json(out, 200, setDisplay(b.optString("key"), b.optString("value"))); return true; }
@@ -1002,12 +993,6 @@ final class WebAdmin {
         Transfer.send(out, 200, "image/png", png, "Content-Disposition: inline; filename=\"" + name + "\"\r\n");
     }
 
-    private JSONObject diagResult() throws Exception {
-        File f = new File(HostLink.CTL + "diag.upload.result");
-        JSONObject o = Transfer.obj("ok", true, "time", f.isFile() ? f.lastModified() : 0);
-        for (Map.Entry<String, String> e : HostLink.kv(f.getPath()).entrySet()) o.put("r_" + e.getKey(), e.getValue());
-        return o;
-    }
 
     // ================================================================== system
 
@@ -1078,40 +1063,4 @@ final class WebAdmin {
         return Transfer.obj("ok", true);
     }
 
-    /** Read-only: what the official server offers (whole package and the home app). Installs nothing. */
-    private JSONObject updateInfo() throws Exception {
-        JSONObject o = Transfer.obj("ok", true);
-        String base = "https://veradroid.wenjin.jp";
-        String kernel = System.getProperty("os.version", "");
-        String meta = kernel.startsWith("4.") || kernel.startsWith("3.") ? base + "/static/bootstrap-k49.json" : base + "/api/bootstrap";
-        try {
-            JSONObject j = new JSONObject(httpGet(meta));
-            o.put("latest", j.optString("version"));
-        } catch (Throwable e) { o.put("latestError", "连不上更新服务器"); }
-        try {
-            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
-            o.put("home", pi.versionName);
-            JSONObject j = new JSONObject(httpGet(base + "/api/ota/check?package=com.veradroid.home&version_code=" + pi.versionCode
-                + "&version_name=" + URLEncoder.encode(pi.versionName, "UTF-8") + "&model=" + URLEncoder.encode(Update.model(ctx), "UTF-8")));
-            o.put("homeUpdate", j.optBoolean("update", false));
-            if (j.has("version_name")) o.put("homeLatest", j.optString("version_name"));
-        } catch (Throwable e) { o.put("homeError", "连不上更新服务器"); }
-        Map<String, String> h = HostReq.kv(sysinfoOrLast());
-        if (h.containsKey("vdversion")) o.put("current", h.get("vdversion"));
-        return o;
-    }
-
-    private static String httpGet(String url) throws Exception {
-        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
-        h.setConnectTimeout(8000); h.setReadTimeout(10000);
-        h.setRequestProperty("User-Agent", "VeraDroid/WebAdmin");
-        try {
-            InputStream in = h.getInputStream();
-            ByteArrayOutputStream bo = new ByteArrayOutputStream();
-            byte[] b = new byte[8192]; int n;
-            while ((n = in.read(b)) > 0 && bo.size() < 262144) bo.write(b, 0, n);
-            in.close();
-            return bo.toString("UTF-8");
-        } finally { h.disconnect(); }
-    }
 }

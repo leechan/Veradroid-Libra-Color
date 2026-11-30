@@ -525,8 +525,7 @@ final class Blocks {
      * 这几页自己在 onResume 里把状态栏藏起来了（setSuppressed），不用让。
      */
     static int statusInset(android.app.Activity a) {
-        if (a instanceof StatsActivity || a instanceof StorageActivity || a instanceof BackupActivity || a instanceof StoreActivity || a instanceof FontStoreActivity || a instanceof InboxActivity
-            || a instanceof TransferActivity || a instanceof HomeActivity) return 0;
+        if (a instanceof StatsActivity || a instanceof StorageActivity || a instanceof BackupActivity || a instanceof TransferActivity || a instanceof HomeActivity) return 0;
         try { if (!Store.prefs(a, "home").getBoolean("statusbar", true)) return 0; } catch (Throwable ignored) { }
         return dp(a, 18);
     }

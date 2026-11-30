@@ -464,7 +464,7 @@ final class Transfer {
         File d = new File("/data");
         String ver = "";
         try { ver = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName; } catch (Exception ignored) { }
-        return obj("ok", true, "name", Update.model(ctx), "free", d.getUsableSpace(), "received", received,
+        return obj("ok", true, "name", android.os.Build.MODEL, "free", d.getUsableSpace(), "received", received,
             "idleMin", idleMs / 60000, "books", BOOKS, "kindle", KINDLE, "token", csrf, "home", ver);
     }
 

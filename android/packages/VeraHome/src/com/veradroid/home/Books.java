@@ -213,9 +213,7 @@ final class Books {
                 // 文件名里没有 song / heiti / kai 的导入字体在“系统字体”里看不到。
                 if (dir.endsWith("/KindleFonts") && !wanted(n)) continue;
                 if (f.length() < 1024) continue;   // 空文件 / 没传完
-                // 字体商店下载的：用商店里的名字（文件名是给宿主用的字母数字）
-                String shop = dir.endsWith("/Fonts") ? FontStoreActivity.displayName(f.getName()) : null;
-                String label = shop != null ? shop : label(f.getName());
+                String label = label(f.getName());
                 boolean dup = false;
                 for (Font o : out) if (o.name.equals(label)) { dup = true; break; }
                 if (!dup) out.add(new Font(label, f.getAbsolutePath()));

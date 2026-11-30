@@ -421,7 +421,7 @@ final class Lib {
                     @Override public void onPick(int which) {
                         if (which == 0) openBuiltin(a, b);
                         else if (koreaderInstalled(a)) openKoreader(a, b);
-                        else a.startActivity(new Intent(a, StoreActivity.class));
+                        else VeraToast.show(a, "没有安装 KOReader，先从“我的 → 传输”装一个");
                     }
                 }).negative("取消", null).show();
             return;
@@ -461,7 +461,7 @@ final class Lib {
         android.os.StrictMode.VmPolicy vp = android.os.StrictMode.getVmPolicy();
         android.os.StrictMode.setVmPolicy(new android.os.StrictMode.VmPolicy.Builder().build());
         try { a.startActivity(i); adopt(a, b); touch(a, b); }
-        catch (ActivityNotFoundException e) { VeraToast.show(a, b.builtin() ? "还没装 KOReader，可在软件商店安装" : "这种格式要用 KOReader 打开，可在软件商店安装"); }
+        catch (ActivityNotFoundException e) { VeraToast.show(a, b.builtin() ? "还没装 KOReader，可从“我的 → 传输”安装" : "这种格式要用 KOReader 打开，可从“我的 → 传输”安装"); }
         catch (Exception e) { VeraToast.show(a, "打不开 KOReader：" + e.getMessage()); }
         finally { android.os.StrictMode.setVmPolicy(vp); }
     }

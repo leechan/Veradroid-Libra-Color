@@ -109,7 +109,7 @@ final class Fonts {
     static Typeface typeface(Context c) { load(c); return cached; }
 
     /**
-     * 换系统字体（设置里的“系统字体”和字体商店都走这里）：桌面 / 设置 / 阅读器一起换；开着“应用到所有应用”时
+     * 换系统字体（设置里的“系统字体”走这里）：桌面 / 设置 / 阅读器一起换；开着“应用到所有应用”时
      * 告诉宿主（SYSTEM_FONT），和宿主现在用着的不一样就问要不要重启 Android。path = null：回到系统默认。
      */
     static void setSystem(final android.app.Activity a, String path, String name) {

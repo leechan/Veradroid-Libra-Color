@@ -208,15 +208,6 @@ public class HomeActivity extends Activity {
         builtDpi = getResources().getConfiguration().densityDpi;
         Stats.pruneAsync(this);   // 偏好文件里过期的每日统计和已删书的进度键（一天最多一次，后台）
         standalone = getClass() != HomeActivity.class;
-        // If VeraHome itself dies, queue a system diagnostic upload before the
-        // process goes away. The host watchdog catches native crashes separately.
-        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
-            @Override public void uncaughtException(Thread th, Throwable e) {
-                DiagConsent.onCrash(getApplicationContext());   // 先问再传（DiagConsent）：没选过就只记下，下次起来时问
-                if (prev != null) prev.uncaughtException(th, e);
-            }
-        });
         pm = getPackageManager();
         prefs = Store.prefs(this, "home");
         Store.savedName(this);   // prefs 被写坏时用 name.txt 恢复设备名
@@ -293,7 +284,6 @@ public class HomeActivity extends Activity {
         themeVer = Theme.version();
         // 开机这一刻不压住第一帧：开机画面盖着屏幕，而 WindowManager 要等主页画出来才算开机完成（压住会拖慢开机）
         if (standalone || getIntent().getBooleanExtra("settings", false) || getIntent().getBooleanExtra("me", false)) openSettingsEntry(); else showHome();
-        if (!standalone) handler.postDelayed(new Runnable() { @Override public void run() { if (!isFinishing()) DiagConsent.askIfPending(HomeActivity.this); } }, 3000);
     }
 
     /**
@@ -356,7 +346,6 @@ public class HomeActivity extends Activity {
     @Override protected void onDestroy() {
         try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) { }
         Lib.removeListener(libListener);
-        stopUploadWatch();
         super.onDestroy();
     }
 
@@ -406,7 +395,6 @@ public class HomeActivity extends Activity {
             // Returning from an app does not change the launcher list; keep the existing e-ink grid.
             if (appsLoadedAt == 0) { if (blocks != null) reloadAfterFirstDraw(); else reload(); }
             else if (!iconKey().equals(iconCacheKey)) showHome();   // 主题变了：同步重画这一页
-            Update.maybe(this);
             // 从阅读器 / 应用回来：进度、时间在窗口重新画出来之前就同步改好，不留到之后再补一次
             if (libReady && Lib.refreshProgress(this) && libPage != null) { if (mainTab == TAB_LIB) libPage.refresh(); else libPage.refreshSoon(); }
             refreshStatus();
@@ -442,7 +430,6 @@ public class HomeActivity extends Activity {
             };
             CtlWatch.add(statusWatch);
         }
-        showUploadResult();
     }
 
     private CtlWatch.Listener statusWatch;
@@ -964,15 +951,14 @@ public class HomeActivity extends Activity {
     /** 顶栏右边的菜单（Kobo 主页右上角的三点菜单）。 */
     void mainMenu() {
         new VeraDialog.Builder(this)
-            .items(new String[] { "传书", "软件商店", "使用统计", "全部设置", "整屏刷新一次", "回到 Kobo", "关机…" }, new VeraDialog.OnPick() {
+            .items(new String[] { "传书", "使用统计", "全部设置", "整屏刷新一次", "回到 Kobo", "关机…" }, new VeraDialog.OnPick() {
                 @Override public void onPick(int which) {
                     switch (which) {
                     case 0: startActivity(new Intent(HomeActivity.this, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
-                    case 1: startActivity(new Intent(HomeActivity.this, StoreActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
-                    case 2: startActivity(new Intent(HomeActivity.this, StatsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
-                    case 3: tab = -1; openSettingsEntry(); changed(); break;
-                    case 4: HostLink.cmd("clear"); break;
-                    case 5: HostLink.cmd("exit"); break;
+                    case 1: startActivity(new Intent(HomeActivity.this, StatsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
+                    case 2: tab = -1; openSettingsEntry(); changed(); break;
+                    case 3: HostLink.cmd("clear"); break;
+                    case 4: HostLink.cmd("exit"); break;
                     default: powerMenu(); break;
                     }
                 }
@@ -1098,9 +1084,7 @@ public class HomeActivity extends Activity {
         gridHolder.removeAllViews();
         // 主页只放已安装的应用；图书馆在底部导航里单独打开。
         java.util.List<ResolveInfo> items = new java.util.ArrayList<ResolveInfo>(apps);
-        // store + stats tiles are always first. The Send-to-Kobo tile was only an instruction dialog
-        // (Amazon delivers to the native Kobo library, not to VeraDroid), so it is gone.
-        int total = items.size() + 2;
+        int total = items.size();
         int pages = Math.max(1, (total + perPage - 1) / perPage);
         if (gridPage >= pages) gridPage = pages - 1;
         int c = cols(), from = gridPage * perPage, to = Math.min(total, from + perPage);
@@ -1111,40 +1095,17 @@ public class HomeActivity extends Activity {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 gridHolder.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cellHeight()));
             }
-            if (i == 0) row.addView(storeCell(), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
-            else if (i == 1) row.addView(statsCell(), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
-            else row.addView(cell(items.get(i - 2)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            row.addView(cell(items.get(i)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         }
         if (row != null) for (int k = (to - from) % c; k != 0 && k < c; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         if (apps.isEmpty() && gridPage == 0) {
-            TextView empty = text("还没有安装其他应用。\n\n点右上角菜单里的“传书”，或把 APK 放进 veradroid/apps。\n\n软件商店在左上角。", 16, false);
+            TextView empty = text("还没有安装其他应用。\n\n点右上角菜单里的“传书”，或把 APK 放进 veradroid/apps。", 16, false);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(32), dp(24), dp(32), 0);
             gridHolder.addView(empty);
         }
         pager.setVisibility(pages > 1 ? View.VISIBLE : View.INVISIBLE);
         pageLabel.setText((gridPage + 1) + " / " + pages);
-    }
-
-    /** Pinned store tile: looks like an installed app, but is part of VeraHome. */
-    private View storeCell() {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setGravity(Gravity.CENTER_HORIZONTAL);
-        c.setPadding(dp(4), dp(10), dp(4), dp(8));
-        Icons.IconView icon = new Icons.IconView(this, Icons.Kind.STORE);
-        c.addView(icon, new LinearLayout.LayoutParams(iconPx(), iconPx()));
-        TextView t = text("软件商店", 17, true);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(6), 0, 0);
-        c.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        c.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                startActivity(new Intent(HomeActivity.this, StoreActivity.class));
-                overridePendingTransition(0, 0);
-            }
-        });
-        return c;
     }
 
     /** Local battery/reading stats; not an installed APK. */
@@ -1677,7 +1638,7 @@ public class HomeActivity extends Activity {
     /** One Wi-Fi switch instead of separate "open" and "close" actions. */
     private void wifiSwitch(LinearLayout list) {
         final int[] on = { HostLink.num(HostLink.kv(HostLink.CTL + "status"), "wifi", 1) };
-        LinearLayout r = row(list, "Wi-Fi", "VeraDroid 通过宿主 Wi-Fi 联网；关闭后软件商店、OTA 和 SSH 都会断开。");
+        LinearLayout r = row(list, "Wi-Fi", "VeraDroid 通过宿主 Wi-Fi 联网；关闭后传书网页和 SSH 都会断开。");
         Icons.Toggle.Listener wl = new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean value) {
                 on[0] = value ? 1 : 0;
@@ -1716,93 +1677,6 @@ public class HomeActivity extends Activity {
                     changed();
                 }
             }).show();
-    }
-
-    // ------------------------------------------------------------------ 问题反馈 / 日志上传结果
-
-    /** 问题反馈：一段话 + 完整系统日志。文字先写到 ctl/feedback.txt，宿主的 feedback 命令把它放进诊断目录再一起上传。 */
-    void feedbackDialog() {
-        final EditText input = new EditText(this);
-        input.setHint("例如：打开某本书以后翻页没有反应");
-        input.setHintTextColor(Color.BLACK);
-        input.setTextColor(Color.BLACK);
-        input.setMinLines(3);
-        input.setMaxLines(5);
-        input.setGravity(Gravity.TOP | Gravity.LEFT);
-        input.setTextSize(18);
-        input.setTypeface(Fonts.typeface(this));
-        input.setBackground(Ui.frame(this, false));
-        input.setPadding(dp(12), dp(10), dp(12), dp(10));
-        input.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(500) });
-        new VeraDialog.Builder(this).title("问题反馈")
-            .message("最多 500 字。提交后会保存并上传完整系统日志（可能包含打开过的网址和书名），这段话放在日志包里一起发出。")
-            .view(input).negative("取消", null)
-            .positive("提交", new Runnable() {
-                @Override public void run() {
-                    String t = input.getText().toString().trim();
-                    if (t.length() == 0) { VeraToast.show(HomeActivity.this, "没有填写内容，未提交"); return; }
-                    if (!writeFeedback(t)) { VeraToast.show(HomeActivity.this, "保存反馈失败，未提交"); return; }
-                    watchUpload("反馈已提交");
-                    HostLink.cmd("feedback");
-                    VeraToast.show(HomeActivity.this, "正在收集日志并上传，大约一两分钟…");
-                }
-            }).show();
-    }
-
-    private static boolean writeFeedback(String text) {
-        try {
-            File tmp = new File(HostLink.CTL + "feedback.tmp");
-            java.io.FileOutputStream o = new java.io.FileOutputStream(tmp);
-            o.write((text + "\n").getBytes("UTF-8"));
-            o.close();
-            return tmp.renameTo(new File(HostLink.CTL + "feedback.txt"));
-        } catch (Exception e) { return false; }
-    }
-
-    private static final String UPLOAD_RESULT = "diag.upload.result";
-    private CtlWatch.Listener uploadWatch;
-    private String uploadTitle, uploadPending;
-    private final Runnable uploadTimeout = new Runnable() {
-        @Override public void run() { if (uploadWatch != null) uploadDone("ok=0\nerror=等了 6 分钟没有结果，可能没有网络"); }
-    };
-
-    /** 等宿主写出上传结果（inotify，不轮询），然后把编号或失败原因告诉用户。 */
-    private void watchUpload(String okTitle) {
-        stopUploadWatch();
-        uploadTitle = okTitle;
-        new File(HostLink.CTL + UPLOAD_RESULT).delete();
-        uploadWatch = new CtlWatch.Listener() {
-            @Override public void onCtl(String path) {
-                if (!UPLOAD_RESULT.equals(path)) return;
-                handler.post(new Runnable() { @Override public void run() { if (uploadWatch != null) uploadDone(null); } });
-            }
-        };
-        CtlWatch.add(uploadWatch);
-        handler.postDelayed(uploadTimeout, 360000);
-    }
-
-    private void stopUploadWatch() {
-        handler.removeCallbacks(uploadTimeout);
-        if (uploadWatch != null) { CtlWatch.remove(uploadWatch); uploadWatch = null; }
-    }
-
-    private void uploadDone(String forced) {
-        stopUploadWatch();
-        Map<String, String> m = new HashMap<String, String>();
-        if (forced == null) m = HostLink.kv(HostLink.CTL + UPLOAD_RESULT);
-        else for (String l : forced.split("\n")) { int eq = l.indexOf('='); if (eq > 0) m.put(l.substring(0, eq), l.substring(eq + 1)); }
-        String id = m.get("id"), err = m.get("error");
-        if ("1".equals(m.get("ok")) && id != null) uploadPending = uploadTitle + "\n编号：" + id + "\n联系开发者时报这个编号，就能找到这次的日志。";
-        else uploadPending = "上传失败\n" + (err == null || err.length() == 0 ? "没有拿到结果" : err) + "\n日志已保存在 Diagnostics 目录，联网后可以再试。";
-        if (resumed) showUploadResult();
-    }
-
-    private void showUploadResult() {
-        if (uploadPending == null || isFinishing()) return;
-        int nl = uploadPending.indexOf('\n');
-        String title = uploadPending.substring(0, nl), body = uploadPending.substring(nl + 1);
-        uploadPending = null;
-        new VeraDialog.Builder(this).title(title).message(body).positive("知道了", null).show();
     }
 
     /** 面板快捷按钮：点一下加入（按点的先后排序），再点一下拿掉；3 到 6 个。 */
@@ -1919,37 +1793,6 @@ public class HomeActivity extends Activity {
             }).show();
     }
 
-    private void bindDialog() {
-        final EditText input = new EditText(this);
-        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setHint("6 位绑定码");
-        input.setSingleLine(true);
-        input.setTextSize(22);
-        input.setTypeface(Fonts.typeface(this));
-        input.setBackground(Ui.frame(this, false));
-        input.setPadding(dp(12), dp(10), dp(12), dp(10));
-        new VeraDialog.Builder(this)
-            .title("绑定账号")
-            .message("先在 veradroid.wenjin.jp 注册，登录后在“我的设备”生成绑定码。")
-            .view(input)
-            .negative("取消", null)
-            .positive("绑定", new Runnable() {
-                @Override public void run() {
-                    final String code = input.getText().toString().trim();
-                    if (!code.matches("\\d{6}")) { say("请输入 6 位数字"); return; }
-                    Update.bind(HomeActivity.this, code, new Update.BindResult() {
-                        @Override public void done(boolean ok, String message) {
-                            say(message);
-                            new VeraDialog.Builder(HomeActivity.this)
-                                .title(ok ? "绑定成功" : "绑定失败")
-                                .message(message)
-                                .positive("知道了", new Runnable() { @Override public void run() { if (ok) showSettings(); } })
-                                .show();
-                        }
-                    });
-                }
-            }).show();
-    }
 
     /** 电源菜单：立即休眠 / 返回 Kobo / 关机，替代 Android 原生关机提示。 */
     void powerMenu() {
@@ -2003,7 +1846,7 @@ public class HomeActivity extends Activity {
     /** 分类。tab = -1 是分类列表，0..N-1 是各个子页面。 */
     private static final String[] CATS = { "Wi-Fi 与蓝牙", "显示与刷新", "手势", "应用与桌面", "传书", "设备与更新", "关于" };
     private static final String[] CAT_HINT = { "联网、已保存的网络、蓝牙设备、DNS", "字体、刷新方式、翻页动画、残影、对比度", "边缘滑动、双指手势、四角长按、导航键",
-        "应用网格、壁纸、图标、面板、状态栏、输入法", "用手机或电脑把书和应用传进来", "账号、系统更新、存储空间、日志、重启、卸载", "版本、内存、问题反馈" };
+        "应用网格、壁纸、图标、面板、状态栏、输入法", "用手机或电脑把书和应用传进来", "账号、系统更新、存储空间、日志、重启、卸载", "版本、内存、诊断日志" };
     private static final Icons.Kind[] CAT_ICON = { Icons.Kind.WIFI, Icons.Kind.EYE, Icons.Kind.SWIPE, Icons.Kind.GRID, Icons.Kind.UPLOAD, Icons.Kind.SLIDERS, Icons.Kind.INFO };
     private static final int CAT_XFER = 4, CAT_ABOUT = 6;
 
@@ -2242,9 +2085,6 @@ public class HomeActivity extends Activity {
                 boolean all = prefs.getBoolean("system_font_all", true);
                 ((LinearLayout) r.getTag()).addView(bs ? new Blocks.Switch(this, all, tl) : new Icons.Toggle(this, all, tl));
             }
-            action(list, "字体商店", "下载大家分享的字体（都经过审核），可以设为系统字体或阅读字体，也可以在这里删除下载的字体。", "打开", new View.OnClickListener() {
-                @Override public void onClick(View v) { FontStoreActivity.open(HomeActivity.this); }
-            });
             action(list, "导入字体", "在传输网页上传 .ttf/.otf，会自动进入字体库；再回这里选择。", "打开传输", new View.OnClickListener() {
                 @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, TransferActivity.class)); }
             });
@@ -2318,9 +2158,6 @@ public class HomeActivity extends Activity {
             section(list, "应用网格");
             localChoice(list, "每行应用数", "列越多图标越小。", "cols", new String[] { "2 个", "3 个", "4 个", "5 个" }, 2, 3);
             localChoice(list, "应用排序", "最近使用：刚用过的在前；最久未用：很久没打开的在前；名称拼音；包名字母；最近安装：新装的在前。", "sort", SORTS, 0, 0);
-            action(list, "软件商店", "安装和更新为墨水屏挑过的应用。", "打开", new View.OnClickListener() {
-                @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, StoreActivity.class)); overridePendingTransition(0, 0); }
-            });
             section(list, "壁纸与图标");
             final boolean hasWall = Theme.hasWallpaper();
             action(list, "桌面壁纸", (hasWall ? "当前：已设置。" : "当前：没有壁纸（白底）。")
@@ -2383,9 +2220,6 @@ public class HomeActivity extends Activity {
             boolean kobo = HostLink.isKobo();
             if (!kobo) {
                 section(list, "账号与更新");
-                action(list, "绑定账号", "在网站“我的设备”生成 6 位绑定码，填到这里；绑定后可以在后台看到机器和版本。", "绑定", new View.OnClickListener() {
-                    @Override public void onClick(View v) { bindDialog(); }
-                });
                 action(list, "检查完整系统更新", "检查最新 VeraDroid 整机版本；有新版本先列出更新内容，再由你选“更新”或“以后再说”。有增量补丁时只下载变了的部分。系统更新会短暂退出 Android。", "检查", new View.OnClickListener() {
                     @Override public void onClick(View v) { fullUpdateDialog(); }
                 });
@@ -2446,14 +2280,6 @@ public class HomeActivity extends Activity {
             action(list, "保存完整系统日志", "保存 Kobo dmesg、Android 全部 logcat buffer、所有 dumpsys、getprop、settings、网络、进程和挂载信息到 Diagnostics。日志里可能有打开过的网址和书名。", "保存", new View.OnClickListener() {
                 @Override public void onClick(View v) { HostLink.cmd("diag"); ((TextView) v).setText("已保存"); }
             });
-            if (!kobo) {
-                action(list, "上传完整系统日志", "保存并上传诊断包，按设备 ID 存服务器。" + DiagConsent.CONTENTS, "上传", new View.OnClickListener() {
-                    @Override public void onClick(View v) { watchUpload("日志已上传"); HostLink.cmd("diag-upload"); VeraToast.show(HomeActivity.this, "已开始上传日志…"); }
-                });
-                action(list, "桌面崩溃时上传诊断包", "当前：" + DiagConsent.label(this) + "。没选过时不上传，下次打开桌面时问你。", "更改", new View.OnClickListener() {
-                    @Override public void onClick(View v) { DiagConsent.ask(HomeActivity.this, false); }
-                });
-            }
             section(list, "恢复与卸载");
             action(list, "恢复默认设置", "显示、手势、系统和桌面设置回到默认值。已安装的应用和数据不受影响。", "恢复", new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -2491,11 +2317,6 @@ public class HomeActivity extends Activity {
                 + "\nAndroid " + Build.VERSION.RELEASE + " · " + Build.MODEL
                 + "\n内存 " + (mi.totalMem / (1024 * 1024)) + " MB，可用 " + (mi.availMem / (1024 * 1024)) + " MB"
                 + "\n\n开源字体：霞鹜文楷（SIL OFL 1.1）");
-            if (!HostLink.isKobo()) {
-                action(list, "问题反馈", "写几句遇到的问题，连同完整系统日志一起上传给开发者。点“提交”之前不会发送任何内容。", "反馈", new View.OnClickListener() {
-                    @Override public void onClick(View v) { feedbackDialog(); }
-                });
-            }
         }
     }
 

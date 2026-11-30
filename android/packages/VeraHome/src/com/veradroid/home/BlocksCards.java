@@ -30,20 +30,26 @@ import java.util.Locale;
  * 方块风格主页上的卡片。主页上面是一列卡片，放哪几张、什么顺序在“我的 → 首页卡片”里定（偏好 blk_cards）。
  *
  * 墨水屏规则：每张卡片只在自己的内容变了时改自己的控件（时钟卡每分钟只改那一行字，不重搭整页）；
- * 天气只在 Wi-Fi 开着、离上次超过一小时、主页显示出来时才在后台取一次；Android 小部件的更新合并成至多一分钟一次。
+ * 所有卡片都只用本机数据；Android 小部件的更新合并成至多一分钟一次。
  */
 final class BlocksCards {
     private BlocksCards() { }
 
     static final String KEY = "blk_cards";
     static final String DEFAULT = "continue,stats,recent";
-    static final String[] IDS = { "continue", "stats", "recent", "clock", "calendar", "weather", "poem", "apps" };
-    static final String[] NAMES = { "继续阅读", "阅读统计", "最近阅读", "时钟与日期", "日历", "天气", "每日诗词", "快捷应用" };
-    static final String[] EN = { "Continue", "Reading stats", "Recent", "Clock", "Calendar", "Weather", "Daily poem", "Quick apps" };
+    static final String[] IDS = { "continue", "stats", "recent", "clock", "calendar", "poem", "apps" };
+    static final String[] NAMES = { "继续阅读", "阅读统计", "最近阅读", "时钟与日期", "日历", "每日诗词", "快捷应用" };
+    static final String[] EN = { "Continue", "Reading stats", "Recent", "Clock", "Calendar", "Daily poem", "Quick apps" };
 
     static List<String> order(Context c) {
         List<String> out = new ArrayList<String>();
-        for (String s : Store.prefs(c, "home").getString(KEY, DEFAULT).split(",")) if (s.trim().length() > 0 && !out.contains(s.trim())) out.add(s.trim());
+        for (String s : Store.prefs(c, "home").getString(KEY, DEFAULT).split(",")) {
+            s = s.trim();
+            if (s.length() == 0 || out.contains(s)) continue;
+            boolean known = false;
+            for (String id : IDS) if (id.equals(s)) { known = true; break; }
+            if (known || isWidget(s)) out.add(s);   // 旧版本存下的卡片（如天气）自动忽略
+        }
         return out;
     }
 
@@ -227,221 +233,6 @@ final class BlocksCards {
         return thumb;
     }
 
-    // ------------------------------------------------------------------ 天气（open-meteo，无需密钥）
-
-    interface Changed { void changed(); }
-    private static boolean fetching;
-    private static final Handler ui = new Handler(Looper.getMainLooper());
-
-    /** WMO 天气代码 → 中文。 */
-    static String wmo(int c) {
-        if (c == 0) return "晴";
-        if (c == 1) return "大致晴";
-        if (c == 2) return "多云";
-        if (c == 3) return "阴";
-        if (c == 45 || c == 48) return "雾";
-        if (c >= 51 && c <= 57) return "毛毛雨";
-        if (c == 61 || c == 80) return "小雨";
-        if (c == 63 || c == 81) return "中雨";
-        if (c == 65 || c == 82) return "大雨";
-        if (c == 66 || c == 67) return "冻雨";
-        if (c == 71 || c == 85) return "小雪";
-        if (c == 73) return "中雪";
-        if (c == 75 || c == 86) return "大雪";
-        if (c == 77) return "雪粒";
-        if (c == 95) return "雷阵雨";
-        if (c >= 96) return "雷阵雨伴冰雹";
-        return "—";
-    }
-
-    /**
-     * 天气来源可以换：每个来源把自己的回答换成同一种格式（{@link #norm}），卡片只认这个格式。
-     * 实测（2026-11-13，两处不同的网络）：api.open-meteo.com 的天气接口连不上（超时），它的地名搜索能用；wttr.in 能用。
-     * 所以默认先试 wttr.in，失败再试 Open-Meteo；都失败就安静地保留上次的数据（卡片写“离线”）。
-     */
-    interface WeatherSource {
-        String id();
-        String attribution();
-        /** 后台线程里调：返回统一格式的 JSON，失败返回 null。 */
-        String fetch(String lat, String lon);
-    }
-
-    /** 统一格式：{"src", "t" 当前温度, "desc" 当前天气, "hum" 湿度, "days": [{"desc","lo","hi"} × 3]}。 */
-    static String norm(String src, double t, String desc, int hum, String[] dd, double[] lo, double[] hi) throws org.json.JSONException {
-        org.json.JSONObject o = new org.json.JSONObject();
-        o.put("src", src); o.put("t", t); o.put("desc", desc); o.put("hum", hum);
-        org.json.JSONArray days = new org.json.JSONArray();
-        for (int i = 0; i < dd.length; i++) { org.json.JSONObject d = new org.json.JSONObject(); d.put("desc", dd[i]); d.put("lo", lo[i]); d.put("hi", hi[i]); days.put(d); }
-        o.put("days", days);
-        return o.toString();
-    }
-
-    static final WeatherSource WTTR = new WeatherSource() {
-        public String id() { return "wttr"; }
-        public String attribution() { return "天气数据：wttr.in"; }
-        public String fetch(String lat, String lon) {
-            String body = httpGet("https://wttr.in/" + lat + "," + lon + "?format=j1&lang=zh");
-            if (body == null) return null;
-            try {
-                org.json.JSONObject o = new org.json.JSONObject(body);
-                org.json.JSONObject cur = o.getJSONArray("current_condition").getJSONObject(0);
-                org.json.JSONArray w = o.getJSONArray("weather");
-                int n = Math.min(3, w.length());
-                String[] dd = new String[n]; double[] lo = new double[n], hi = new double[n];
-                for (int i = 0; i < n; i++) {
-                    org.json.JSONObject d = w.getJSONObject(i);
-                    org.json.JSONArray hourly = d.getJSONArray("hourly");
-                    dd[i] = zh(hourly.getJSONObject(Math.min(4, hourly.length() - 1)));
-                    lo[i] = d.getDouble("mintempC"); hi[i] = d.getDouble("maxtempC");
-                }
-                return norm(id(), cur.getDouble("temp_C"), zh(cur), cur.optInt("humidity", 0), dd, lo, hi);
-            } catch (Throwable t) { return null; }
-        }
-        /** wttr.in 的 lang_zh 常常还是英文：按它的天气代码（WorldWeatherOnline）自己翻。 */
-        private String zh(org.json.JSONObject x) {
-            String w = wwo(x.optInt("weatherCode", -1));
-            if (w != null) return w;
-            String en = "";
-            try { en = x.getJSONArray("weatherDesc").getJSONObject(0).getString("value").toLowerCase(Locale.US); } catch (Throwable u) { }
-            String[][] kw = { { "haze", "霾" }, { "smoke", "霾" }, { "mist", "薄雾" }, { "fog", "雾" }, { "thunder", "雷阵雨" }, { "snow", "雪" }, { "sleet", "雨夹雪" },
-                { "drizzle", "毛毛雨" }, { "heavy rain", "大雨" }, { "rain", "雨" }, { "overcast", "阴" }, { "cloud", "多云" }, { "sun", "晴" }, { "clear", "晴" } };
-            for (String[] k : kw) if (en.contains(k[0])) return k[1];
-            try { return x.getJSONArray("lang_zh").getJSONObject(0).getString("value").trim(); } catch (Throwable u) { return "—"; }
-        }
-    };
-
-    /** WorldWeatherOnline 天气代码（wttr.in 用的）→ 中文。 */
-    static String wwo(int c) {
-        switch (c) {
-        case 113: return "晴";
-        case 116: return "局部多云";
-        case 119: return "多云";
-        case 122: return "阴";
-        case 143: return "薄雾";
-        case 248: case 260: return "雾";
-        case 176: case 353: return "零星小雨";
-        case 263: case 266: return "毛毛雨";
-        case 293: case 296: return "小雨";
-        case 299: case 302: case 356: return "中雨";
-        case 305: case 308: case 359: return "大雨";
-        case 185: case 281: case 284: case 311: case 314: return "冻雨";
-        case 182: case 317: case 320: case 362: case 365: return "雨夹雪";
-        case 179: case 323: case 326: case 368: return "小雪";
-        case 329: case 332: case 371: return "中雪";
-        case 335: case 338: case 227: case 230: return "大雪";
-        case 350: case 374: case 377: return "冰粒";
-        case 200: case 386: return "雷阵雨";
-        case 389: return "强雷阵雨";
-        case 392: case 395: return "雷阵雪";
-        default: return null;
-        }
-    }
-
-    static final WeatherSource OPEN_METEO = new WeatherSource() {
-        public String id() { return "openmeteo"; }
-        public String attribution() { return "天气数据：Open-Meteo.com（CC BY 4.0）"; }
-        public String fetch(String lat, String lon) {
-            String body = httpGet("https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
-                + "&current=temperature_2m,weather_code,relative_humidity_2m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=3");
-            if (body == null) return null;
-            try {
-                org.json.JSONObject o = new org.json.JSONObject(body), cu = o.getJSONObject("current"), d = o.getJSONObject("daily");
-                org.json.JSONArray code = d.getJSONArray("weather_code"), mx = d.getJSONArray("temperature_2m_max"), mn = d.getJSONArray("temperature_2m_min");
-                int n = Math.min(3, code.length());
-                String[] dd = new String[n]; double[] lo = new double[n], hi = new double[n];
-                for (int i = 0; i < n; i++) { dd[i] = wmo(code.getInt(i)); lo[i] = mn.getDouble(i); hi[i] = mx.getDouble(i); }
-                return norm(id(), cu.getDouble("temperature_2m"), wmo(cu.optInt("weather_code", -1)), cu.optInt("relative_humidity_2m", 0), dd, lo, hi);
-            } catch (Throwable t) { return null; }
-        }
-    };
-
-    static final WeatherSource[] SOURCES = { WTTR, OPEN_METEO };
-
-    static WeatherSource source(String id) { for (WeatherSource w : SOURCES) if (w.id().equals(id)) return w; return WTTR; }
-
-    /** 该取天气了就在后台取（Wi-Fi 开着、设了城市、离上次超过一小时）；按顺序试各个来源，取到以后回主线程调 cb。失败不提示。 */
-    static void maybeFetchWeather(final Context c, final Changed cb) {
-        final SharedPreferences p = Store.prefs(c, "home");
-        final String lat = p.getString("wx_lat", ""), lon = p.getString("wx_lon", "");
-        if (lat.length() == 0 || fetching) return;
-        if (System.currentTimeMillis() - p.getLong("wx_try", 0) < 3600000L) return;
-        if ("0".equals(HostLink.kv(HostLink.CTL + "status").get("wifi"))) return;
-        fetching = true;
-        p.edit().putLong("wx_try", System.currentTimeMillis()).apply();
-        final String pref = p.getString("wx_src", "wttr");
-        new Thread(new Runnable() { @Override public void run() {
-            String got = null;
-            WeatherSource first = source(pref);
-            got = first.fetch(lat, lon);
-            if (got == null) for (WeatherSource w : SOURCES) if (w != first && (got = w.fetch(lat, lon)) != null) break;
-            final boolean ok = got != null;
-            if (ok) p.edit().putString("wx_norm", got).putLong("wx_at", System.currentTimeMillis()).apply();
-            android.util.Log.i("VeraHome", "weather: " + (ok ? "ok" : "all sources failed"));
-            ui.post(new Runnable() { @Override public void run() { fetching = false; if (ok && cb != null) cb.changed(); } });
-        } }, "weather").start();
-    }
-
-    static String httpGet(String u) {
-        java.net.HttpURLConnection con = null;
-        try {
-            con = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
-            con.setConnectTimeout(6000); con.setReadTimeout(8000);
-            con.setRequestProperty("User-Agent", "VeraHome");
-            if (con.getResponseCode() != 200) return null;
-            java.io.InputStream in = con.getInputStream();
-            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-            byte[] b = new byte[8192]; int n;
-            while ((n = in.read(b)) > 0 && bo.size() < 200000) bo.write(b, 0, n);
-            in.close();
-            return bo.toString("UTF-8");
-        } catch (Throwable t) { return null; }
-        finally { if (con != null) con.disconnect(); }
-    }
-
-    /** 设置城市：输入名字 → open-meteo 地名搜索（只发这个名字）→ 选一个。 */
-    static void cityDialog(final HomeActivity a, final Runnable done) {
-        final EditText in = new EditText(a);
-        in.setSingleLine(true);
-        in.setTextSize(20);
-        in.setTypeface(Fonts.typeface(a));
-        in.setBackground(Ui.frame(a, false));
-        in.setPadding(dp(a, 12), dp(a, 10), dp(a, 12), dp(a, 10));
-        in.setText(Store.prefs(a, "home").getString("wx_city", ""));
-        new VeraDialog.Builder(a).title("天气城市")
-            .message("输入城市名（例如 杭州）。只会把这个名字发给 open-meteo.com 的地名搜索查经纬度，之后只把经纬度发给天气来源（wttr.in，取不到再试 Open-Meteo）；不用定位、不发设备信息。")
-            .view(in).negative("取消", null).positive("查找", new Runnable() { @Override public void run() {
-                final String q = in.getText().toString().trim();
-                if (q.length() == 0) return;
-                VeraToast.show(a, "正在查找…");
-                new Thread(new Runnable() { @Override public void run() {
-                    String body = null;
-                    try { body = httpGet("https://geocoding-api.open-meteo.com/v1/search?count=8&language=zh&format=json&name=" + java.net.URLEncoder.encode(q, "UTF-8")); } catch (Throwable ignored) { }
-                    final List<String[]> res = new ArrayList<String[]>();
-                    try {
-                        org.json.JSONArray arr = new org.json.JSONObject(body).getJSONArray("results");
-                        for (int i = 0; i < arr.length(); i++) {
-                            org.json.JSONObject o = arr.getJSONObject(i);
-                            String label = o.optString("name") + "（" + o.optString("admin1", "") + (o.optString("country", "").length() > 0 ? " · " + o.optString("country") : "") + "）";
-                            res.add(new String[] { label, o.optString("name"), String.valueOf(o.getDouble("latitude")), String.valueOf(o.getDouble("longitude")) });
-                        }
-                    } catch (Throwable ignored) { }
-                    ui.post(new Runnable() { @Override public void run() {
-                        if (res.isEmpty()) { VeraToast.show(a, "没找到（没有网络，或者换个写法）"); return; }
-                        String[] names = new String[res.size()];
-                        for (int i = 0; i < names.length; i++) names[i] = res.get(i)[0];
-                        new VeraDialog.Builder(a).title("选择城市").items(names, new VeraDialog.OnPick() {
-                            @Override public void onPick(int w) {
-                                String[] r = res.get(w);
-                                Store.prefs(a, "home").edit().putString("wx_city", r[1]).putString("wx_lat", r[2]).putString("wx_lon", r[3])
-                                    .remove("wx_norm").putLong("wx_try", 0).apply();
-                                if (done != null) done.run();
-                            }
-                        }).negative("取消", null).show();
-                    } });
-                } }, "geocode").start();
-            } }).show();
-    }
-
     // ------------------------------------------------------------------ 日历（每月算一次，缓存）
 
     private static String calKey;
@@ -525,7 +316,7 @@ final class BlocksCards {
     static void stopListening(Context c) { try { if (host != null) host.stopListening(); } catch (Throwable ignored) { } }
 
     static boolean hasWidgets(Context c) { for (String s : order(c)) if (BlocksCards.isWidget(s)) return true; return false; }
-    /** 小部件卡片的 id 是 “w” + 数字（“weather” 不是）。 */
+    /** 小部件卡片的 id 是 “w” + 数字。 */
     static boolean isWidget(String id) { return id != null && id.matches("w\\d+"); }
     static int widgetId(String card) { try { return Integer.parseInt(card.substring(1)); } catch (Throwable t) { return -1; } }
 

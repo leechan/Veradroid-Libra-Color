@@ -181,7 +181,7 @@ final class BlocksHome {
             nav.setVisibility(key >= 10 ? View.GONE : (a.standalone ? View.GONE : View.VISIBLE));
         }
         else nav.setActive(key == S_LIBRARY ? HOME : key >= 10 ? ME : key);
-        if (key == HOME) { tickClock(); if (colorHome != null) colorHome.tick(); if (!Blocks.color(a)) BlocksCards.maybeFetchWeather(a, new BlocksCards.Changed() { @Override public void changed() { if (cur == HOME) { dataChanged(); a.changed(); } } }); }
+        if (key == HOME) { tickClock(); if (colorHome != null) colorHome.tick(); }
         if (key == ME) refreshMe();
         if (key == S_STORAGE && prevCur != S_STORAGE) HostLink.cmd("status");
         if (key == catKey(HomeActivity.CAT_XFER_)) a.updateTransferInfo();
@@ -213,7 +213,7 @@ final class BlocksHome {
         String s = sig(key);
         View v = pages.get(key);
         if (v != null && s.equals(sigs.get(key))) return v;
-        // 首页：卡片的排列没变时只换掉数据变了的那几张卡片（天气取回来、统计变了、封面做好……），不整页重搭
+        // 首页：卡片的排列没变时只换掉数据变了的那几张卡片（统计变了、封面做好……），不整页重搭
         if (v != null && key == HOME && patchHome()) { sigs.put(key, s); return v; }
         View nv = build(key);
         if (v != null) body.removeView(v);
@@ -255,7 +255,7 @@ final class BlocksHome {
                     + "|" + prefs.getString("name", "Colorful You") + "|" + c.get(Calendar.DAY_OF_YEAR);
             }
             return caps + "|" + Lib.version() + "|" + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + Stats.weekMs(a) / 60000 + "|" + Stats.bookmarkCount(a)
-                + "|" + prefs.getLong("la_time", 0) + "|" + prefs.getLong("wx_at", 0) + prefs.getString("wx_city", "") + "|" + c.get(Calendar.DAY_OF_YEAR)
+                + "|" + prefs.getLong("la_time", 0) + "|" + c.get(Calendar.DAY_OF_YEAR)
                 + "|" + a.appsVersion() + "|" + prefs.getString("blk_quick", "") + "|" + a.libOn() + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0);
         }
         case FILES: return caps + "|" + files.sig();
@@ -351,7 +351,7 @@ final class BlocksHome {
         if ("continue".equals(id)) return Lib.version() + "|" + prefs.getString("la_pkg", "") + prefs.getLong("la_time", 0) + "|" + a.appsVersion();
         if ("stats".equals(id)) return Stats.weekMs(a) / 60000 + "|" + Stats.bookmarkCount(a);
         if ("recent".equals(id)) return String.valueOf(Lib.version());
-        if ("weather".equals(id)) return prefs.getLong("wx_at", 0) + prefs.getString("wx_city", "") + "|" + day;
+
         if ("apps".equals(id)) return prefs.getString("blk_quick", "") + "|" + a.appsVersion();
         if (BlocksCards.isWidget(id)) return "";   // 小部件自己会更新，重搭反而要重新绑定
         return String.valueOf(day);   // 时钟（日期）、日历、诗词
@@ -449,7 +449,7 @@ final class BlocksHome {
         }
         flashCard = null;
         if (n0 == 0) {
-            LinearLayout e = Blocks.empty(a, Icons.Kind.WIDGET, "首页上没有卡片", "点这里挑几张：继续阅读、时钟、日历、天气……", false);
+            LinearLayout e = Blocks.empty(a, Icons.Kind.WIDGET, "首页上没有卡片", "点这里挑几张：继续阅读、时钟、日历、诗词……", false);
             e.setClickable(true);
             e.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { backTo = HOME; go(S_CARDS); } });
             Blocks.fast(e);
@@ -534,7 +534,6 @@ final class BlocksHome {
             if ("recent".equals(id)) return recentCard();
             if ("clock".equals(id)) return clockCard();
             if ("calendar".equals(id)) return calendarCard();
-            if ("weather".equals(id)) return weatherCard();
             if ("poem".equals(id)) return poemCard();
             if ("apps".equals(id)) return quickAppsCard();
             if (BlocksCards.isWidget(id)) return widgetCard(BlocksCards.widgetId(id));
@@ -841,60 +840,6 @@ final class BlocksHome {
         return card;
     }
 
-    private View weatherCard() {
-        LinearLayout card = Blocks.card(a);
-        LinearLayout head = new LinearLayout(a);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        String city = prefs.getString("wx_city", "");
-        head.addView(Blocks.titled(a, "Weather", city.length() > 0 ? "天气 · " + city : "天气", 17, true), Blocks.weight(1));
-        TextView set = Blocks.button(a, "城市", false, new View.OnClickListener() { @Override public void onClick(View v) {
-            BlocksCards.cityDialog(a, new Runnable() { @Override public void run() { BlocksCards.maybeFetchWeather(a, new BlocksCards.Changed() { @Override public void changed() { show(HOME); a.changed(); } }); show(HOME); a.changed(); } });
-        } });
-        set.setMinHeight(dp(36));
-        set.setPadding(dp(10), dp(4), dp(10), dp(4));
-        head.addView(set);
-        card.addView(head);
-        String json = prefs.getString("wx_norm", null);
-        if (city.length() == 0) { card.addView(Blocks.empty(a, Icons.Kind.CLOUD, "还没设城市", "点右上角“城市”。一小时最多取一次，只在 Wi-Fi 开着时取", false), Blocks.match()); return card; }
-        if (json == null) { card.addView(Blocks.empty(a, Icons.Kind.CLOUD, "正在取天气", "Wi-Fi 开着、回到首页时去取；取不到不提示", true), Blocks.match()); return card; }
-        try {
-            org.json.JSONObject o = new org.json.JSONObject(json);
-            LinearLayout now = new LinearLayout(a);
-            now.setGravity(Gravity.CENTER_VERTICAL);
-            now.setPadding(0, dp(4), 0, dp(4));
-            now.addView(Ui.text(a, Math.round(o.getDouble("t")) + "°", 40, true));
-            LinearLayout desc = new LinearLayout(a);
-            desc.setOrientation(LinearLayout.VERTICAL);
-            desc.setPadding(dp(14), 0, 0, 0);
-            desc.addView(BlocksCards.line(a, o.optString("desc", "—"), 18, true));
-            desc.addView(Ui.text(a, "湿度 " + o.optInt("hum", 0) + "%", 13, false));
-            now.addView(desc, Blocks.weight(1));
-            card.addView(now);
-            org.json.JSONArray dd = o.getJSONArray("days");
-            LinearLayout days = new LinearLayout(a);
-            String[] names = { "今天", "明天", "后天" };
-            for (int i = 0; i < Math.min(3, dd.length()); i++) {
-                org.json.JSONObject d = dd.getJSONObject(i);
-                TextView t = Ui.text(a, names[i] + "\n" + d.optString("desc", "—") + "\n" + Math.round(d.getDouble("lo")) + "° / " + Math.round(d.getDouble("hi")) + "°", 13, false);
-                t.setGravity(Gravity.CENTER);
-                t.setMaxLines(3);
-                t.setBackground(Blocks.plain(a));
-                t.setPadding(dp(2), dp(4), dp(2), dp(4));
-                LinearLayout.LayoutParams lp = Blocks.weight(1);
-                if (i > 0) lp.leftMargin = dp(6);
-                days.addView(t, lp);
-            }
-            card.addView(days);
-            long at = prefs.getLong("wx_at", 0);
-            boolean fresh = System.currentTimeMillis() - at < 3 * 3600000L && !"0".equals(HostLink.kv(HostLink.CTL + "status").get("wifi"));
-            String when = new java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(new java.util.Date(at));
-            TextView foot = Ui.text(a, (fresh ? "更新于 " : "离线 · 上次更新 ") + when + "  ·  " + BlocksCards.source(o.optString("src")).attribution(), 11, false);
-            foot.setPadding(0, dp(4), 0, 0);
-            card.addView(foot);
-        } catch (Throwable t) { card.addView(Ui.text(a, "天气数据读不出来，稍后再取。", 14, false)); }
-        return card;
-    }
-
     private View poemCard() {
         String[] p = BlocksCards.poemOfDay(a);
         if (p == null) return null;
@@ -1103,7 +1048,7 @@ final class BlocksHome {
         if (appGrid == null || appPerPage <= 0) return;
         appGrid.removeAllViews();
         List<ResolveInfo> apps = visibleApps();
-        int total = apps.size() + 1;   // 软件商店固定在第一格
+        int total = apps.size();
         int pages = Math.max(1, (total + appPerPage - 1) / appPerPage);
         if (appPage >= pages) appPage = pages - 1;
         int c = appCols(), from = appPage * appPerPage, to = Math.min(total, from + appPerPage);
@@ -1114,7 +1059,7 @@ final class BlocksHome {
                 LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, appCellH());
                 appGrid.addView(row, rp);
             }
-            View cell = i == 0 ? appTile(null) : appTile(apps.get(i - 1));
+            View cell = appTile(apps.get(i));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
             lp.setMargins(dp(5), dp(5), dp(5), dp(5));
             row.addView(cell, lp);
@@ -1134,25 +1079,19 @@ final class BlocksHome {
         c.setGravity(Gravity.CENTER);
         c.setBackground(Blocks.frame(a));
         c.setPadding(dp(4), dp(8), dp(4) + Blocks.shade(a), dp(6) + Blocks.shade(a));
-        if (ri == null) c.addView(new Icons.IconView(a, Icons.Kind.STORE), Blocks.lp(dp(64), dp(64)));
-        else {
-            ImageView iv = new ImageView(a);
-            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            iv.setImageDrawable(a.iconFor(ri));
-            c.addView(iv, Blocks.lp(dp(64), dp(64)));
-        }
-        TextView t = Ui.text(a, ri == null ? "软件商店" : a.labelFor(ri), 15, true);
+        ImageView iv = new ImageView(a);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setImageDrawable(a.iconFor(ri));
+        c.addView(iv, Blocks.lp(dp(64), dp(64)));
+        TextView t = Ui.text(a, a.labelFor(ri), 15, true);
         t.setGravity(Gravity.CENTER);
         t.setMaxLines(2);
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setPadding(0, dp(6), 0, 0);
         c.addView(t, Blocks.match());
-        c.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-            if (ri == null) { a.startActivity(new Intent(a, StoreActivity.class)); a.overridePendingTransition(0, 0); }
-            else a.launch(ri);
-        } });
-        if (ri != null) c.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { appMenu(ri); return true; } });
-        if (ri != null && (pins().contains(ri.activityInfo.packageName) || hidden().contains(ri.activityInfo.packageName))) {
+        c.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.launch(ri); } });
+        c.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { appMenu(ri); return true; } });
+        if (pins().contains(ri.activityInfo.packageName) || hidden().contains(ri.activityInfo.packageName)) {
             TextView tag = Ui.text(a, hidden().contains(ri.activityInfo.packageName) ? "已隐藏" : "置顶", 10, true);
             tag.setTextColor(Color.WHITE);
             tag.setBackgroundColor(Color.BLACK);

@@ -91,7 +91,7 @@ final class BlocksSettings {
         case BlocksHome.S_POWER: return cfg + st.get("sleep") + prefs.getBoolean("clock12", false) + "|" + prefs.getInt(Cleaner.LIMIT_KEY, Cleaner.defaultLimit()) + "|" + java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR);
         case BlocksHome.S_STORAGE: return cfg + "|" + st.get("wifi") + "|" + st.get("lanip") + "|" + st.get("ssh") + "|" + Transfer.get(a).running() + "|" + prefs.getInt("xfer_idle", 30) + "|" + AdbWifi.on() + "|" + BlocksHome.storageUsed();
         case BlocksHome.S_UI: return prefs.getString("name", "Colorful You") + "|" + prefs.getString("quick", "") + "|" + prefs.getString("panelname", "") + "|" + Fonts.weight(a) + "|" + Blocks.caps(a) + "|" + Blocks.anim(a) + "|" + Blocks.on(a);
-        case BlocksHome.S_CARDS: return prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + prefs.getString("blk_quick", "") + prefs.getString("wx_city", "") + prefs.getString("blk_readers", "") + a.appsVersion();
+        case BlocksHome.S_CARDS: return prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + prefs.getString("blk_quick", "") + prefs.getString("blk_readers", "") + a.appsVersion();
         default: return prefs.getString("name", "Colorful You") + "|" + (System.currentTimeMillis() / 60000);
         }
     }
@@ -296,8 +296,6 @@ final class BlocksSettings {
                 prefs.edit().putBoolean("system_font_all", on).commit();
                 a.systemFontAll(on ? prefs.getString("system_font_path", null) : null);
             } })));
-        add(sf, Blocks.navRow(a, "字体商店", "下载或管理共享字体", new View.OnClickListener() {
-            @Override public void onClick(View v) { FontStoreActivity.open(a); } }));
         add(sf, Blocks.navRow(a, "导入字体", "在传输网页上传 .ttf / .otf 自动进入字体库", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, TransferActivity.class)); } }));
         return c;
@@ -539,17 +537,15 @@ final class BlocksSettings {
             { "系统与性能", kobo ? "小内存模式 · 应用预编译 · 立即优化" : "Wi-Fi 省电 · 低内存 · Kobo 界面 · 应用编译" },
             { "检查系统更新", "有新版本优先下载增量补丁" },
             { "使用统计", "电量和阅读时长，只在本机" },
-            { "问题反馈", "连同系统日志一起上传" },
             { "设备与管理", "导出完整系统日志 · 恢复默认设置" } };
         for (int i = 0; i < rows.length; i++) {
-            if ((kobo && (i == 1 || i == 3)) || i == 4) continue;
+            if ((kobo && i == 1) || i == 3) continue;
             final int k = i;
             add(m, Blocks.navRow(a, rows[i][0], rows[i][1], new View.OnClickListener() { @Override public void onClick(View v) {
                 switch (k) {
                 case 0: HostSettingsActivity.open(a, "system"); break;
                 case 1: a.fullUpdateDialog(); break;
                 case 2: a.startActivity(new Intent(a, StatsActivity.class)); a.overridePendingTransition(0, 0); break;
-                case 3: a.feedbackDialog(); break;
                 default: h.openCat(5); break;
                 }
             } }));
@@ -693,9 +689,6 @@ final class BlocksSettings {
         String q = prefs.getString("blk_quick", "");
         add(more, Blocks.navRow(a, "快捷应用", q.length() == 0 ? "还没挑" : "已挑 " + q.split(",").length + " 个", new View.OnClickListener() {
             @Override public void onClick(View v) { quickApps(); } }));
-        String city = prefs.getString("wx_city", "");
-        add(more, Blocks.navRow(a, "天气城市", city.length() == 0 ? "还没设" : city, new View.OnClickListener() {
-            @Override public void onClick(View v) { BlocksCards.cityDialog(a, new Runnable() { @Override public void run() { refresh(); } }); } }));
         return shell("Home / cards", "首页卡片", c);
     }
 

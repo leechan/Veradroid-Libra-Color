@@ -1583,7 +1583,7 @@ public class HomeActivity extends Activity {
             w.setBackgroundDrawable(new ColorDrawable(Color.WHITE));
             w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.82), ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setWindowAnimations(0);
-            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // 墨水屏不压暗背景
+            Ui.dimBehind(d);
         }
     }
 

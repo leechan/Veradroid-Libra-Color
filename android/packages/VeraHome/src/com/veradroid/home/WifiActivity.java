@@ -128,10 +128,10 @@ public class WifiActivity extends Activity {
                 View right = on ? Blocks.chip(WifiActivity.this, "已连接") : Blocks.button(WifiActivity.this, "切换", false, new View.OnClickListener() {
                     @Override public void onClick(View v) { connect(n); }
                 });
-                return Blocks.listRow(WifiActivity.this, Icons.Kind.WIFI, n, on ? "当前网络" : null, right);
+                return Blocks.listRow(WifiActivity.this, Icons.Kind.WIFI, 22, n, on ? "当前网络" : null, right);
             }
         });
-        paged.setEmpty(Blocks.empty(this, Icons.Kind.WIFI, "没有读到已保存的网络", "点右上角“附近”，选一个网络输入密码", false));
+        paged.setEmpty(Blocks.empty(this, Icons.Kind.WIFI, 20, "没有读到已保存的网络", "点右上角“附近”，选一个网络输入密码", false));
         body.addView(paged, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
@@ -238,7 +238,7 @@ public class WifiActivity extends Activity {
             r.setOrientation(LinearLayout.HORIZONTAL);
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.setPadding(dp(4), dp(14), dp(4), dp(14));
-            r.addView(new Icons.IconView(this, Icons.Kind.WIFI), new LinearLayout.LayoutParams(dp(28), dp(28)));
+            r.addView(new Icons.IconView(this, Icons.Kind.WIFI), new LinearLayout.LayoutParams(dp(22), dp(22)));
             TextView tn = Ui.text(this, n, 19, on);
             tn.setPadding(dp(12), 0, dp(8), 0);
             tn.setSingleLine(true);
@@ -364,11 +364,12 @@ public class WifiActivity extends Activity {
         if (w != null) {
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             w.setWindowAnimations(0);
-            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            Ui.dimBehind(d);
             int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.90);
             w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setGravity(Gravity.CENTER);
         }
+        Ui.pageKeys(d, sv);
     }
 
     private View nearbyRow(final String[] f, final android.app.Dialog d) {

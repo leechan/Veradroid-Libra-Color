@@ -146,11 +146,12 @@ final class VeraDialog {
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setWindowAnimations(0);
-                w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                Ui.dimBehind(d);
                 int width = (int) (a.getResources().getDisplayMetrics().widthPixels * 0.86);
                 w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
                 w.setGravity(Gravity.CENTER);
             }
+            Ui.pageKeys(d, sv);
             return d;
         }
 

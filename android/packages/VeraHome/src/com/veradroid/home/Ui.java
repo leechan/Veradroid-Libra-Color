@@ -8,8 +8,11 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -146,6 +149,29 @@ final class Ui {
      * 以前的流程是 按下→高亮帧→抬起→（排队）点击→新页面。可以长按的控件不动，仍走系统的处理。
      * 手指移出控件（或被外面的滚动接管）就不算点击。
      */
+    /** 弹窗后面的遮罩：整页压一层浅灰，弹窗区域更突出（墨水屏只多刷一次，不会一直闪）。 */
+    static void dimBehind(android.app.Dialog d) {
+        Window w = d.getWindow();
+        if (w == null) return;
+        w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        w.setDimAmount(0.22f);
+    }
+
+    /** 弹窗里是整页内容时，用硬件翻页键 / 音量键 / 方向键翻页。 */
+    static void pageKeys(final android.app.Dialog d, final PageScrollView sv) {
+        d.setOnKeyListener(new android.content.DialogInterface.OnKeyListener() {
+            @Override public boolean onKey(android.content.DialogInterface di, int code, KeyEvent e) {
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+                int dir = 0;
+                if (code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_DPAD_DOWN) dir = 1;
+                else if (code == KeyEvent.KEYCODE_PAGE_UP || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_DPAD_UP) dir = -1;
+                if (dir == 0) return false;
+                if (sv.page(dir)) sv.postInvalidate();
+                return true;
+            }
+        });
+    }
+
     static void fast(View v) {
         final int slop = android.view.ViewConfiguration.get(v.getContext()).getScaledTouchSlop();
         v.setOnTouchListener(new View.OnTouchListener() {

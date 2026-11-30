@@ -1941,8 +1941,9 @@ public class ReaderActivity extends Activity {
         d.setContentView(sv);
         d.show();
         w.setGravity(Gravity.BOTTOM);
-        w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        Ui.dimBehind(d);
         w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        Ui.pageKeys(d, sv);
     }
 
     /** “排版与字体”的第二层：字体列表（当前的选中），选了就换、回到正文。 */

@@ -363,7 +363,7 @@ public class HostService extends Service {
                 w.setType(android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ALERT);
                 w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
                 w.setWindowAnimations(0);
-                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // 墨水屏上压暗 = 整屏闪两次
+                Ui.dimBehind(d);
             }
             d.show();
             if (w != null) w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.86), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -409,7 +409,7 @@ public class HostService extends Service {
                 w.setType(android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ALERT);
                 w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
                 w.setWindowAnimations(0);
-                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // 墨水屏上压暗 = 整屏闪两次
+                Ui.dimBehind(d);
             }
             d.show();
             if (w != null) w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.86), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);

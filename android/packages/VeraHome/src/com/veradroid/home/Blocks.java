@@ -303,6 +303,11 @@ final class Blocks {
      * 用来代替一句孤零零的提示文字。
      */
     static LinearLayout empty(Context c, Icons.Kind icon, String title, String hint, boolean loading) {
+        return empty(c, icon, 30, title, hint, loading);
+    }
+
+    /** 图标尺寸可调的版本（边框和图标一起缩）。 */
+    static LinearLayout empty(Context c, Icons.Kind icon, int iconDp, String title, String hint, boolean loading) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
         l.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -312,8 +317,9 @@ final class Blocks {
         ib.setPadding(0, 0, shade(c), shade(c));
         Icons.IconView eiv = new Icons.IconView(c, icon);
         if (color(c)) eiv.setColor(Palette.TEAL);
-        ib.addView(eiv, new FrameLayout.LayoutParams(dp(c, 30), dp(c, 30), Gravity.CENTER));
-        l.addView(ib, lp(dp(c, 60) + shade(c), dp(c, 60) + shade(c)));
+        ib.addView(eiv, new FrameLayout.LayoutParams(dp(c, iconDp), dp(c, iconDp), Gravity.CENTER));
+        int box = iconDp * 2;
+        l.addView(ib, lp(dp(c, box) + shade(c), dp(c, box) + shade(c)));
         TextView t = Ui.text(c, title, 17, true);
         t.setGravity(Gravity.CENTER);
         t.setPadding(0, dp(c, 12), 0, dp(c, 4));
@@ -764,13 +770,18 @@ final class Blocks {
 
     /** 列表里常用的一行：左边图标（可以没有）、中间粗体名字和一行说明，右边一个控件（可以没有）。 */
     static LinearLayout listRow(Context c, Icons.Kind icon, String name, String hint, View right) {
+        return listRow(c, icon, 26, name, hint, right);
+    }
+
+    /** 图标尺寸可调的版本：Wi-Fi 列表用 22dp，比默认的 26dp 收一点。 */
+    static LinearLayout listRow(Context c, Icons.Kind icon, int iconDp, String name, String hint, View right) {
         LinearLayout r = new LinearLayout(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(dp(c, 12), dp(c, 4), dp(c, 10), dp(c, 4));
         if (icon != null) {
             Icons.IconView iv = new Icons.IconView(c, icon);
             if (color(c)) iv.setColor(Palette.TEAL);
-            LinearLayout.LayoutParams ip = lp(dp(c, 26), dp(c, 26));
+            LinearLayout.LayoutParams ip = lp(dp(c, iconDp), dp(c, iconDp));
             ip.rightMargin = dp(c, 12);
             r.addView(iv, ip);
         }

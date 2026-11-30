@@ -278,7 +278,12 @@ perf_snapshot() {
         awk '/^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
         [ -r /sys/block/zram0/mm_stat ] && echo "zram $(cat /sys/block/zram0/mm_stat)"
         [ -f /proc/pressure/cpu ] && cat /proc/pressure/cpu 2>/dev/null
-        top -n 1 2>/dev/null | sed -n '1,12p'
+        _d=0; for _f in /proc/[0-9]*/stat; do
+            _st=$(awk '{ sub(/^[^)]*\) /,""); print $1 }' "$_f" 2>/dev/null)
+            [ "$_st" = "D" ] && _d=$((_d + 1))
+        done
+        echo "dstate=$_d compile_queue=$(wc -l < $W/compile.queue 2>/dev/null || echo 0) dex2oat=$(pidof dex2oat 2>/dev/null | wc -w)"
+        top -n 2 -d 2 2>/dev/null | sed -n '/^Mem:/,$p' | tail -n 14
         # 微信读书的 AOT 过滤器（interpret-only = 没编好，会一直解释执行）
         od=$(ls $SYS/data/app/com.tencent.weread.eink-*/oat/arm/base.odex 2>/dev/null | head -1)
         [ -n "$od" ] && echo "weread odex=$(du -h "$od" 2>/dev/null | cut -f1) filter=$(dd if="$od" bs=4096 count=4 2>/dev/null | tr '\0' '\n' | sed -n '/^compiler-filter$/{n;p;q;}')"
@@ -348,6 +353,12 @@ watchdog() {
             fi
         fi
         type bat_log >/dev/null 2>&1 && bat_log
+        # 底边上滑：运行中的手势配置可能还是旧的（只在开机/改设置时重写），这里直接纠正，不用重启也能生效
+        if [ -f $W/gestures ] && grep -q '^G_BACK_REVEAL=1' $W/gestures 2>/dev/null; then
+            sed -i 's/^G_BACK_REVEAL=.*/G_BACK_REVEAL=0/' $W/gestures 2>/dev/null
+            cp -f $W/gestures "$VD/logs/gestures.txt" 2>/dev/null || true
+            t "gestures: forced G_BACK_REVEAL=0 (bottom swipe returns directly)"
+        fi
         # 手势诊断：把 input.log 里新增的“上滑 / 返回按钮”事件抄进主日志（查“上滑不出返回按钮”）
         if [ -f $W/input.log ]; then
             _isz=$(wc -c < $W/input.log 2>/dev/null || echo 0)
@@ -355,7 +366,7 @@ watchdog() {
             case "$_ioff" in ''|*[!0-9]*) _ioff=0 ;; esac
             [ "$_isz" -lt "$_ioff" ] && _ioff=0
             if [ "$_isz" -gt "$_ioff" ]; then
-                tail -c +$((_ioff + 1)) $W/input.log 2>/dev/null | grep -a -E 'edge swipe|back button|edge thirds|gconf:' | tail -6 | while IFS= read -r _il; do t "input: $_il"; done
+                tail -c +$((_ioff + 1)) $W/input.log 2>/dev/null | grep -a -E 'edge swipe|back button|edge thirds|gconf:|top edge|bottom edge' | tail -6 | while IFS= read -r _il; do t "input: $_il"; done
                 echo "$_isz" > $W/input.log.off
             fi
         fi

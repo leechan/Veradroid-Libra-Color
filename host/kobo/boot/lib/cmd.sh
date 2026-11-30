@@ -61,8 +61,14 @@ wifi_connect() {
     # 接口都不在：模块没起来（休眠后卡死过），怎么连都没用，直接告诉桌面
     _wcdev=$(kobo_wifi_if)
     if [ ! -d "/sys/class/net/$_wcdev" ]; then
-        t "wifi: connect rejected, $_wcdev missing"
+        t "wifi: $_wcdev missing, restarting the whole stack"
         type wifi_diag >/dev/null 2>&1 && wifi_diag "connect: $_wcdev missing"
+        type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart
+        sleep 2
+    fi
+    if [ ! -d "/sys/class/net/$_wcdev" ]; then
+        t "wifi: connect rejected, $_wcdev still missing"
+        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect: $_wcdev still missing"
         wifi_result ok=0 "error=nodev" "essid=$1"
         wifi_list; status_write
         return 1

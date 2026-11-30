@@ -140,6 +140,7 @@ sysfont_host() {
     case "$sf_n" in ''|.*|*..*) return 1 ;; esac
     case "${1%/*}" in
         /data/media/0/Fonts|/sdcard/Fonts|/storage/emulated/0/Fonts) echo "$VD/fonts/$sf_n" ;;
+        "$VD/fonts") echo "$VD/fonts/$sf_n" ;;   # 直接写宿主路径也认
         /data/media/0/KindleFonts|/sdcard/KindleFonts|/storage/emulated/0/KindleFonts) echo "/usr/local/Trolltech/QtEmbedded-4.6.2-arm/lib/fonts/$sf_n" ;;
         /system/fonts) echo "$R/system/fonts/$sf_n" ;;
         *) return 1 ;;
@@ -171,13 +172,14 @@ sysfont_prepare() {
     chmod 644 "$W/sysfont/fonts.xml"
     printf '%s\n' "$sf_src" > "$W/sysfont/src"
     printf '%s\n' "$SYSTEM_FONT" > "$W/sysfont/android"
+    t "sysfont: $SYSTEM_FONT -> $sf_src (fonts.xml patched)"
 }
 sysfont_mount() {
     [ -s "$W/sysfont/fonts.xml" ] && [ -s "$W/sysfont/src" ] || return 0
     sf_src=$(cat "$W/sysfont/src")
     mkdir -p "$R/dev/vdfont" && touch "$R/dev/vdfont/system.ttf" || return 0
     if mount --bind "$sf_src" "$R/dev/vdfont/system.ttf"; then
-        mount --bind "$W/sysfont/fonts.xml" "$R/system/etc/fonts.xml" && return 0
+        mount --bind "$W/sysfont/fonts.xml" "$R/system/etc/fonts.xml" && { t "sysfont: mounted into system"; return 0; }
         umount "$R/dev/vdfont/system.ttf" 2>/dev/null || true
     fi
     return 0

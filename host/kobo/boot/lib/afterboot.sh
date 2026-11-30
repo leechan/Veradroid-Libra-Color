@@ -400,6 +400,13 @@ weread_boot_prefetch() {
         [ "$sz" -gt 25165824 ] && sz=25165824
         bytes=$((bytes + sz))
     fi
+    # 书架/书的元数据都在 WeRead 自己的数据库里：先把库文件头部和索引页预热，几百本书的书架第一次打开会快很多
+    for f in "$SYS"/data/data/com.tencent.weread.eink/databases/*.db \
+             "$SYS"/data/data/com.tencent.weread.eink/databases/*/*.db; do
+        [ -f "$f" ] || continue
+        dd if="$f" of=/dev/null bs=65536 count=32 >/dev/null 2>&1 || true
+        bytes=$((bytes + 2097152))
+    done
     for f in "$wdir"/lib/arm/libleveldb-android.so \
              "$wdir"/lib/arm/libmoai-sqlite.so \
              "$wdir"/lib/arm/libc++_shared.so; do

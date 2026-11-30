@@ -72,8 +72,8 @@ run_action() {
     case "$1" in
         ''|none) ;;
         back|home|panel|switch|appopt)
-            # 面板：下拉就直接开，不先亮 "PANEL|面板" 的文字提示
-            case "$1" in back) hint back "BACK|返回" ;; home) hint home "HOME|桌面" ;; panel) ;; switch) hint switch "SWITCH APPS|切换" ;; esac
+            # 底边上滑返回：直接返回，不要再亮 "BACK|返回" 的小按钮（每个返回动作都会亮 800ms）
+            case "$1" in back) ;; home) hint home "HOME|桌面" ;; panel) ;; switch) hint switch "SWITCH APPS|切换" ;; esac
             touch "$X/ctl/act.$1"; watch_ctl "act.$1" ;;
         kindle|return) hint kindle "KOBO|返回 Kobo"; send exit ;;
         clear|refresh) hint clear "REFRESH|清残影"; [ -p "$X/epd.fifo" ] && kill -0 "$(cat "$W/epd.pid" 2>/dev/null)" 2>/dev/null && fifo_put FULL ;;
@@ -114,7 +114,7 @@ case "$1" in
     power)  power_send toggle ;;
     sleep)  power_send sleep ;;
     wake)   power_send wake ;;
-    hint)   case "$2" in back) POS=b; hint back "BACK|返回" ;; esac ;;
+    hint)   : ;;   # 输入层每次返回都会发 hint back（之前就是它画的 “BACK|返回” 按钮）：不再显示
     poke)   touch "$W/lastinput" "$X/lasttouch" 2>/dev/null || true
             chmod 644 "$X/lasttouch" 2>/dev/null || true
             if [ "${WIFI_PS:-auto}" = auto ] && [ ! -f "$W/wifi.ps" ] && [ ! -f "$W/sleeping" ] && [ ! -f "$W/saver_frozen" ] && [ -w /sys/module/8723ds/parameters/rtw_power_mgnt ]; then

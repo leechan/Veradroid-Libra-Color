@@ -367,6 +367,13 @@ kobo_enter_sleep() {
         type wifi_ps_restore >/dev/null 2>&1 && wifi_ps_restore
     fi
     screensaver_show
+    # 充电时不会深睡，Android / 锁屏窗口可能又把前光打开：进屏保后 3 秒、8 秒各确认一次，
+    # 只要还在休眠状态就把前光压回 0。
+    if [ "${cur_fl:-0}" -gt 0 ]; then
+        ( sleep 3; [ -f "$W/sleeping" ] && kobo_light_set 0 ) </dev/null >/dev/null 2>&1 &
+        ( sleep 8; [ -f "$W/sleeping" ] && kobo_light_set 0 ) </dev/null >/dev/null 2>&1 &
+    fi
+    t "sleep: frontlight ${cur_fl:-0} -> 0 (charging=$(kobo_is_charging && echo 1 || echo 0))"
     usleep 400000
     date +%s > "$W/saver.t0"
     t "sleep: entered screensaver (saved frontlight=$cur_fl, charging=$(kobo_is_charging && echo 1 || echo 0))"

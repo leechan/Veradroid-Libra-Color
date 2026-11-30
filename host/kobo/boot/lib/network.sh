@@ -102,7 +102,13 @@ wifi_net_ok() {
 wifi_resume() {
     [ "$(cat "$W/wifi.was" 2>/dev/null)" = 1 ] || return 0   # Wi-Fi was off before sleep: leave it off
     dev=$(kobo_wifi_if)
-    [ -d "/sys/class/net/$dev" ] || { t "wifi: interface missing after wake"; return 1; }
+    if [ ! -d "/sys/class/net/$dev" ]; then
+        t "wifi: interface missing after wake, restarting the whole stack"
+        type wifi_diag >/dev/null 2>&1 && wifi_diag "wake: no interface"
+        type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart
+        sleep 2
+        [ -d "/sys/class/net/$dev" ] || { t "wifi: still no interface after stack restart"; return 1; }
+    fi
     st=$(cat "/sys/class/net/$dev/operstate" 2>/dev/null)
     ip=$(kobo_wifi_ip)
     wst=$(wpa_cli -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p')

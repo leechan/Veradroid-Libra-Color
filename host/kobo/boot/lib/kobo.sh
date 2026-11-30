@@ -118,6 +118,29 @@ kobo_light_init() {
 }
 kobo_light_init
 
+# 亮度持久化：/tmp 掉电即失，电源循环后靠这里恢复（写卡只在值变化时发生）
+kobo_light_state() {
+    _d="${VD:-/mnt/onboard/.adds/Veradroid-LibraColour}/state"
+    [ -d "$_d" ] || mkdir -p "$_d" 2>/dev/null
+    echo "$_d/fl.last"
+}
+
+# 节点探测（每个工作会话一次）：面板亮度显示 0 时用来判断是不是节点/读数问题
+kobo_light_probe() {
+    [ -n "$W" ] || return 0
+    [ -f "$W/light.probe.v2" ] && return 0
+    mkdir -p "$W" 2>/dev/null
+    : > "$W/light.probe.v2" 2>/dev/null || return 0
+    _p="backlight dirs: $(ls /sys/class/backlight 2>/dev/null | tr '\n' ' ')"
+    for _d in /sys/class/backlight/*; do
+        [ -d "$_d" ] || continue
+        _p="$_p | $(basename "$_d") max=$(cat "$_d/max_brightness" 2>/dev/null) cur=$(cat "$_d/brightness" 2>/dev/null) w=$([ -w "$_d/brightness" ] && echo 1 || echo 0)"
+    done
+    type t >/dev/null 2>&1 && t "$_p"
+    type t >/dev/null 2>&1 && t "light.probe: cold=$KOBO_BL_BRIGHT($([ -r "$KOBO_BL_BRIGHT" ] && echo rw || echo missing)) warm=$KOBO_BL_COLOR($([ -r "$KOBO_BL_COLOR" ] && echo rw || echo missing)) max=$KOBO_BL_MAX"
+    return 0
+}
+
 kobo_has_light() { [ -w "$KOBO_BL_BRIGHT" ]; }
 kobo_has_warmth() { [ -w "$KOBO_BL_COLOR" ]; }
 
@@ -133,8 +156,36 @@ kobo_light_set() {
     [ "$v" -lt 0 ] && v=0
     [ "$v" -gt "$KOBO_BL_MAX" ] && v=$KOBO_BL_MAX
     [ -w "$KOBO_BL_BRIGHT" ] && printf '%d\n' "$v" > "$KOBO_BL_BRIGHT" 2>/dev/null
+    t "light: set $v (node=$KOBO_BL_BRIGHT)"
     # 记住最后一次非零亮度：唤醒时驱动偶尔会把亮度清成 0，靠它兜底
-    [ "$v" -gt 0 ] && [ -n "$W" ] && echo "$v" > "$W/fl.last" 2>/dev/null || true
+    if [ "$v" -gt 0 ]; then
+        [ -n "$W" ] && echo "$v" > "$W/fl.last" 2>/dev/null
+        _sf=$(kobo_light_state)
+        [ "$(cat "$_sf" 2>/dev/null)" = "$v" ] || echo "$v" > "$_sf" 2>/dev/null
+    fi
+    return 0
+}
+
+# 开机/重启后：节点读到 0（掉电后驱动归零）时，用记住的亮度恢复
+kobo_light_restore() {
+    [ "$(kobo_light_get)" = 0 ] || return 0
+    for _f in "$W/fl.last" "$(kobo_light_state)" "$W/sleep.fl"; do
+        [ -f "$_f" ] || continue
+        _v=$(tr -cd '0-9' < "$_f" 2>/dev/null)
+        if [ -n "$_v" ] && [ "$_v" -gt 0 ]; then
+            kobo_light_set "$_v" && t "light: restored $_v from $_f"
+            return 0
+        fi
+    done
+    # 都没有记录时，用 Kobo 自己的前光设置（Nickel 的 FrontLightLevel）
+    _cfg=/mnt/onboard/.kobo/Kobo/Kobo\ eReader.conf
+    if [ -r "$_cfg" ]; then
+        _v=$(sed -n 's/^FrontLightLevel=//p' "$_cfg" | tail -n 1 | tr -cd '0-9')
+        if [ -n "$_v" ] && [ "$_v" -gt 0 ]; then
+            kobo_light_set "$_v" && t "light: restored $_v from kobo conf"
+            return 0
+        fi
+    fi
     return 0
 }
 

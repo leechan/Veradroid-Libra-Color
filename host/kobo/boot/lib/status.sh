@@ -2,10 +2,14 @@
 # Status reporter for VeraHome / panel on Kobo (Libra 2 / Libra Colour).
 
 status_write() {
+    type kobo_light_probe >/dev/null 2>&1 && kobo_light_probe
     bat=$(kobo_battery)
     kobo_is_charging && chg=1 || chg=0
     fl=$(kobo_light_get)
     warm=$(kobo_warmth_get)
+    # 亮度诊断：值变了才记一行，方便查“前光正常但状态里是 0”
+    _lf="$W/status.light"
+    [ "$(cat "$_lf" 2>/dev/null)" = "$fl/${KOBO_BL_MAX:-100}" ] || { echo "$fl/${KOBO_BL_MAX:-100}" > "$_lf"; t "status: light=$fl lightmax=${KOBO_BL_MAX:-100}"; }
     wifi=$(kobo_wifi_enabled)
     slp=$(sed -n 's/^SLEEP_TIMEOUT=//p' "$SYS/settings.conf" 2>/dev/null | tail -n 1)
     case "$slp" in ''|*[!0-9]*) slp=${SLEEP_TIMEOUT:-600} ;; esac

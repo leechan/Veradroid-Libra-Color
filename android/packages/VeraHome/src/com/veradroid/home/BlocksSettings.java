@@ -41,8 +41,8 @@ final class BlocksSettings {
     static final String[] DARKCRUSH_V = { "0", "24", "36", "48" };
     static final String[] FONTGAMMA_L = { "关", "轻度", "适中", "浓郁" };
     static final String[] FONTGAMMA_V = { "0", "1", "2", "3" };
-    static final String[] KEYLONG_L = { "关", "全刷消残影", "返回", "快捷面板", "回桌面", "切换应用", "夜间反色", "开关前光", "前光调亮", "前光调暗", "截屏", "开关Wi-Fi", "立即休眠", "返回Kobo" };
-    static final String[] KEYLONG_V = { "none", "clear", "back", "panel", "home", "switch", "invert", "frontlight", "light+", "light-", "screenshot", "wifi", "sleep", "kindle" };
+    static final String[] KEYLONG_L = { "关", "全刷消残影", "返回", "快捷面板", "回桌面", "切换应用", "开关前光", "前光调亮", "前光调暗", "截屏", "开关Wi-Fi", "立即休眠", "返回Kobo" };
+    static final String[] KEYLONG_V = { "none", "clear", "back", "panel", "home", "switch", "frontlight", "light+", "light-", "screenshot", "wifi", "sleep", "kindle" };
     static final String[] KEYLONG_MS_L = { "0.35 秒", "0.5 秒", "0.7 秒", "1.0 秒" };
     static final String[] KEYLONG_MS_V = { "350", "500", "700", "1000" };
     static final String[] FLTO_L = { "关", "1 分钟", "2 分钟", "3 分钟", "5 分钟", "10 分钟" };
@@ -90,9 +90,9 @@ final class BlocksSettings {
         case BlocksHome.S_CONTROLS: return cfg;
         case BlocksHome.S_POWER: return cfg + st.get("sleep") + prefs.getBoolean("clock12", false) + "|" + prefs.getInt(Cleaner.LIMIT_KEY, Cleaner.defaultLimit()) + "|" + java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR);
         case BlocksHome.S_STORAGE: return cfg + "|" + st.get("wifi") + "|" + st.get("lanip") + "|" + st.get("ssh") + "|" + Transfer.get(a).running() + "|" + prefs.getInt("xfer_idle", 30) + "|" + AdbWifi.on() + "|" + BlocksHome.storageUsed();
-        case BlocksHome.S_UI: return prefs.getString("name", "VeraDroid") + "|" + prefs.getString("quick", "") + "|" + prefs.getString("panelname", "") + "|" + Fonts.weight(a) + "|" + Blocks.caps(a) + "|" + Blocks.anim(a) + "|" + Blocks.on(a);
+        case BlocksHome.S_UI: return prefs.getString("name", "Colorful You") + "|" + prefs.getString("quick", "") + "|" + prefs.getString("panelname", "") + "|" + Fonts.weight(a) + "|" + Blocks.caps(a) + "|" + Blocks.anim(a) + "|" + Blocks.on(a);
         case BlocksHome.S_CARDS: return prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + prefs.getString("blk_quick", "") + prefs.getString("wx_city", "") + prefs.getString("blk_readers", "") + a.appsVersion();
-        default: return prefs.getString("name", "VeraDroid") + "|" + (System.currentTimeMillis() / 60000);
+        default: return prefs.getString("name", "Colorful You") + "|" + (System.currentTimeMillis() / 60000);
         }
     }
 
@@ -185,22 +185,6 @@ final class BlocksSettings {
         LinearLayout c = content();
         final Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         final Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
-        int max = HostLink.num(st, "lightmax", 24);
-        if (HostLink.num(st, "haslight", 1) == 1) {
-            LinearLayout g = group(c, "屏幕光");
-            Blocks.BlockBar cool = new Blocks.BlockBar(a, 12);
-            cool.setMax(max);
-            cool.setValue(HostLink.num(st, "light", 0));
-            cool.setListener(new Blocks.BlockBar.Listener() { @Override public void onCommit(int v) { HostLink.cmd("light " + v); } });
-            add(g, wideRow("亮度", "Front light", cool));
-            if (HostLink.num(st, "haswarmth", 0) == 1) {
-                Blocks.BlockBar warm = new Blocks.BlockBar(a, 12);
-                warm.setMax(max);
-                warm.setValue(HostLink.num(st, "warmth", 0));
-                warm.setListener(new Blocks.BlockBar.Listener() { @Override public void onCommit(int v) { HostLink.cmd("warmth " + v); } });
-                add(g, wideRow("暖光", "Warm light", warm));
-            }
-        }
         LinearLayout g = group(c, "刷新与画质");
         int sm = Math.max(0, Math.min(3, HostLink.num(cfg, "KFB_SMOOTH", 0)));
         LinearLayout smRow = new LinearLayout(a);
@@ -217,8 +201,6 @@ final class BlocksSettings {
             @Override public void onStep(int i) { host("KFB_FLASH=" + FLASH_V[i]); } })));
         add(g, Blocks.row(a, "对比度", "Contrast", new Blocks.Stepper(a, CONTRAST_L, idx(CONTRAST_V, cfg.get("KFB_CONTRAST"), 1), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { host("KFB_CONTRAST=" + CONTRAST_V[i]); } })));
-        add(g, Blocks.row(a, "反色", "Invert", toggle("1".equals(cfg.get("KFB_INVERT")), new Icons.Toggle.Listener() {
-            @Override public void onToggle(boolean on) { host("KFB_INVERT=" + (on ? 1 : 0)); } })));
         int am = HostLink.num(cfg, "KFB_ANIM_MODE", 0);
         final int[] animLast = { am > 0 ? am : 1 };
         add(g, Blocks.row(a, "翻页动画", "Reading page turns only", toggle(am > 0, new Icons.Toggle.Listener() {
@@ -239,11 +221,20 @@ final class BlocksSettings {
             @Override public void onStep(int i) { AppFont.setUser(a, FONT_S[i]); } })));
         add(fg, Blocks.navRow(a, "应用优化", "单独给某个应用设刷新、全刷、对比度、字号、保持后台", new View.OnClickListener() {
             @Override public void onClick(View v) { appDisplayPicker(); } }));
+        LinearLayout ui = group(c, "界面与面板");
+        add(ui, Blocks.row(a, "界面字重", "UI font weight", new Blocks.Stepper(a, Fonts.WEIGHT_L, Fonts.weight(a), new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { prefs.edit().putInt(Fonts.WEIGHT_KEY, i).commit(); a.reloadBlocks(BlocksHome.S_DISPLAY); } })));
+        add(ui, Blocks.row(a, "英文小字", "English captions", toggle(Blocks.caps(a), new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { prefs.edit().putBoolean(Blocks.CAPS_KEY, on).commit(); h.show(BlocksHome.S_DISPLAY); a.changed(); } })));
+        add(ui, Blocks.navRow(a, "下拉面板快捷开关", "最多 5 个：" + quickNames(), new View.OnClickListener() {
+            @Override public void onClick(View v) { a.quickDialog(); } }));
+        add(ui, Blocks.navRow(a, "面板名称", prefs.getString("panelname", "").length() == 0 ? "（不显示）" : prefs.getString("panelname", ""), new View.OnClickListener() {
+            @Override public void onClick(View v) { a.textDialog("面板名称", "最多 16 个字；留空就不显示。", "panelname", "", 16); } }));
         LinearLayout adv = displayAdvContent();
         adv.setPadding(0, 0, 0, 0);
         c.addView(Blocks.header(a, "高级显示设置"), Blocks.gap(a, 14));
         c.addView(adv, Blocks.match());
-        return shell("System / display", "显示与阅读画质", c);
+        return shell("Display", "显示与刷新", c);
     }
 
     // ------------------------------------------------------------------ 1b. 高级显示设置
@@ -320,37 +311,12 @@ final class BlocksSettings {
 
     private View controls() {
         LinearLayout c = content();
-        final Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
-        LinearLayout kr = group(c, "方向与实体按键");
-        final android.os.Handler rotH = a.handler();
-        final Runnable[] rotRun = { null };
-        add(kr, Blocks.row(a, "屏幕方向", "Screen rotation (2.5s delay; 90°/270° restarts)", new Blocks.Stepper(a, ROTATE_L, idx(ROTATE_V, cfg.get("KFB_ROTATE"), 0), new Blocks.Stepper.Listener() {
-            @Override public void onStep(final int i) {
-                if (rotRun[0] != null) rotH.removeCallbacks(rotRun[0]);
-                rotRun[0] = new Runnable() { @Override public void run() { host("KFB_ROTATE=" + ROTATE_V[i]); } };
-                rotH.postDelayed(rotRun[0], 2500);
-                VeraToast.show(a, "2.5 秒后应用：" + ROTATE_L[i]);
-            } })));
-        if (HostLink.isKobo()) {
-            add(kr, Blocks.row(a, "重力感应自动旋转", "Auto rotate (0° / 180°, keys follow)", toggle("1".equals(cfg.get("KFB_AUTO_ROTATE")), new Icons.Toggle.Listener() {
-                @Override public void onToggle(boolean on) { host("KFB_AUTO_ROTATE=" + (on ? 1 : 0)); } })));
-            add(kr, Blocks.row(a, "翻页键功能互换", "Swap page-turn buttons", toggle("1".equals(cfg.get("PAGE_KEYS_SWAP")), new Icons.Toggle.Listener() {
-                @Override public void onToggle(boolean on) { host("PAGE_KEYS_SWAP=" + (on ? 1 : 0)); } })));
-            add(kr, Blocks.row(a, "下一页键长按", "Next-page button long press", new Blocks.Stepper(a, KEYLONG_L, idx(KEYLONG_V, cfg.get("KEY_NEXT_LONG"), 1), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { host("KEY_NEXT_LONG=" + KEYLONG_V[i]); } })));
-            add(kr, Blocks.row(a, "上一页键长按", "Prev-page button long press", new Blocks.Stepper(a, KEYLONG_L, idx(KEYLONG_V, cfg.get("KEY_PREV_LONG"), 2), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { host("KEY_PREV_LONG=" + KEYLONG_V[i]); } })));
-            add(kr, Blocks.row(a, "翻页键长按时长", "Long-press hold threshold", new Blocks.Stepper(a, KEYLONG_MS_L, idx(KEYLONG_MS_V, cfg.get("KEY_LONG_MS"), 1), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { host("KEY_LONG_MS=" + KEYLONG_MS_V[i]); } })));
-            LinearLayout el = group(c, "边缘滑动调光 / 色温");
-            add(el, Blocks.row(a, "左右边缘滑动调光 / 色温", "Button-side edge brightness, opposite edge warmth", toggle(!"0".equals(cfg.get("G_EDGE_LIGHT")), new Icons.Toggle.Listener() {
-                @Override public void onToggle(boolean on) { host("G_EDGE_LIGHT=" + (on ? 1 : 0)); } })));
-            add(el, Blocks.row(a, "边缘调光 / 色温互换", "Swap brightness & warmth edges", toggle("1".equals(cfg.get("G_EDGE_LIGHT_SWAP")), new Icons.Toggle.Listener() {
-                @Override public void onToggle(boolean on) { host("G_EDGE_LIGHT_SWAP=" + (on ? 1 : 0)); } })));
-        }
-        c.addView(Blocks.header(a, "更多手势设置"), Blocks.gap(a, 14));
-        c.addView(a.blocksCategory(2), Blocks.match());
-        return shell("System / controls", "按键与手势操控", c);
+        // 旋转、翻页键、边缘调光、双指手势、四角长按都在下面的分类里，这里不再重复列一遍
+        c.addView(Blocks.header(a, "手势与按键"), Blocks.gap(a, 14));
+        LinearLayout cat = (LinearLayout) a.blocksCategory(2);
+        cat.setPadding(0, 0, 0, 0);
+        c.addView(cat, Blocks.match());
+        return shell("System / gestures", "手势与按键", c);
     }
 
     // ------------------------------------------------------------------ 5. 桌面与外观
@@ -360,22 +326,14 @@ final class BlocksSettings {
         LinearLayout hm = group(c, "首页与快捷面板");
         add(hm, Blocks.navRow(a, "下拉面板的快捷开关", "最多 5 个：" + quickNames(), new View.OnClickListener() {
             @Override public void onClick(View v) { a.quickDialog(); } }));
-        String devName = prefs.getString("name", "VeraDroid");
-        if (devName.length() == 0) devName = "VeraDroid";
-        add(hm, Blocks.navRow(a, "阅读器名称", devName + "（显示在左上角）", new View.OnClickListener() {
-            @Override public void onClick(View v) { a.titleDialog(); } }));
         add(hm, Blocks.navRow(a, "面板名称", prefs.getString("panelname", "").length() == 0 ? "（不显示）" : prefs.getString("panelname", ""), new View.OnClickListener() {
             @Override public void onClick(View v) { a.textDialog("面板名称", "最多 16 个字；留空就不显示。", "panelname", "", 16); } }));
         LinearLayout ui = group(c, "界面风格与字体");
         add(ui, Blocks.row(a, "界面字重", "UI font weight", new Blocks.Stepper(a, Fonts.WEIGHT_L, Fonts.weight(a), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { prefs.edit().putInt(Fonts.WEIGHT_KEY, i).commit(); a.reloadBlocks(BlocksHome.S_UI); } })));
+            @Override public void onStep(int i) { prefs.edit().putInt(Fonts.WEIGHT_KEY, i).commit(); a.reloadBlocks(BlocksHome.S_DISPLAY); } })));
         add(ui, Blocks.row(a, "英文小字", "English captions", toggle(Blocks.caps(a), new Icons.Toggle.Listener() {
-            @Override public void onToggle(boolean on) { prefs.edit().putBoolean(Blocks.CAPS_KEY, on).commit(); h.show(BlocksHome.S_UI); a.changed(); } })));
-        add(ui, Blocks.row(a, "桌面动画", "E-ink animation", new Blocks.Stepper(a, Blocks.ANIM_L, Blocks.anim(a), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { prefs.edit().putInt(Blocks.ANIM_KEY, i).apply(); } })));
-        c.addView(Blocks.header(a, "更多桌面与输入法设置"), Blocks.gap(a, 14));
-        c.addView(a.blocksCategory(3), Blocks.match());
-        return shell("System / appearance", "桌面与外观", c);
+            @Override public void onToggle(boolean on) { prefs.edit().putBoolean(Blocks.CAPS_KEY, on).commit(); h.show(BlocksHome.S_DISPLAY); a.changed(); } })));
+        return shell("System / desktop", "桌面与面板", c);
     }
 
     // ------------------------------------------------------------------ 3. 电源与省电
@@ -395,21 +353,11 @@ final class BlocksSettings {
         if (HostLink.isKobo()) {
             add(g, Blocks.row(a, "无操作自动息灯", "Frontlight idle timeout (wakes on touch)", new Blocks.Stepper(a, FLTO_L, idx(FLTO_V, cfg.get("FL_TIMEOUT"), 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("FL_TIMEOUT=" + FLTO_V[i]); } })));
-            add(g, Blocks.row(a, "阅读静止期 CPU 限频", "Cap CPU to 792 MHz while reading idle", new Blocks.Stepper(a, IDLECAP_L, idx(IDLECAP_V, cfg.get("IDLE_CAP_MS"), 1), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { host("IDLE_CAP_MS=" + IDLECAP_V[i]); } })));
         }
         if (!HostLink.isKobo()) {
             add(g, Blocks.row(a, "回到 Kobo", "Return mode", new Blocks.Stepper(a, RETURN_L, idx(RETURN_V, cfg.get("RETURN_MODE"), 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("RETURN_MODE=" + RETURN_V[i]); } })));
         }
-        LinearLayout btns = new LinearLayout(a);
-        btns.setPadding(dp(10), dp(10), dp(10), dp(10));
-        btns.addView(Blocks.button(a, "回 Kobo", false, new View.OnClickListener() { @Override public void onClick(View v) { HostLink.cmd("exit"); } }), Blocks.weight(1));
-        View s1 = new View(a); btns.addView(s1, Blocks.lp(dp(8), 1));
-        btns.addView(Blocks.button(a, "重启系统", false, new View.OnClickListener() { @Override public void onClick(View v) { a.confirmRestart(); } }), Blocks.weight(1));
-        View s2 = new View(a); btns.addView(s2, Blocks.lp(dp(8), 1));
-        btns.addView(Blocks.button(a, "关机…", true, new View.OnClickListener() { @Override public void onClick(View v) { a.powerMenu(); } }), Blocks.weight(1));
-        add(g, btns);
         LinearLayout bg = group(c, "后台与安全");
         LinearLayout tools = new LinearLayout(a);
         tools.setPadding(dp(10), dp(10), dp(10), dp(10));
@@ -433,8 +381,6 @@ final class BlocksSettings {
         add(bg, bk);
         add(bg, Blocks.navRow(a, "锁屏密码", "开机 / 唤醒时输入 PIN", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, LockSettingsActivity.class)); } }));
-        add(bg, Blocks.navRow(a, "屏保", "休眠时显示的图片", new View.OnClickListener() {
-            @Override public void onClick(View v) { a.startActivity(new Intent(a, ScreensaverActivity.class)); } }));
         LinearLayout t = group(c, "时间与日期");
         add(t, Blocks.row(a, "制式", "Format", new Blocks.Stepper(a, TIME_L, idx(TIME_V, cfg.get("TIME_12_24"), 0), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) {
@@ -450,7 +396,7 @@ final class BlocksSettings {
         TextView note = Ui.text(a, "日期、时间和时区跟 Kobo 同步（Kobo 联网自动对时）。要改请回到 Kobo 的“设置 → 日期和时间”。", 12, false);
         note.setPadding(dp(12), dp(6), dp(12), dp(10));
         add(t, note);
-        return shell("System / power", "电源与省电", c);
+        return shell("Power", "电源与睡眠", c);
     }
 
     // ------------------------------------------------------------------ 4. 网络与传书存储
@@ -474,8 +420,6 @@ final class BlocksSettings {
             @Override public void onClick(View v) { BluetoothActivity.open(a); } }));
         add(n, Blocks.row(a, "DNS", "Domain name resolver", new Blocks.Stepper(a, DNS_L, idx(DNS_V, cfg.get("DNS_MODE"), 0), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { host("DNS_MODE=" + DNS_V[i]); } })));
-        // 网络诊断：Wi-Fi / 域名解析 / 服务器 / 下载速度（宿主 netdiag 命令，结果 ctl/netdiag.status）
-        c.addView(new TaskCards.Net(a), Blocks.gap(a, 14));
         LinearLayout w = group(c, "Web 文件管理");
         final Transfer t = Transfer.get(a);
         add(w, Blocks.row(a, "网页传书", "Web file manager", toggle(t.running(), new Icons.Toggle.Listener() {
@@ -519,7 +463,7 @@ final class BlocksSettings {
         add(g, use);
         add(g, Blocks.navRow(a, "存储空间", "调大调小 Android 的空间、快满时自动扩大", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, StorageActivity.class)); } }));
-        return shell("Storage / network", "网络与传书存储", c);
+        return shell("Network", "网络与存储", c);
     }
 
     private String quickNames() {
@@ -612,8 +556,9 @@ final class BlocksSettings {
         }
         // 系统更新的进度（宿主写 ctl/update.status；没有在更新时不占地方）
         c.addView(new TaskCards.Update(a, false), Blocks.gap(a, 14));
-        c.addView(Blocks.header(a, "设备与管理"), Blocks.gap(a, 14));
-        c.addView(a.blocksCategory(5), Blocks.match());
+        LinearLayout cat = (LinearLayout) a.blocksCategory(5);
+        cat.setPadding(0, 0, 0, 0);   // 和整页同宽，不要双层左右留白
+        c.addView(cat, Blocks.match());
         LinearLayout g = group(c, "设备信息");
         android.app.ActivityManager am = (android.app.ActivityManager) a.getSystemService(android.content.Context.ACTIVITY_SERVICE);
         android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
@@ -624,7 +569,8 @@ final class BlocksSettings {
         add(g, Blocks.row(a, "内存", "Memory", Ui.text(a, (mi.availMem >> 20) + " / " + (mi.totalMem >> 20) + " MB 可用", 15, false)));
         add(g, Blocks.row(a, "原作者", "Original author", Ui.text(a, "ajie · wenjin.jp", 15, false)));
         add(g, Blocks.row(a, "kobo系统移植优化", "Kobo port", Ui.text(a, "Scokyfei", 15, false)));
-        return shell("Device / about", "系统维护与关于", c);
+        add(g, Blocks.row(a, "Kobo Libra Colour 移植美化", "Port & polish", Ui.text(a, "夜漫长", 15, false)));
+        return shell("System", "系统与关于", c);
     }
 
     private static String readWrMaint() {

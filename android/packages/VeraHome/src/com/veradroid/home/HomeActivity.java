@@ -189,6 +189,12 @@ public class HomeActivity extends Activity {
      * ActivityManager 不把它当成桌面，在应用的栈里另开一个任务、再建一个 HomeActivity（onCreate + 整页重搭，
      * 回桌面要多花一倍时间，内存里也多一份主页），之后返回键还会退回到这个副本。这样走的是已经在的那一个（onNewIntent）。
      */
+    static Intent meIntent(Context c) {
+        Intent i = homeIntent(c);
+        i.putExtra("me", true);
+        return i;
+    }
+
     static Intent homeIntent(Context c) {
         Intent i = new Intent(Intent.ACTION_MAIN);
         i.addCategory(Intent.CATEGORY_HOME);
@@ -218,6 +224,42 @@ public class HomeActivity extends Activity {
         if (!prefs.getBoolean("bg_keep_v2", false)) {
             prefs.edit().putInt(Cleaner.LIMIT_KEY, 0).putBoolean("bg_keep_v2", true).commit();
         }
+        // 快捷开关里去掉已删除的项（反色等），少于 3 个就回默认
+        if (!prefs.getBoolean("quick_v2", false)) {
+            String q = prefs.getString("quick", null);
+            if (q == null) prefs.edit().putBoolean("quick_v2", true).commit();
+            else {
+                StringBuilder sb = new StringBuilder();
+                for (String raw : q.split(",")) {
+                    String id = raw.trim();
+                    boolean known = false;
+                    for (String k : Panel.QUICK_ID) if (k.equals(id)) known = true;
+                    if (!known || id.length() == 0) continue;
+                    if (sb.indexOf(id) >= 0) continue;
+                    if (sb.length() > 0) sb.append(',');
+                    sb.append(id);
+                }
+                int n = sb.length() == 0 ? 0 : sb.toString().split(",").length;
+                prefs.edit().putString("quick", n >= 3 ? sb.toString() : Panel.QUICK_DEFAULT)
+                    .putBoolean("quick_v2", true).commit();
+            }
+        }
+        // 快捷开关顺序：成员和默认一致时按新默认排序（“传输”排在第二位）
+        if (!prefs.getBoolean("quick_v3", false)) {
+            String q = prefs.getString("quick", "");
+            java.util.TreeSet<String> a = new java.util.TreeSet<String>();
+            java.util.TreeSet<String> dflt = new java.util.TreeSet<String>();
+            for (String s : q.split(",")) if (s.trim().length() > 0) a.add(s.trim());
+            for (String s : Panel.QUICK_DEFAULT.split(",")) if (s.trim().length() > 0) dflt.add(s.trim());
+            if (!a.isEmpty() && a.equals(dflt)) prefs.edit().putString("quick", Panel.QUICK_DEFAULT).commit();
+            prefs.edit().putBoolean("quick_v3", true).commit();
+        }
+        // 默认字号“大”（全新安装没有 font_user 时才设；用户自己调过就不动）
+        try { if (!prefs.contains("font_user")) AppFont.setUser(this, 1.15f); } catch (Throwable ignored) { }
+        // 状态栏不再提供开关：默认关闭（用户明确说不用），旧设置也一次性关掉
+        if (!prefs.getBoolean("statusbar_v2", false)) {
+            prefs.edit().putBoolean("statusbar", false).putBoolean("statusbar_v2", true).commit();
+        }
         Store.purgeLegacyCloud();
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.WHITE));
         getWindow().setWindowAnimations(0);
@@ -225,7 +267,7 @@ public class HomeActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         if (!standalone) {
         startService(new Intent(this, HostService.class));
-        if (prefs.getBoolean("statusbar", true)) StatusBarService.start(this);
+        if (prefs.getBoolean("statusbar", false)) StatusBarService.start(this); else StatusBarService.stop(this);
         NavBarService.apply(this);
         }
         // the app list changes by itself: the user storage unlocks a moment after we start, and apps get installed / removed
@@ -250,7 +292,7 @@ public class HomeActivity extends Activity {
         Perf.coldStart(page);
         themeVer = Theme.version();
         // 开机这一刻不压住第一帧：开机画面盖着屏幕，而 WindowManager 要等主页画出来才算开机完成（压住会拖慢开机）
-        if (standalone || getIntent().getBooleanExtra("settings", false)) openSettingsEntry(); else showHome();
+        if (standalone || getIntent().getBooleanExtra("settings", false) || getIntent().getBooleanExtra("me", false)) openSettingsEntry(); else showHome();
         if (!standalone) handler.postDelayed(new Runnable() { @Override public void run() { if (!isFinishing()) DiagConsent.askIfPending(HomeActivity.this); } }, 3000);
     }
 
@@ -321,7 +363,7 @@ public class HomeActivity extends Activity {
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         setIntent(i);
-        if (standalone || i.getBooleanExtra("settings", false)) openSettingsEntry();
+        if (standalone || i.getBooleanExtra("settings", false) || i.getBooleanExtra("me", false)) openSettingsEntry();
         else if (i.getBooleanExtra("library", false) && libOn()) showMain(TAB_LIB);
         else if (inSettings) showHome();
         else if (resumed && blocks != null && Blocks.on(this)) { if (blocks.current() != BlocksHome.HOME) { blocks.show(BlocksHome.HOME); changed(); } }
@@ -507,6 +549,7 @@ public class HomeActivity extends Activity {
     View perfRoot() { return page; }
     Handler handler() { return handler; }
     List<ResolveInfo> appList() { return apps; }
+    boolean appsReady() { return appsLoadedAt > 0; }
     /** 应用列表的版本：只在列表、顺序、名字或图标设置真变了时加一（见 reload）。 */
     long appsVersion() { return appsGen; }
     private long appsGen;
@@ -683,7 +726,7 @@ public class HomeActivity extends Activity {
         inSettings = false;
         if (blocks == null) { blocks = new BlocksHome(this); if (!standalone) BlocksCards.startListening(this); }
         refreshStatus();
-        if (appsLoadedAt == 0) reloadAfterFirstDraw();
+        if (appsLoadedAt == 0) reload();   // 立即开始读应用列表（以前要等第一帧画完才开始）
         else if (prefs.getInt("sort", 0) != loadedSort) reload();
         blocks.show(key < 0 ? blocks.current() : key);
         showOnly(blocks.root());
@@ -1274,6 +1317,8 @@ public class HomeActivity extends Activity {
                 final Map<String, Long> inst = new HashMap<String, Long>();
                 final Map<String, String> labels = new HashMap<String, String>();
                 final Map<String, Drawable> icons = new HashMap<String, Drawable>();
+                final Map<String, android.content.pm.PackageInfo> piby = new HashMap<String, android.content.pm.PackageInfo>();
+                try { for (android.content.pm.PackageInfo _pi : pm.getInstalledPackages(0)) piby.put(_pi.packageName, _pi); } catch (Throwable ignored) { }
                 try {
                     Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
                     for (ResolveInfo ri : pm.queryIntentActivities(main, 0)) {
@@ -1285,7 +1330,7 @@ public class HomeActivity extends Activity {
                         list.add(ri);
                         try { labels.put(pkg, String.valueOf(ri.loadLabel(pm))); } catch (Throwable ignored) { }
                         long upd = 0;
-                        try { android.content.pm.PackageInfo pi = pm.getPackageInfo(pkg, 0); inst.put(pkg, pi.firstInstallTime); upd = pi.lastUpdateTime; } catch (Exception ignored) { }
+                        try { android.content.pm.PackageInfo pi = piby.get(pkg); if (pi != null) { inst.put(pkg, pi.firstInstallTime); upd = pi.lastUpdateTime; } } catch (Exception ignored) { }
                         try { icons.put(pkg, cachedIcon(ri, size, style, upd, ik)); } catch (Throwable ignored) { }
                     }
                     final Collator zh = Collator.getInstance(Locale.CHINA);
@@ -1354,8 +1399,8 @@ public class HomeActivity extends Activity {
      *（里面有“可用内存”，每次都不一样），墨水屏上就是页面画完一秒多以后角上又刷一小块。
      */
     private void refreshStatus() {
-        String name = prefs.getString("name", "VeraDroid");
-        if (name.length() == 0) name = "VeraDroid";
+        String name = prefs.getString("name", "Colorful You");
+        if (name.length() == 0) name = "Colorful You";
         String clock = name + "    " + Ui.clock(this);
         Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         int[] live = Ui.liveBattery(this);
@@ -1764,36 +1809,64 @@ public class HomeActivity extends Activity {
     void quickDialog() {
         final java.util.List<String> chosen = new java.util.ArrayList<String>();
         for (String s : prefs.getString("quick", Panel.QUICK_DEFAULT).split(",")) if (s.trim().length() > 0) chosen.add(s.trim());
-        final LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
+        final int MAX = BlocksPanel.MAX_TILES;
         final TextView[] rows = new TextView[Panel.QUICK_ID.length];
         final Runnable paint = new Runnable() {
             @Override public void run() {
                 for (int i = 0; i < rows.length; i++) {
+                    if (rows[i] == null) continue;
                     int at = chosen.indexOf(Panel.QUICK_ID[i]);
                     rows[i].setText((at >= 0 ? "［" + (at + 1) + "］ " : "［  ］ ") + Panel.QUICK_NAME[i]);
                     rows[i].setTypeface(null, at >= 0 ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
                 }
             }
         };
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout col1 = new LinearLayout(this); col1.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout col2 = new LinearLayout(this); col2.setOrientation(LinearLayout.VERTICAL);
+        boolean hasBt = BluetoothActivity.supported();
+        if (!hasBt) chosen.remove("bt");
+        int visible = 0;
+        for (int i = 0; i < rows.length; i++) if (!("bt".equals(Panel.QUICK_ID[i]) && !hasBt)) visible++;
+        int half = (visible + 1) / 2;
+        int seen = 0;
         for (int i = 0; i < rows.length; i++) {
             final String id = Panel.QUICK_ID[i];
-            TextView r = text("", 18, false);
-            r.setPadding(dp(8), dp(9), dp(8), dp(9));
+            if ("bt".equals(id) && !hasBt) continue;   // 这台机器没有蓝牙栈：别列出来让人以为能加
+            TextView r = text("", 17, false);
+            r.setPadding(dp(6), dp(8), dp(6), dp(8));
+            r.setSingleLine(true);
+            r.setEllipsize(android.text.TextUtils.TruncateAt.END);
             r.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     if (chosen.contains(id)) chosen.remove(id);
-                    else if (chosen.size() < 6) chosen.add(id);
-                    else say("最多 6 个：先点掉一个");
+                    else if (chosen.size() < MAX) chosen.add(id);
+                    else say("最多 " + MAX + " 个：先点掉一个");
                     paint.run();
                 }
             });
             rows[i] = r;
-            box.addView(r);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (seen++ < half) col1.addView(r, lp); else col2.addView(r, lp);
         }
+        // 对话框内容是 wrap_content：带 weight 的两列会被量成 0 宽（文字全看不见），这里给固定列宽
+        int colW = Math.max(dp(120), getResources().getDisplayMetrics().widthPixels / 2 - dp(56));
+        grid.addView(col1, new LinearLayout.LayoutParams(colW, ViewGroup.LayoutParams.WRAP_CONTENT));
+        grid.addView(col2, new LinearLayout.LayoutParams(colW, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(grid);
+        TextView reset = text("恢复默认", 15, false);
+        reset.setPadding(dp(6), dp(12), dp(6), dp(4));
+        reset.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { prefs.edit().remove("quick").apply(); showSettings(); }
+        });
+        box.addView(reset);
         paint.run();
-        new VeraDialog.Builder(this).title("面板快捷按钮").message("点一下加入（数字是顺序），再点一下拿掉。放 3 到 6 个。").view(box)
-            .negative("恢复默认", new Runnable() { @Override public void run() { prefs.edit().remove("quick").apply(); showSettings(); } })
+        new VeraDialog.Builder(this).title("面板快捷按钮").message("点一下加入（数字是顺序），再点一下拿掉；最多 " + MAX + " 个。").view(box)
+            .negative("关闭", null)
             .positive("保存", new Runnable() {
                 @Override public void run() {
                     if (chosen.size() < 3) { say("至少选 3 个"); return; }
@@ -1807,11 +1880,11 @@ public class HomeActivity extends Activity {
 
     void titleDialog() {
         final EditText input = new EditText(this);
-        String cur = prefs.getString("name", "VeraDroid");
-        if (cur.length() == 0) cur = "VeraDroid";
+        String cur = prefs.getString("name", "Colorful You");
+        if (cur.length() == 0) cur = "Colorful You";
         input.setText(cur);
         input.setSelection(cur.length());
-        input.setHint("默认 VeraDroid");
+        input.setHint("默认 LibraColour");
         input.setSingleLine(true);
         input.setTextSize(20);
         input.setTypeface(Fonts.typeface(this));
@@ -1819,14 +1892,14 @@ public class HomeActivity extends Activity {
         input.setPadding(dp(12), dp(10), dp(12), dp(10));
         new VeraDialog.Builder(this)
             .title("阅读器名称")
-            .message("显示在桌面左上角，替换默认的 VeraDroid。最多 24 个字；留空恢复默认 VeraDroid。")
+            .message("显示在桌面左上角，替换默认的 LibraColour。最多 24 个字；留空恢复默认 LibraColour。")
             .view(input)
             .negative("取消", null)
             .positive("保存", new Runnable() {
                 @Override public void run() {
                     String t = input.getText().toString().trim();
                     if (t.length() > 24) t = t.substring(0, 24);
-                    if (t.length() == 0) t = "VeraDroid";
+                    if (t.length() == 0) t = "Colorful You";
                     Store.saveName(HomeActivity.this, t);
                     refreshStatus();
                     if (blocks != null && Blocks.on(HomeActivity.this)) {
@@ -2268,8 +2341,8 @@ public class HomeActivity extends Activity {
             localChoice(list, "图标样式", "原样：应用自己的图标；黑白描框：转成灰度，外面加一圈黑色圆角框，桌面更整齐。单个应用的图标可以长按它换。", "iconstyle", ICONSTYLE_L, 0, 0);
             section(list, "外观");
             if (!bs) {
-                String devName = prefs.getString("name", "VeraDroid");
-                if (devName.length() == 0) devName = "VeraDroid";
+                String devName = prefs.getString("name", "Colorful You");
+                if (devName.length() == 0) devName = "Colorful You";
                 action(list, "阅读器名称", "显示在桌面左上角，替换默认的 VeraDroid。当前：" + devName + "。", "修改", new View.OnClickListener() {
                     @Override public void onClick(View v) { titleDialog(); }
                 });

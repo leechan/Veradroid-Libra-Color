@@ -56,7 +56,9 @@ final class Cleaner {
     }
 
     static boolean keepAlive(Context c, String pkg) {
-        try { return Store.prefs(c, "home").getBoolean("bgkeep_" + pkg, false); } catch (Throwable t) { return false; }
+        // 微信读书默认保留在后台：它有几百本书的书架，冷启动很慢；长按应用 →“保持后台”可以改回来
+        boolean def = "com.tencent.weread.eink".equals(pkg) || "com.tencent.weread".equals(pkg);
+        try { return Store.prefs(c, "home").getBoolean("bgkeep_" + pkg, def); } catch (Throwable t) { return def; }
     }
 
     static void setKeepAlive(Context c, String pkg, boolean on) {

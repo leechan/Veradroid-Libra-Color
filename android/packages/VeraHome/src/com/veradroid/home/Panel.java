@@ -107,8 +107,8 @@ final class Panel {
 
     // 第一屏的圆形开关（设置里可以自己挑 3 到 6 个、排顺序，键 quick）：id -> 开关
     private final java.util.Map<String, Round> quick = new java.util.LinkedHashMap<String, Round>();
-    static final String[] QUICK_ID = { "wifi", "bt", "invert", "clear", "settings", "clean", "xfer", "shot", "kindle", "anim", "switch", "restart", "stop", "lightf", "home" };
-    static final String[] QUICK_NAME = { "Wi-Fi", "蓝牙", "反色", "清残影", "全部设置", "清后台", "传书", "截图", "回 Kobo", "翻页动画", "切换应用", "重启", "关机", "浅色过滤", "回桌面" };
+    static final String[] QUICK_ID = { "wifi", "bt", "clear", "clean", "settings", "xfer", "shot", "kindle", "anim", "switch", "restart", "stop", "lightf", "home" };
+    static final String[] QUICK_NAME = { "Wi-Fi", "蓝牙", "清残影", "清后台", "设置", "传输", "截图", "回 Kobo", "翻页动画", "切换应用", "重启", "关机", "浅色过滤", "回桌面" };
     /** 浅色过滤（宿主 KFB_LIGHTF）：比阈值浅的颜色变纯白（epd.c build_lut）；深色加深（KFB_DARKEN）：其余部分再压深一档 */
     static final String[] LIGHTF_L = { "关", "弱", "中", "强" };
     static final String[] LIGHTF_V = { "0", "1", "2", "3" };
@@ -117,7 +117,7 @@ final class Panel {
     static final String DARKEN_DESC = "没有被滤成白的部分再压深一档：浅灰的字变黑，更清楚；图片会偏暗。";
     static int lightfLast = 2;       // 快捷开关重新打开时用的档位（上次用过的，默认“中”）
     /** 默认这一排和 Kobo 的一样是五个：联网、蓝牙、深色、（同步换成）清残影、全部设置。没有蓝牙的机型不显示蓝牙。 */
-    static final String QUICK_DEFAULT = "wifi,bt,invert,clear,clean,settings";   // 方块面板最多 5 个：有蓝牙的机型第 6 个“清后台”不显示
+    static final String QUICK_DEFAULT = "wifi,xfer,clear,clean,settings";   // 面板最多 5 个
 
     private String panelName = "", builtConf = "";
     private boolean btOk;            // 宿主说这台机器有 Kobo 的蓝牙栈（status 里 btsupported=1）

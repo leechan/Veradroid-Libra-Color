@@ -196,6 +196,7 @@ static unsigned long n_flash = 0;   /* GC16 full flashes sent, for the log */
 static long long last_draw_ms = 0;   /* when we last sent something to the panel */
 static int settle_ms = 0;     /* merge frames: wait until no new frame came for this long (max 400 ms) before drawing, so scrolling / animations
                                  draw only the settled picture instead of every in-between frame */
+static int cleanrect_pending = 0, cr_x0 = 0, cr_y0 = 0, cr_x1 = 0, cr_y1 = 0;   /* CLEANRECT: clean a region once after the next frame */
 static int ui_mode = 0;       /* 0 balanced (large: REAGL, small: DU), 1 best gray (GC16 always), 2 fastest (DU always),
                                  3 driver auto (WAVEFORM_MODE_AUTO: the driver picks from the histograms, like the Kindle UI) */
 /* The driver accepts 1..60 steps (MAX_SWIPE_COUNT, hwtcon_v2/hal/hwtcon_pipeline_config.h; more -> EINVAL, update lost),
@@ -2763,6 +2764,14 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
 #endif
             else if (!strcmp(line, "COLORFULL")) colorfull = 1;
             else if (!strcmp(line, "VERIFY")) verify_page(fbmem);
+            else if (!strncmp(line, "CLEANRECT ", 10)) {
+                int rx0, ry0, rx1, ry1;
+                if (sscanf(line + 10, "%d %d %d %d", &rx0, &ry0, &rx1, &ry1) == 4) {
+                    if (rx0 < 0) rx0 = 0; if (ry0 < 0) ry0 = 0;
+                    if (rx1 > W) rx1 = W; if (ry1 > H) ry1 = H;
+                    if (rx1 > rx0 && ry1 > ry0) { cr_x0 = rx0; cr_y0 = ry0; cr_x1 = rx1; cr_y1 = ry1; cleanrect_pending = 1; }
+                }
+            }
 #ifdef FBINK_FOR_KOBO
             else if (!strncmp(line, "SHOT ", 5)) {
                 const char *sp = line + 5;
@@ -3074,6 +3083,12 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 fprintf(stderr, "[%lld] epd: kept back (%s)\n", now_ms(), r == 1 ? "small change" : r == 3 ? "page-count flash, waiting for the picture to settle" : "panel busy");
             if (r == 2) { held_page = page; held_mode = mode; held_why = 2; if (!was_paced) held_until = nowt2 + 700; }
             if (n_sent != sent0) last_draw_ms = tframe;
+            if (cleanrect_pending && n_sent != sent0) {
+                cleanrect_pending = 0;
+                push_region(cr_x0, cr_y0, cr_x1, cr_y1, M_CLEAN);
+                n_sent++;
+                last_draw_ms = now_ms();
+            }
         }
         else if (have) push(fbmem, bx0, by0, bx1 - bx0, by1 - by0, mode);
     }

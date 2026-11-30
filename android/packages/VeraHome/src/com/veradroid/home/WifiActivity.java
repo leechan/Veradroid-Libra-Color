@@ -204,7 +204,7 @@ public class WifiActivity extends Activity {
             names.clear(); current = null;
             for (String l : raw.split("\n")) {
                 if (l.length() < 2) continue;
-                String n = l.substring(1);
+                String n = unescape(l.substring(1));
                 if (l.charAt(0) == '*') current = n;
                 if (!names.contains(n)) names.add(n);
             }
@@ -216,7 +216,7 @@ public class WifiActivity extends Activity {
         current = null;
         for (String l : raw.split("\n")) {
             if (l.length() < 2) continue;
-            String n = l.substring(1);
+            String n = unescape(l.substring(1));
             if (l.charAt(0) == '*') current = n;
             if (!names.contains(n)) names.add(n);
         }
@@ -264,11 +264,30 @@ public class WifiActivity extends Activity {
         } }, 15000);
     }
 
+    /** wpa_supplicant 有时把非 ASCII 字符输出成 \xNN：还原成 UTF-8，中文网络名才能正常显示/连接 */
+    static String unescape(String s) {
+        if (s == null || s.indexOf("\\x") < 0) return s;
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < s.length(); ) {
+            char ch = s.charAt(i);
+            if (ch == '\\' && i + 3 < s.length() && s.charAt(i + 1) == 'x') {
+                int v = -1;
+                try { v = Integer.parseInt(s.substring(i + 2, i + 4), 16); } catch (Exception ignored) { }
+                if (v >= 0) { out.write(v); i += 4; continue; }
+            }
+            byte[] b = String.valueOf(ch).getBytes(java.nio.charset.Charset.forName("UTF-8"));
+            out.write(b, 0, b.length);
+            i++;
+        }
+        try { return new String(out.toByteArray(), "UTF-8"); } catch (Exception e) { return s; }
+    }
+
     private void showScan(String raw) {
         scanning = false;
         final List<String[]> nets = new ArrayList<String[]>();
         for (String l : raw.split("\n")) {
             String[] f = l.split("\t", 5);
+            if (f.length == 5) f[4] = unescape(f[4]);
             if (f.length == 5 && f[4].length() > 0) nets.add(f);
         }
         if (nets.isEmpty()) { status.setText("附近没有搜到网络。"); return; }

@@ -190,6 +190,233 @@ final class Palette {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
+    /** 圆角填充 + 细边框（空状态卡片用）。strokePx 为物理像素，1 = 1px 细线。 */
+    static Drawable roundFillBorder(Context c, int fill, int border, int strokePx, int radiusDp) {
+        return new RoundFillBorder(c, fill, border, strokePx, radiusDp);
+    }
+
+    static final class RoundFillBorder extends Drawable {
+        private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokeP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float radius, stroke;
+        RoundFillBorder(Context c, int fill, int border, int strokePx, int radiusDp) {
+            radius = Ui.dp(c, radiusDp);
+            stroke = Math.max(1f, strokePx);
+            fillP.setStyle(Paint.Style.FILL);
+            fillP.setColor(fill);
+            strokeP.setStyle(Paint.Style.STROKE);
+            strokeP.setStrokeWidth(stroke);
+            strokeP.setColor(border);
+        }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float inset = stroke / 2f;
+            RectF r = new RectF(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+            c.drawRoundRect(r, radius, radius, fillP);
+            c.drawRoundRect(r, radius, radius, strokeP);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /** 纯色（可半透明）圆角填充：空状态卡片底。 */
+    static Drawable roundFill(Context c, int color, int radiusDp) {
+        return new RoundFill(c, color, radiusDp);
+    }
+
+    static final class RoundFill extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float radius;
+        RoundFill(Context c, int color, int radiusDp) {
+            radius = Ui.dp(c, radiusDp);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(color);
+        }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            c.drawRoundRect(new RectF(b), radius, radius, p);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /** 彩色圆点底 + 圆点彩虹描边：空状态卡片。 */
+    static Drawable dottedField(Context c, int base, int[] colors, int[] edge, int strokeDp, int radiusDp, int gapDp) {
+        return new DottedField(c, base, colors, edge, strokeDp, radiusDp, gapDp);
+    }
+
+    static final class DottedField extends Drawable {
+        private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokeP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Context ctx;
+        private final int base;
+        private final int[] colors, edge;
+        private final float radius, stroke, gap, period, dot;
+        DottedField(Context c, int base, int[] colors, int[] edge, int strokeDp, int radiusDp, int gapDp) {
+            this.ctx = c;
+            this.base = base;
+            this.colors = colors;
+            this.edge = edge;
+            radius = Ui.dp(c, radiusDp);
+            stroke = Math.max(2f, Ui.dp(c, strokeDp));
+            gap = Math.max(3f, Ui.dp(c, gapDp));
+            period = Math.max(14f, Ui.dp(c, 22));
+            dot = Math.max(3.5f, Ui.dp(c, 4));
+            fillP.setStyle(Paint.Style.FILL);
+            dotP.setStyle(Paint.Style.FILL);
+            strokeP.setStyle(Paint.Style.STROKE);
+            strokeP.setStrokeWidth(stroke);
+            strokeP.setStrokeCap(Paint.Cap.ROUND);
+            if (gapDp > 0) strokeP.setPathEffect(new android.graphics.DashPathEffect(new float[] { 0.01f, gap }, 0));
+        }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float inset = stroke / 2f;
+            RectF r = new RectF(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+            Path clip = new Path();
+            clip.addRoundRect(r, radius, radius, Path.Direction.CW);
+            int save = c.save();
+            c.clipPath(clip);
+            fillP.setColor(base);
+            c.drawRect(b, fillP);
+            float pad = Math.max(6f, Ui.dp(ctx, 11));   // 气泡离边框留出内边距
+            float x0 = r.left + pad, x1 = r.right - pad, y0 = r.top + pad, y1 = r.bottom - pad;
+            int cols = (int) ((x1 - x0) / period) + 2;
+            int rows = (int) ((y1 - y0) / period) + 2;
+            for (int row = 0; row < rows; row++) {
+                float y = y0 + period * 0.5f + row * period;
+                if (y > y1) break;
+                float off = (row % 2 == 0) ? 0f : period * 0.5f;   // 交错半格：间距完全均匀
+                for (int i = 0; i < cols; i++) {
+                    float x = x0 + period * 0.5f + off + i * period;
+                    if (x > x1) break;
+                    int col = colors[(row * cols + i) % colors.length];
+                    // 气泡：半透明的彩色圆 + 左上角一小块高光
+                    dotP.setColor((col & 0x00FFFFFF) | 0xB0000000);
+                    c.drawCircle(x, y, dot, dotP);
+                    dotP.setColor(0xE6FFFFFF);
+                    c.drawCircle(x - dot * 0.32f, y - dot * 0.32f, dot * 0.34f, dotP);
+                }
+            }
+            c.restoreToCount(save);
+            int n = edge.length;
+            int[] ring = new int[n + 1];
+            System.arraycopy(edge, 0, ring, 0, n);
+            ring[n] = edge[0];
+            strokeP.setShader(new SweepGradient(r.centerX(), r.centerY(), ring, null));
+            c.drawRoundRect(r, radius, radius, strokeP);
+            strokeP.setShader(null);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /** 糖果斜纹底 + 圆点彩虹描边：空状态卡片（和底部标签同一套底纹）。 */
+    static Drawable dottedCandy(Context c, int base, int[] stripes, int[] edge, int strokeDp, int radiusDp, int gapDp) {
+        return new DottedCandy(c, base, stripes, edge, strokeDp, radiusDp, gapDp);
+    }
+
+    static final class DottedCandy extends Drawable {
+        private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint lineP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokeP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int base;
+        private final int[] stripes, edge;
+        private final float radius, stroke, gap, period, band;
+        DottedCandy(Context c, int base, int[] stripes, int[] edge, int strokeDp, int radiusDp, int gapDp) {
+            this.base = base;
+            this.stripes = stripes;
+            this.edge = edge;
+            radius = Ui.dp(c, radiusDp);
+            stroke = Math.max(2f, Ui.dp(c, strokeDp));
+            gap = Math.max(3f, Ui.dp(c, gapDp));
+            period = Math.max(8f, Ui.dp(c, 15));
+            band = Math.max(4f, Ui.dp(c, 7));
+            fillP.setStyle(Paint.Style.FILL);
+            lineP.setStyle(Paint.Style.STROKE);
+            lineP.setStrokeWidth(band);
+            strokeP.setStyle(Paint.Style.STROKE);
+            strokeP.setStrokeWidth(stroke);
+            strokeP.setStrokeCap(Paint.Cap.ROUND);
+            if (gapDp > 0) strokeP.setPathEffect(new android.graphics.DashPathEffect(new float[] { 0.01f, gap }, 0));   // gap<=0: 实线
+        }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float inset = stroke / 2f;
+            RectF r = new RectF(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+            Path clip = new Path();
+            clip.addRoundRect(r, radius, radius, Path.Direction.CW);
+            int save = c.save();
+            c.clipPath(clip);
+            fillP.setColor(base);
+            c.drawRect(b, fillP);
+            int k = 0;
+            float h = b.height();
+            for (float x = b.left - h; x < b.right + h; x += period) {
+                lineP.setColor(stripes[k++ % stripes.length]);
+                c.drawLine(x, b.bottom, x + h, b.top, lineP);
+            }
+            c.restoreToCount(save);
+            int n = edge.length;
+            int[] ring = new int[n + 1];
+            System.arraycopy(edge, 0, ring, 0, n);
+            ring[n] = edge[0];
+            strokeP.setShader(new SweepGradient(r.centerX(), r.centerY(), ring, null));
+            c.drawRoundRect(r, radius, radius, strokeP);
+            strokeP.setShader(null);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /** 彩色虚线描边（圆角）：空状态卡片用。 */
+    static Drawable dashedBorder(Context c, int fill, int[] colors, int strokeDp, int radiusDp, int dashDp, int gapDp) {
+        return new DashedBorder(c, fill, colors, strokeDp, radiusDp, dashDp, gapDp);
+    }
+
+    static final class DashedBorder extends Drawable {
+        private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokeP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int fill;
+        private final int[] colors;
+        private final float radius, stroke;
+        private final float[] dash;
+        DashedBorder(Context c, int fill, int[] colors, int strokeDp, int radiusDp, int dashDp, int gapDp) {
+            this.fill = fill;
+            this.colors = colors;
+            radius = Ui.dp(c, radiusDp);
+            stroke = Math.max(2f, Ui.dp(c, strokeDp));
+            dash = new float[] { dashDp <= 0 ? 0.01f : Math.max(2f, Ui.dp(c, dashDp)), Math.max(3f, Ui.dp(c, gapDp)) };
+            fillP.setStyle(Paint.Style.FILL);
+            strokeP.setStyle(Paint.Style.STROKE);
+            strokeP.setStrokeWidth(stroke);
+            strokeP.setStrokeCap(Paint.Cap.ROUND);
+            strokeP.setPathEffect(new android.graphics.DashPathEffect(dash, 0));
+        }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float inset = stroke / 2f;
+            RectF r = new RectF(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+            fillP.setColor(fill);
+            c.drawRoundRect(r, radius, radius, fillP);
+            int n = colors.length;
+            int[] ring = new int[n + 1];
+            System.arraycopy(colors, 0, ring, 0, n);
+            ring[n] = colors[0];
+            strokeP.setShader(new SweepGradient(r.centerX(), r.centerY(), ring, null));
+            c.drawRoundRect(r, radius, radius, strokeP);
+            strokeP.setShader(null);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
     /** 面板后面的遮罩：淡白底 + 细斜线（45°）。用一张小位图平铺，整屏只有两次绘制。 */
     static Drawable scrim(Context c) { return new Scrim(c); }
 

@@ -23,7 +23,7 @@ final class Icons {
         SLIDERS, INFO, CLOSE, PLUS, MINUS, BELL, MOON, FONT, SWIPE, BOOK, UPLOAD, CLOUD, SEARCH, STORE, CHART, BLUETOOTH, CAMERA,
         EXIT, MORE, LIST, PLANE, BOOKMARK, TOC,
         FOLDER, USER, DEVICE, IMAGE, NOTE, LAYOUT, CLOCK, CALENDAR, WIDGET, CLEAN, LOCK, UNLOCK,
-        SPARKLE, RESTART, ANDROID, BROOM, EDIT
+        SPARKLE, RESTART, ANDROID, BROOM, EDIT, TRANSFER
     }
 
     static void draw(Canvas c, Kind k, float size, int color) {
@@ -98,6 +98,26 @@ final class Icons {
         case REFRESH: {
             c.drawArc(new RectF(4.5f, 4.5f, 19.5f, 19.5f), -50, 290, false, p);
             poly(c, p, 15, 2.5f, 17.8f, 5.6f, 14, 7.8f);
+            break; }
+        case TRANSFER: {
+            // 传输：一架圆头小火箭（云端传输），比双向箭头更可爱
+            Path body = new Path();
+            body.moveTo(12, 2.5f);
+            body.quadTo(16.5f, 6.5f, 16.5f, 12);
+            body.lineTo(16.5f, 15);
+            body.lineTo(7.5f, 15);
+            body.lineTo(7.5f, 12);
+            body.quadTo(7.5f, 6.5f, 12, 2.5f);
+            body.close();
+            c.drawPath(body, p);
+            c.drawCircle(12, 8.8f, 1.9f, p);
+            c.drawLine(7.5f, 12, 4.5f, 15.8f, p);
+            c.drawLine(7.5f, 14.6f, 4.5f, 15.8f, p);
+            c.drawLine(16.5f, 12, 19.5f, 15.8f, p);
+            c.drawLine(16.5f, 14.6f, 19.5f, 15.8f, p);
+            c.drawLine(10, 17.2f, 10.2f, 20.2f, p);
+            c.drawLine(12, 17.6f, 12, 21.2f, p);
+            c.drawLine(14, 17.2f, 13.8f, 20.2f, p);
             break; }
         case EDIT: {
             // 铅笔：笔身 + 笔尖 + 底部一道短横线

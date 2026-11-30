@@ -446,7 +446,7 @@ final class Blocks {
         }
         r.addView(mid, weight(1));
         Icons.IconView chev = new Icons.IconView(c, Icons.Kind.CHEV_R);
-        if (color(c)) chev.setColor(Palette.TEAL);
+        if (color(c)) chev.setColor(Palette.INK);   // 行尾箭头统一黑色
         r.addView(chev, lp(dp(c, 18), dp(c, 18)));
         r.setClickable(true);
         r.setOnClickListener(l);

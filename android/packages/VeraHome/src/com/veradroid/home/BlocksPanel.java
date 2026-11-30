@@ -279,18 +279,19 @@ final class BlocksPanel {
 
         // 回到桌面 | 回到 Kobo：在任何应用里下拉面板都能一下回到 VeraDroid 桌面
         LinearLayout go = new LinearLayout(ctx);
-        TextView bh = Blocks.button(ctx, "返回桌面", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { goHome(); }
-        });
-        bh.setTextColor(0xFF2E7D4F);
-        go.addView(bh, Blocks.weight(1));
-        LinearLayout.LayoutParams kp = Blocks.weight(1);
-        kp.leftMargin = dp(8);
+        // 左：返回 Kobo（浅红字）；右：返回桌面（浅绿字）
         TextView bk = Blocks.button(ctx, "返回Kobo", false, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); }
         });
         bk.setTextColor(0xFFB93B27);
-        go.addView(bk, kp);
+        go.addView(bk, Blocks.weight(1));
+        LinearLayout.LayoutParams kp = Blocks.weight(1);
+        kp.leftMargin = dp(8);
+        TextView bh = Blocks.button(ctx, "返回桌面", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { goHome(); }
+        });
+        bh.setTextColor(0xFF2E7D4F);
+        go.addView(bh, kp);
         body.addView(go, Blocks.gap(ctx, 12));
 
         // 通知：有才显示
@@ -472,7 +473,7 @@ final class BlocksPanel {
         if ("bt".equals(id)) return Icons.Kind.BLUETOOTH;
         if ("invert".equals(id)) return Icons.Kind.MOON;
         if ("clear".equals(id)) return Icons.Kind.SPARKLE;
-        if ("xfer".equals(id)) return Icons.Kind.UPLOAD;
+        if ("xfer".equals(id)) return Icons.Kind.TRANSFER;
         if ("shot".equals(id)) return Icons.Kind.CAMERA;
         if ("kindle".equals(id)) return Icons.Kind.EXIT;
         if ("home".equals(id)) return Icons.Kind.HOME;
@@ -495,21 +496,13 @@ final class BlocksPanel {
             finish();
             handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("clear"); } }, 500);
         }
-        else if ("xfer".equals(id)) {
-            Transfer t = Transfer.get(ctx);
-            if (t.running()) t.stop(); else if (!t.start()) VeraToast.show(ctx, "传输没打开：" + t.lastError());
-            HostLink.cmd("status");
-            paintTiles();
-        }
+        else if ("xfer".equals(id)) { finish(); start(new Intent(ctx, TransferActivity.class)); }
         else if ("shot".equals(id)) { finish(); handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("screenshot"); } }, 1200); }
         else if ("kindle".equals(id)) { HostLink.cmd("exit"); finish(); }
         else if ("home".equals(id)) goHome();
         else if ("anim".equals(id)) { animOn = animOn > 0 ? 0 : animLast; HostLink.settings("KFB_ANIM_MODE=" + animOn + "\n"); paintTiles(); }
         else if ("lightf".equals(id)) { lightfOn = lightfOn > 0 ? 0 : Panel.lightfLast; HostLink.settings("KFB_LIGHTF=" + lightfOn + "\n"); paintTiles(); }
-        else if ("settings".equals(id)) {
-            finish();
-            SettingsActivity.open(ctx);   // 盖在当前应用上面，返回 / ✕ 回到这个应用
-        }
+        else if ("settings".equals(id)) { finish(); start(HomeActivity.meIntent(ctx)); }
         else if ("switch".equals(id)) { start(new Intent(ctx, SwitcherActivity.class)); finish(); }
         else if ("restart".equals(id)) { HostLink.cmd("restart"); finish(); }
         else if ("stop".equals(id)) HostLink.cmd("stop");
@@ -557,7 +550,8 @@ final class BlocksPanel {
             root.setVisibility(View.VISIBLE);
         }
         root.post(new Runnable() { @Override public void run() { root.requestLayout(); root.invalidate(); } });
-        handler.postDelayed(new Runnable() { @Override public void run() { if (showing) HostLink.epd("REDRAW"); } }, 180);
+        // 面板窗口已经加上（逻辑生效、拦截触摸），但这一帧偶发不显示：稍后强制整屏重画一次，保证看得见
+        handler.postDelayed(new Runnable() { @Override public void run() { if (showing) HostLink.epd("REDRAW"); } }, 320);
 
         HostLink.cmd("status");   // 只请宿主把状态文件写新，不改设置
         if (!battReceiverOn) {
@@ -657,7 +651,7 @@ final class BlocksPanel {
         tile("invert", invertOn == 1);
         tile("anim", animOn > 0);
         tile("lightf", lightfOn > 0);
-        tile("xfer", Transfer.get(ctx).running());
+        tile("xfer", false);   // 只是快捷入口，没有开关状态
     }
 
     /** 通知：最多 4 条（多的写“还有 n 条”），点一条打开它，右边 × 去掉；一条都没有时整块不显示。 */

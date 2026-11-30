@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ResolveInfo;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -131,6 +132,50 @@ final class ColorHome {
         if (grid == null || perPage <= 0) return;
         grid.removeAllViews();
         List<ResolveInfo> apps = apps();
+        if (apps.isEmpty()) {
+            pager.setVisibility(View.GONE);
+            if (!a.appsReady()) return;   // 列表还在读：先留白，别闪“还没有应用”
+            // 空状态：半透明白色圆角卡片（压住背景几何形状），里面是图标 / 文字 / 按钮
+            LinearLayout col = new LinearLayout(a);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.CENTER);
+            col.setBackground(Palette.roundFillBorder(a, 0xB8FFFFFF, 0x26000000, 1, 30));   // 黑色 15% 的 1px 描边
+            col.setPadding(dp(46), dp(34), dp(46), dp(34));
+
+            EmptyArt art = new EmptyArt(a);
+            col.addView(art, new LinearLayout.LayoutParams(dp(92), dp(92)));
+
+            TextView t1 = Ui.text(a, "还没有安装应用", 20, true);
+            t1.setTextColor(0xFF3A3D42);   // 比纯黑浅一点
+            t1.setGravity(Gravity.CENTER);
+            t1.setPadding(0, dp(14), 0, dp(14));
+            col.addView(t1);
+
+            TextView btn = Ui.text(a, "去安装", 14, true);
+            btn.setTextColor(Palette.INK);
+            btn.setGravity(Gravity.CENTER);
+            btn.setBackground(Palette.candy(a,
+                    new int[] { Palette.MINT, Palette.PEACH, Palette.LEMON, Palette.ROSE },
+                    new int[] { Palette.SKY, Palette.TEAL, Palette.BLUE, Palette.AMBER, Palette.PLUM }, 3, 22, 12, 6));
+            btn.setPadding(dp(10), dp(9), dp(10), dp(9));
+            col.addView(btn, new LinearLayout.LayoutParams(dp(210), WRAP));
+
+            col.setClickable(true);
+            col.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    a.startActivity(new android.content.Intent(a, TransferActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION));
+                    a.overridePendingTransition(0, 0);
+                }
+            });
+            LinearLayout holder = new LinearLayout(a);
+            holder.setGravity(Gravity.CENTER);
+            int sw = a.getResources().getDisplayMetrics().widthPixels;
+            int cw = Math.max(dp(260), sw * 54 / 100);
+            int ch = cw * 126 / 100;   // 竖屏比例：比正方形略高
+            holder.addView(col, new LinearLayout.LayoutParams(cw, ch));
+            grid.addView(holder, new LinearLayout.LayoutParams(MATCH, MATCH));
+            return;
+        }
         int pages = pages();
         if (page >= pages) page = pages - 1;
         int from = page * perPage, to = Math.min(apps.size(), from + perPage);
@@ -214,8 +259,8 @@ final class ColorHome {
         left.addView(date, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         String name = p.getString("name", "");
-        if (name.length() == 0 || "VeraDroid".equals(name)) name = "";
-        String hi = Palette.greeting() + (name.length() > 0 && name.length() <= 9 ? "，" + name : "");
+        if (name.trim().length() == 0) name = "Colorful You";   // 没设名字时用默认名字打招呼
+        String hi = Palette.greeting() + (name.length() <= 12 ? "，" + name : "");
         TextView greet = Ui.text(a, hi, 24, true);
         greet.setTextColor(Palette.INK);
         greet.setSingleLine(true);
@@ -284,8 +329,8 @@ final class ColorHome {
     void tick() {
         if (greetView == null) return;
         String name = p.getString("name", "");
-        if (name.length() == 0 || "VeraDroid".equals(name)) name = "";
-        String hi = Palette.greeting() + (name.length() > 0 && name.length() <= 9 ? "，" + name : "");
+        if (name.trim().length() == 0) name = "Colorful You";   // 没设名字时用默认名字打招呼
+        String hi = Palette.greeting() + (name.length() <= 12 ? "，" + name : "");
         if (!hi.equals(greetPlain)) { greetPlain = hi; greetView.setText(colourText(hi)); }
     }
 
@@ -339,6 +384,56 @@ final class ColorHome {
     }
 
     /** Round little cat mascot. */
+    /** 空状态的小图标：珊瑚色的“应用方块”笑脸 + 右上角琥珀色加号贴纸。 */
+    static final class EmptyArt extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        EmptyArt(android.content.Context c) { super(c); }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            float s = Math.min(w, h);
+            float stroke = Math.max(2f, s * 0.045f);
+            RectF box = new RectF(w * 0.12f, h * 0.22f, w * 0.76f, h * 0.90f);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Palette.CORAL);
+            c.drawRoundRect(box, s * 0.20f, s * 0.20f, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(stroke);
+            p.setColor(Palette.INK);
+            c.drawRoundRect(box, s * 0.20f, s * 0.20f, p);
+            // eyes
+            p.setStyle(Paint.Style.FILL);
+            float ey = box.top + box.height() * 0.40f;
+            c.drawCircle(box.left + box.width() * 0.34f, ey, s * 0.035f, p);
+            c.drawCircle(box.left + box.width() * 0.66f, ey, s * 0.035f, p);
+            // cheeks
+            p.setColor(Palette.blend(Palette.AMBER, Palette.PAPER, 0.25f));
+            c.drawCircle(box.left + box.width() * 0.22f, ey + s * 0.11f, s * 0.030f, p);
+            c.drawCircle(box.left + box.width() * 0.78f, ey + s * 0.11f, s * 0.030f, p);
+            // smile
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(stroke * 0.75f);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(Palette.INK);
+            Path smile = new Path();
+            smile.moveTo(box.left + box.width() * 0.38f, ey + s * 0.09f);
+            smile.quadTo(box.left + box.width() * 0.50f, ey + s * 0.16f,
+                         box.left + box.width() * 0.62f, ey + s * 0.09f);
+            c.drawPath(smile, p);
+            // plus sticker
+            float px = w * 0.80f, py = h * 0.22f, pr = s * 0.16f;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Palette.AMBER);
+            c.drawCircle(px, py, pr, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(stroke);
+            p.setColor(Palette.INK);
+            c.drawCircle(px, py, pr, p);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            c.drawLine(px - pr * 0.48f, py, px + pr * 0.48f, py, p);
+            c.drawLine(px, py - pr * 0.48f, px, py + pr * 0.48f, p);
+        }
+    }
+
     static final class Mascot extends View {
         private final int face;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

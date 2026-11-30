@@ -106,9 +106,7 @@ final class BlocksHome {
                     Blocks.swipe(a, order(key) > order(cur) ? Blocks.DIR_LEFT : Blocks.DIR_RIGHT, Blocks.KIND_PAGE);
                     show(key);
                     a.changed();
-                    if (twoTabs && Blocks.color(a)) a.handler().postDelayed(new Runnable() {
-                        @Override public void run() { Blocks.tabRefresh(a); }
-                    }, 220);
+                    // 不再在换 tab 220ms 后补一次整屏 COLORFULL（那一下就是看到的“闪”）
                 }
             });
         shell.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -254,7 +252,7 @@ final class BlocksHome {
             if (Blocks.color(a)) {
                 return caps + "|a|" + a.appsVersion() + "|" + prefs.getInt("sort", 0) + "|" + prefs.getInt("cols", 3)
                     + "|" + prefs.getString("blk_pins", "") + prefs.getString("blk_hidden", "")
-                    + "|" + prefs.getString("name", "VeraDroid") + "|" + c.get(Calendar.DAY_OF_YEAR);
+                    + "|" + prefs.getString("name", "Colorful You") + "|" + c.get(Calendar.DAY_OF_YEAR);
             }
             return caps + "|" + Lib.version() + "|" + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + Stats.weekMs(a) / 60000 + "|" + Stats.bookmarkCount(a)
                 + "|" + prefs.getLong("la_time", 0) + "|" + prefs.getLong("wx_at", 0) + prefs.getString("wx_city", "") + "|" + c.get(Calendar.DAY_OF_YEAR)
@@ -262,7 +260,7 @@ final class BlocksHome {
         }
         case FILES: return caps + "|" + files.sig();
         case APPS: return appsSig(caps, a.appsVersion());
-        case ME: return caps + "|" + prefs.getString("name", "VeraDroid") + "|" + a.appsVersion() + "|" + storageUsed();
+        case ME: return caps + "|" + prefs.getString("name", "Colorful You") + "|" + a.appsVersion() + "|" + storageUsed();
         case S_LIBRARY: return caps + "|" + Lib.version() + "|" + libSort;
         default: return caps + "|" + settings.sig(key);
         }
@@ -310,8 +308,8 @@ final class BlocksHome {
 
     void refreshStatus(String clock, String state, boolean wifiConnected) {
         if (colorHome != null) colorHome.refreshStatus(clock, state, wifiConnected);
-        String name = prefs.getString("name", "VeraDroid");
-        if (name.length() == 0) name = "VeraDroid";
+        String name = prefs.getString("name", "Colorful You");
+        if (name.length() == 0) name = "Colorful You";
         if (!name.contentEquals(stLeft.getText())) stLeft.setText(name);
         int wvis = wifiConnected ? View.VISIBLE : View.GONE;
         if (stWifi.getVisibility() != wvis) stWifi.setVisibility(wvis);
@@ -1299,7 +1297,7 @@ final class BlocksHome {
         // 名字 + 一支铅笔：点名字或铅笔都能改名（这里不是二级页面，所以不放右箭头）
         LinearLayout nameRow = new LinearLayout(a);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        nameRow.addView(BlocksCards.line(a, prefs.getString("name", "VeraDroid").length() > 0 ? prefs.getString("name", "VeraDroid") : "VeraDroid", 18, true));
+        nameRow.addView(BlocksCards.line(a, prefs.getString("name", "Colorful You").length() > 0 ? prefs.getString("name", "Colorful You") : "Colorful You", 18, true));
         Icons.IconView edit = new Icons.IconView(a, Icons.Kind.EDIT);
         edit.setColor(Palette.MUTED);
         FrameLayout editBox = new FrameLayout(a);
@@ -1352,7 +1350,7 @@ final class BlocksHome {
 
         content.addView(TaskCards.strip(a), Blocks.match());
 
-        // 常用功能：传书 / 软件商店 / 使用统计
+        // 常用功能：传输 / 屏保
         content.addView(section("常用"), Blocks.gap(a, 12));
         LinearLayout common = Blocks.group(a, null);
         addMeRow(common, Icons.Kind.UPLOAD, Palette.GREEN, "传输", "网页传输 · 上传书籍、壁纸、应用", new View.OnClickListener() {
@@ -1364,27 +1362,20 @@ final class BlocksHome {
                 a.overridePendingTransition(0, 0);
             }
         });
-        addMeRow(common, Icons.Kind.STORE, Palette.SKY, "软件商店", "浏览并安装应用", new View.OnClickListener() {
-            @Override public void onClick(View v) { a.startActivity(new Intent(a, StoreActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); a.overridePendingTransition(0, 0); }
-        });
-        addMeRow(common, Icons.Kind.CHART, Palette.AMBER, "使用统计", "阅读时长与使用情况", new View.OnClickListener() {
-            @Override public void onClick(View v) { a.startActivity(new Intent(a, StatsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); a.overridePendingTransition(0, 0); }
-        });
         content.addView(common, Blocks.gap(a, 4));
 
         // 设备与设置
-        content.addView(section("设备与设置"), Blocks.gap(a, 12));
+        content.addView(section("设置"), Blocks.gap(a, 12));
         LinearLayout list = Blocks.group(a, null);
         String[][] rows = {
-            { "显示与阅读画质", "前光 · 刷新档位 · 文字笔锋 · 夜间与残影" },
-            { "按键与手势操控", "实体翻页键 · 边缘滑调光 · 旋转 · 全局手势" },
-            { "电源与省电", "休眠息灯 · 静止限频 · 屏保锁屏 · 时间" },
-            { "网络与传书存储", BluetoothActivity.supported() ? "Wi-Fi · 蓝牙 · 网页传书 · 存储空间" : "Wi-Fi · 网页传书 · 存储空间" },
-            { "桌面与外观", "应用网格 · 风格字重 · 图标 · 快捷面板" },
-            { "系统维护与关于", "微信读书维护看板 · 性能编译 · 日志 · 关于" } };
-        final int[] keys = { S_DISPLAY, S_CONTROLS, S_POWER, S_STORAGE, S_UI, S_ABOUT };
-        final Icons.Kind[] icons = { Icons.Kind.SUN_L, Icons.Kind.SWIPE, Icons.Kind.POWER, Icons.Kind.WIFI, Icons.Kind.LAYOUT, Icons.Kind.INFO };
-        final int[] inks = { Palette.AMBER, Palette.TEAL, Palette.GREEN, Palette.SKY, Palette.PLUM, Palette.MUTED };
+            { "显示与刷新", "前光 · 刷新档位 · 对比度 · 字体" },
+            { "手势与按键", "翻页键 · 底边上滑 · 边缘调光 · 旋转" },
+            { "电源与睡眠", "休眠时间 · 前光超时 · 屏保 · 电量" },
+            { "网络与存储", BluetoothActivity.supported() ? "Wi-Fi · 蓝牙 · DNS · 传书 · 存储空间" : "Wi-Fi · DNS · 传书 · 存储空间" },
+            { "系统与关于", "更新 · 维护 · 编译 · 日志 · 关于" } };
+        final int[] keys = { S_DISPLAY, S_CONTROLS, S_POWER, S_STORAGE, S_ABOUT };
+        final Icons.Kind[] icons = { Icons.Kind.SUN_L, Icons.Kind.SWIPE, Icons.Kind.POWER, Icons.Kind.WIFI, Icons.Kind.INFO };
+        final int[] inks = { Palette.AMBER, Palette.TEAL, Palette.GREEN, Palette.SKY, Palette.MUTED };
         for (int i = 0; i < rows.length; i++) {
             final int k = keys[i];
             addMeRow(list, icons[i], inks[i], rows[i][0], rows[i][1], new View.OnClickListener() {
@@ -1404,9 +1395,6 @@ final class BlocksHome {
         });
         addMeRow(power, Icons.Kind.POWER, Palette.PLUM, "重启机器", "重启整台 Kobo", new View.OnClickListener() {
             @Override public void onClick(View v) { confirm("重启机器？", "Kobo 会重新启动。", "reboot"); }
-        });
-        addMeRow(power, Icons.Kind.POWER, Palette.MUTED, "关机", "完全关闭设备", new View.OnClickListener() {
-            @Override public void onClick(View v) { confirm("关机？", "设备将完全关闭。", "poweroff"); }
         });
         content.addView(power, Blocks.gap(a, 4));
 
@@ -1459,7 +1447,7 @@ final class BlocksHome {
         r.addView(mid, Blocks.weight(1));
 
         Icons.IconView chev = new Icons.IconView(a, Icons.Kind.CHEV_R);
-        chev.setColor(accent);
+        chev.setColor(Palette.INK);   // 行尾箭头统一黑色（和设置页一致）
         r.addView(chev, Blocks.lp(dp(16), dp(16)));
 
         r.setClickable(true);

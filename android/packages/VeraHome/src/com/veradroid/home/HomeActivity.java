@@ -404,8 +404,6 @@ public class HomeActivity extends Activity {
                 if (!inSettings) blocks.tickClock();
             }
             // 自动更新选了“只提醒”而宿主发现了新版本：列出更新内容让用户选。上面刚让宿主重写状态（status），等它写完再看
-            handler.removeCallbacks(updateNotice);
-            handler.postDelayed(updateNotice, 2000);
         }
         if (libReady) Lib.scan(this, 20000);
         handler.removeCallbacks(tick);
@@ -434,7 +432,6 @@ public class HomeActivity extends Activity {
 
     private CtlWatch.Listener statusWatch;
 
-    private final Runnable updateNotice = new Runnable() { @Override public void run() { if (resumed && !isFinishing()) SysUpdate.maybeNotify(HomeActivity.this); } };
 
     /** 这次离开主页是去开别的应用（不是自己的阅读器 / 设置页），回来时才取它的画面。 */
     private boolean leftForApp, ownStart;
@@ -1594,9 +1591,6 @@ public class HomeActivity extends Activity {
         box(title, msg, new String[] { "取消", "确定" }, new Runnable[] { null, yes });
     }
 
-    /** 检查系统更新：先列出新版本的更新内容，用户选“更新”才开始（SysUpdate）。 */
-    void fullUpdateDialog() { SysUpdate.check(this); }
-
     void fontDialog() {
         final java.util.List<Books.Font> fonts = Books.fonts();
         final String[] names = new String[fonts.size()];
@@ -1922,7 +1916,7 @@ public class HomeActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         // 状态文件里设置页只用到 Wi-Fi 开关（电量之类每次都在变，算进来缓存就永远用不上）
         sb.append(new java.util.TreeMap<String, String>(HostLink.kv(HostLink.KFB + "settings"))).append('|')
-          .append(HostLink.kv(HostLink.CTL + "status").get("wifi")).append('|').append(SysUpdate.mode()).append('|');
+          .append(HostLink.kv(HostLink.CTL + "status").get("wifi")).append('|').append('|');
         for (Map.Entry<String, ?> e : new java.util.TreeMap<String, Object>(prefs.getAll()).entrySet()) {
             String k = e.getKey();
             // 和设置页显示无关、又经常变的键：应用最近打开时间、检查更新的时间、每应用显示 / 字号、收件箱同步、书库的排序筛选
@@ -2219,20 +2213,7 @@ public class HomeActivity extends Activity {
         case 5: {
             boolean kobo = HostLink.isKobo();
             if (!kobo) {
-                section(list, "账号与更新");
-                action(list, "检查完整系统更新", "检查最新 VeraDroid 整机版本；有新版本先列出更新内容，再由你选“更新”或“以后再说”。有增量补丁时只下载变了的部分。系统更新会短暂退出 Android。", "检查", new View.OnClickListener() {
-                    @Override public void onClick(View v) { fullUpdateDialog(); }
-                });
-                action(list, "自动更新", "自动安装：在你回到 Kobo、不用 Android 时自动装新版本（默认）；只提醒：发现新版本时在桌面列出更新内容，由你决定装不装；关闭：只在你自己检查时更新。当前：" + SysUpdate.MODE_L[SysUpdate.mode()] + "。",
-                    "选择", new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        new VeraDialog.Builder(HomeActivity.this).title("自动更新").items(SysUpdate.MODE_L, new VeraDialog.OnPick() {
-                            @Override public void onPick(int which) {
-                                SysUpdate.setMode(HomeActivity.this, which, new View.OnClickListener() { @Override public void onClick(View x) { showSettings(); } });
-                            }
-                        }).selected(SysUpdate.mode()).negative("取消", null).show();
-                    }
-                });
+                section(list, "备份");
                 action(list, "更新前备份", BackupActivity.desc(), "选择", new View.OnClickListener() {
                     @Override public void onClick(View v) { BackupActivity.choose(HomeActivity.this, new Runnable() { @Override public void run() { showSettings(); } }); }
                 });
@@ -2352,13 +2333,12 @@ public class HomeActivity extends Activity {
 
     /** 设置页右上角的菜单（Kobo 设置页的三点菜单：更新、设备信息、重启）。 */
     private void settingsMenu() {
-        new VeraDialog.Builder(this).items(new String[] { "检查系统更新", "设备信息", "重启系统", "回到 Kobo", "关机…" }, new VeraDialog.OnPick() {
+        new VeraDialog.Builder(this).items(new String[] { "设备信息", "重启系统", "回到 Kobo", "关机…" }, new VeraDialog.OnPick() {
             @Override public void onPick(int which) {
                 switch (which) {
-                case 0: fullUpdateDialog(); break;
-                case 1: tab = CAT_ABOUT; showSettings(); changed(); break;
-                case 2: confirm("重启系统？", "正在运行的应用会被关闭。", new Runnable() { @Override public void run() { HostLink.cmd("restart"); } }); break;
-                case 3: HostLink.cmd("exit"); break;
+                case 0: tab = CAT_ABOUT; showSettings(); changed(); break;
+                case 1: confirm("重启系统？", "正在运行的应用会被关闭。", new Runnable() { @Override public void run() { HostLink.cmd("restart"); } }); break;
+                case 2: HostLink.cmd("exit"); break;
                 default: powerMenu(); break;
                 }
             }

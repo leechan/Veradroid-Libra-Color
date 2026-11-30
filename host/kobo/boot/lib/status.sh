@@ -32,7 +32,6 @@ status_write() {
         echo "kindleui=$(kindle_ui_mode)"
         echo "sysversion=$(head -1 "$VD/VERSION" 2>/dev/null | sed 's/-.*//' | tr -cd '0-9.')"
         echo "imageclass=kobo-${MODEL_ID:-libra2}"
-        echo "autoupdate=0"
         echo "update_available="
         echo "memtotal_mb=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)"
         echo "memavail_mb=$(awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo)"

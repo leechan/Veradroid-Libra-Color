@@ -535,17 +535,15 @@ final class BlocksSettings {
         }
         String[][] rows = {
             { "系统与性能", kobo ? "小内存模式 · 应用预编译 · 立即优化" : "Wi-Fi 省电 · 低内存 · Kobo 界面 · 应用编译" },
-            { "检查系统更新", "有新版本优先下载增量补丁" },
             { "使用统计", "电量和阅读时长，只在本机" },
             { "设备与管理", "导出完整系统日志 · 恢复默认设置" } };
         for (int i = 0; i < rows.length; i++) {
-            if ((kobo && i == 1) || i == 3) continue;
+            if (i == 2) continue;
             final int k = i;
             add(m, Blocks.navRow(a, rows[i][0], rows[i][1], new View.OnClickListener() { @Override public void onClick(View v) {
                 switch (k) {
                 case 0: HostSettingsActivity.open(a, "system"); break;
-                case 1: a.fullUpdateDialog(); break;
-                case 2: a.startActivity(new Intent(a, StatsActivity.class)); a.overridePendingTransition(0, 0); break;
+                case 1: a.startActivity(new Intent(a, StatsActivity.class)); a.overridePendingTransition(0, 0); break;
                 default: h.openCat(5); break;
                 }
             } }));

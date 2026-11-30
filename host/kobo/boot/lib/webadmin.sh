@@ -78,8 +78,6 @@ wa_sysinfo() {
     echo "mode=$(cat "$W/mode" 2>/dev/null | wa_clean 12)"
     [ -f "$W/frozen" ] && echo "frozen=1" || echo "frozen=0"
     [ -f "$W/fw/paused" ] && echo "fwpaused=1" || echo "fwpaused=0"
-    echo "autoupdate=0"
-    echo "autoupdaterun=0"
     wa_df kindle /mnt/onboard
     wa_df android "$SYS"
     wa_df root /

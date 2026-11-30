@@ -132,7 +132,6 @@ final class WebAdmin {
         }
         if (p.equals("/api/sys/display")) { Transfer.json(out, 200, setDisplay(b.optString("key"), b.optString("value"))); return true; }
         if (p.equals("/api/sys/light")) { Transfer.json(out, 200, setLight(b.optString("what"), b.optInt("value", -1))); return true; }
-        if (p.equals("/api/sys/autoupdate")) { Transfer.json(out, 200, setAutoUpdate(b.optString("which"), b.optBoolean("on", true))); return true; }
         // 存储空间（宿主 boot/lib/storage.sh，docs/host-settings.md “存储空间”）。在线扩大要等它做完（FAT 上要写满新增的空间）；
         // 离线调整（缩小 / 不能在线扩）宿主先答复 mode=offline，随后 Android 被关掉、调整完自动重新启动。
         if (p.equals("/api/sys/storage/resize")) {
@@ -1001,9 +1000,7 @@ final class WebAdmin {
         o.put("settings", new JSONObject(HostLink.kv(HostLink.KFB + "settings")));
         o.put("status", new JSONObject(HostLink.kv(HostLink.CTL + "status")));
         SharedPreferences p = Store.prefs(ctx, "home");
-        o.put("appAutoUpdate", p.getBoolean("autoupdate", true));
         Map<String, String> h = HostReq.kv(sysinfoOrLast());
-        if (h.containsKey("autoupdate")) o.put("hostAutoUpdate", "1".equals(h.get("autoupdate")));
         if (h.containsKey("vdversion")) o.put("vdversion", h.get("vdversion"));
         try { o.put("home", ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName); } catch (Exception ignored) { }
         return o;
@@ -1041,14 +1038,6 @@ final class WebAdmin {
         return Transfer.obj("ok", true);
     }
 
-    private JSONObject setAutoUpdate(String which, boolean on) throws Exception {
-        if ("app".equals(which)) {
-            Store.prefs(ctx, "home").edit().putBoolean("autoupdate", on).commit();
-            return Transfer.obj("ok", true);
-        }
-        if ("host".equals(which)) return kvJson(HostReq.run(ctx, "autoupdate", on ? "1" : "0", null, 30000));
-        return Transfer.obj("ok", false, "msg", "不支持");
-    }
 
     private JSONObject clipboard(final String text) {
         if (text == null || text.length() == 0 || text.length() > 20000) return Transfer.obj("ok", false, "msg", "文字为空或太长（最多 2 万字）");

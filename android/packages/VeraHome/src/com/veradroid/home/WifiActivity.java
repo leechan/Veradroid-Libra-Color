@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -315,6 +316,9 @@ public class WifiActivity extends Activity {
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setCanceledOnTouchOutside(true);
+        final int screenW = getResources().getDisplayMetrics().widthPixels;
+        final int screenH = getResources().getDisplayMetrics().heightPixels;
+        final int boxW = (int) (screenW * 0.90);
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -345,28 +349,31 @@ public class WifiActivity extends Activity {
             body.addView(nearbyRow(nets.get(i), d));
             if (i + 1 < nets.size()) body.addView(Ui.rule(this, 1, Color.LTGRAY));
         }
-        final int maxH = Math.max(dp(220), (int) (getResources().getDisplayMetrics().heightPixels * 0.64f));
-        PageScrollView sv = new PageScrollView(this) {
-            @Override protected void onMeasure(int ws, int hs) {
-                int mode = MeasureSpec.getMode(hs);
-                int sz = MeasureSpec.getSize(hs);
-                int cap = (mode == MeasureSpec.UNSPECIFIED) ? maxH : Math.min(sz, maxH);
-                super.onMeasure(ws, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
-            }
-        };
+
+        final int innerW = Math.max(1, boxW - dp(36));
+        body.measure(View.MeasureSpec.makeMeasureSpec(innerW, View.MeasureSpec.AT_MOST),
+                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int cap = Math.max(dp(180), (int) (screenH * 0.62f));
+        int bodyH = Math.max(1, Math.min(body.getMeasuredHeight(), cap));
+        PageScrollView sv = new PageScrollView(this);
         sv.setBackgroundColor(Color.TRANSPARENT);
         sv.addView(body, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bodyH));
 
-        d.setContentView(box);
+        FrameLayout root = new FrameLayout(this);
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x40000000);
+        scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
+        root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(box, new FrameLayout.LayoutParams(boxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        d.setContentView(root);
         d.show();
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             w.setWindowAnimations(0);
-            Ui.dimBehind(d);
-            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.90);
-            w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             w.setGravity(Gravity.CENTER);
         }
         Ui.pageKeys(d, sv);

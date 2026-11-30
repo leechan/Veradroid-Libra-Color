@@ -1938,11 +1938,17 @@ public class ReaderActivity extends Activity {
         clp.topMargin = dp(16);
         box.addView(close, clp);
 
-        d.setContentView(sv);
+        FrameLayout root = new FrameLayout(this);
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x40000000);
+        scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
+        root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        d.setContentView(root);
         d.show();
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         w.setGravity(Gravity.BOTTOM);
-        Ui.dimBehind(d);
-        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         Ui.pageKeys(d, sv);
     }
 

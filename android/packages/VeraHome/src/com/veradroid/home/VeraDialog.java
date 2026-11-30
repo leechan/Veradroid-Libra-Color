@@ -12,6 +12,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -43,6 +44,10 @@ final class VeraDialog {
             d.requestWindowFeature(Window.FEATURE_NO_TITLE);
             d.setCanceledOnTouchOutside(true);
 
+            final int screenW = a.getResources().getDisplayMetrics().widthPixels;
+            final int screenH = a.getResources().getDisplayMetrics().heightPixels;
+            final int boxW = (int) (screenW * 0.86);
+
             LinearLayout box = new LinearLayout(a);
             box.setOrientation(LinearLayout.VERTICAL);
             box.setPadding(dp(20), dp(14), dp(20), dp(12));
@@ -57,7 +62,7 @@ final class VeraDialog {
                 box.setPadding(dp(20), dp(14), dp(20) + Blocks.shade(a), dp(12) + Blocks.shade(a));
             }
 
-            // 标题栏固定在最上面：标题在左，「取消」这类关闭按钮在右，长列表滚动时不会跑掉
+            // 标题栏固定：标题在左，「取消」在右
             LinearLayout header = new LinearLayout(a);
             header.setGravity(Gravity.CENTER_VERTICAL);
             boolean hasHeader = (title != null && title.length() > 0) || negative != null;
@@ -80,7 +85,7 @@ final class VeraDialog {
             }
             if (hasHeader) box.addView(header);
 
-            // 中间：说明 / 输入框 / 选项，超出高度只滚这一块
+            // 中间内容
             LinearLayout body = new LinearLayout(a);
             body.setOrientation(LinearLayout.VERTICAL);
             if (message != null && message.length() > 0) {
@@ -114,18 +119,17 @@ final class VeraDialog {
                     body.addView(b, lp);
                 }
             }
-            final int maxBody = Math.max(dp(220), (int) (a.getResources().getDisplayMetrics().heightPixels * 0.62f));
-            PageScrollView sv = new PageScrollView(a) {
-                @Override protected void onMeasure(int ws, int hs) {
-                    int mode = MeasureSpec.getMode(hs);
-                    int sz = MeasureSpec.getSize(hs);
-                    int cap = (mode == MeasureSpec.UNSPECIFIED) ? maxBody : Math.min(sz, maxBody);
-                    super.onMeasure(ws, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
-                }
-            };
+
+            // 先把内容量一遍，再给滚动区一个确定的高度（省得 ScrollView 在 WRAP 里被量成 0）
+            final int innerW = Math.max(1, boxW - dp(40) - (blk ? Blocks.shade(a) : 0));
+            body.measure(View.MeasureSpec.makeMeasureSpec(innerW, View.MeasureSpec.AT_MOST),
+                         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int cap = Math.max(dp(160), (int) (screenH * 0.62f));
+            int bodyH = Math.max(1, Math.min(body.getMeasuredHeight(), cap));
+            PageScrollView sv = new PageScrollView(a);
             sv.setBackgroundColor(Color.TRANSPARENT);
             sv.addView(body, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bodyH));
 
             // 底部固定：只放确认按钮（「取消」已经在标题那一行了）
             if (positive != null) {
@@ -140,15 +144,21 @@ final class VeraDialog {
                 box.addView(row);
             }
 
-            d.setContentView(box);
+            // 遮罩画在弹窗自己的窗口里、位于弹窗盒子下面：这套墨水屏合成链上 FLAG_DIM_BEHIND 会把弹窗内容盖住
+            FrameLayout root = new FrameLayout(a);
+            View scrim = new View(a);
+            scrim.setBackgroundColor(0x40000000);   // 黑色 25%
+            scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
+            root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            root.addView(box, new FrameLayout.LayoutParams(boxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+            d.setContentView(root);
             d.show();
             Window w = d.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setWindowAnimations(0);
-                Ui.dimBehind(d);
-                int width = (int) (a.getResources().getDisplayMetrics().widthPixels * 0.86);
-                w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
                 w.setGravity(Gravity.CENTER);
             }
             Ui.pageKeys(d, sv);

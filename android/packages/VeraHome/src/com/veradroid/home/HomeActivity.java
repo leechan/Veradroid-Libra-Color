@@ -31,6 +31,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -1576,14 +1577,20 @@ public class HomeActivity extends Activity {
             row.addView(b);
         }
         box.addView(row);
-        d.setContentView(box);
+        final int boxW = (int) (getResources().getDisplayMetrics().widthPixels * 0.82);
+        FrameLayout root = new FrameLayout(this);
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x40000000);
+        scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
+        root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(box, new FrameLayout.LayoutParams(boxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        d.setContentView(root);
         d.show();
         Window w = d.getWindow();
         if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Color.WHITE));
-            w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.82), ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             w.setWindowAnimations(0);
-            Ui.dimBehind(d);
         }
     }
 

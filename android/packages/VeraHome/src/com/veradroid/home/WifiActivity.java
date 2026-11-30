@@ -297,7 +297,9 @@ public class WifiActivity extends Activity {
             String[] f = nets.get(i);
             int sig = 0;
             try { sig = Integer.parseInt(f[2]); } catch (NumberFormatException ignored) { }
-            String bars = "▮▮▮▮▮".substring(0, Math.max(0, Math.min(5, sig))) + "▯▯▯▯▯".substring(0, 5 - Math.max(0, Math.min(5, sig)));
+            // 信号格用 ■/□（GB2312 里就有，霞鹭文楷也带）：原来的 ▮/▯ 在部分字体里是空白 / 方块
+            int b = Math.max(0, Math.min(5, sig));
+            String bars = "■■■■■".substring(0, b) + "□□□□□".substring(0, 5 - b);
             String kind = f[4].equals(current) ? "已连接" : "y".equals(f[0]) ? "已保存" : "y".equals(f[1]) ? "需要密码" : "开放网络（不加密）";
             labels[i] = f[4] + "\n" + bars + "  " + kind;
         }

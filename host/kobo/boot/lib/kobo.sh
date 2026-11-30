@@ -606,7 +606,7 @@ kobo_wifi_scan_wait() { # $1 = 最多等几秒
         esac
         break
     done
-    _i=0; _lim=$((${1:-12} * 4)); _last=-1; _stable=0; _n=0
+    _i=0; _lim=$((${1:-15} * 4)); _last=-1; _stable=0; _n=0
     while [ "$_i" -lt "$_lim" ]; do
         _n=$(wpa_cli -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { c++ } END { print c + 0 }')
         if tail -n +"$((_lm + 1))" /var/log/messages 2>/dev/null | grep -q 'CTRL-EVENT-SCAN-RESULTS'; then
@@ -615,7 +615,8 @@ kobo_wifi_scan_wait() { # $1 = 最多等几秒
         fi
         if [ "${_n:-0}" -gt 0 ]; then
             if [ "$_n" = "$_last" ]; then _stable=$((_stable + 1)); else _last=$_n; _stable=0; fi
-            if [ "$_stable" -ge 6 ]; then
+            # 至少扫满 5 秒、且数量稳定 2.5 秒才认为扫完（否则容易只拿到先扫完的 5G 频段）
+            if [ "$_stable" -ge 10 ] && [ "$_i" -ge 20 ]; then
                 t "wifi: scan settled at $_n BSS"
                 return 0
             fi
@@ -640,14 +641,14 @@ kobo_wifi_scan() {
     _wpa=0
     if command -v wpa_cli >/dev/null 2>&1 && [ -d "/sys/class/net/$dev" ]; then
         if kobo_wifi_up; then
-            if kobo_wifi_scan_wait 10; then
+            if kobo_wifi_scan_wait 15; then
                 _wpa=1
             else
                 # 扫不到：没连网的时候做一次硬恢复（重启 supplicant / wext 回退）再扫；
                 # 已经连着网就不动它，免得把现有连接弄断。
                 if [ -z "$(kobo_wifi_ip)" ]; then
                     type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
-                    kobo_wifi_scan_wait 15 && _wpa=1
+                    kobo_wifi_scan_wait 20 && _wpa=1
                 else
                     kobo_wifi_scan_wait 5 && _wpa=1
                 fi
@@ -662,7 +663,7 @@ kobo_wifi_scan() {
         if [ "$_has24" = 0 ] && [ -z "$(kobo_wifi_ip)" ]; then
             t "wifi: scan has no 2.4G and not connected, hard recover + rescan"
             type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
-            kobo_wifi_scan_wait 12 || true
+            kobo_wifi_scan_wait 20 || true
         fi
         res=$(wpa_cli -i "$dev" scan_results 2>/dev/null | awk -F'\t' -v saved="$saved" '
             BEGIN {

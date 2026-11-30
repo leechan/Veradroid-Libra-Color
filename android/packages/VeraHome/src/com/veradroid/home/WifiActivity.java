@@ -4,7 +4,10 @@ package com.veradroid.home;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.os.Bundle;
 import android.os.FileObserver;
 import android.os.Handler;
@@ -12,6 +15,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -259,13 +263,13 @@ public class WifiActivity extends Activity {
         if (pending != null) { status.setText("正在切换到 " + pending + "，请稍等…"); return; }
         if (scanning) return;            // 已经在扫：宿主那边一次扫描要等 dwel，连点只会互相打断
         scanning = true;
-        status.setText("正在搜索附近的网络…（最多 30 秒）");
+        status.setText("正在搜索附近的网络…（最多 1 分钟）");
         new java.io.File(HostLink.CTL + "wifi.scan").delete();
         new java.io.File(HostLink.CTL + "wifi.scan.meta").delete();
         HostLink.cmd("wifiscan");
         handler.postDelayed(new Runnable() { @Override public void run() {
             if (scanning && !isFinishing()) { scanning = false; status.setText("还在搜索：Wi-Fi 可能在恢复，稍等一下或再点一次「附近」"); }
-        } }, 35000);
+        } }, 90000);
     }
 
     /** wpa_supplicant 有时把非 ASCII 字符输出成 \xNN：还原成 UTF-8，中文网络名才能正常显示/连接 */
@@ -303,27 +307,124 @@ public class WifiActivity extends Activity {
             return;
         }
         status.setText("");
-        String[] labels = new String[nets.size()];
-        for (int i = 0; i < labels.length; i++) {
-            String[] f = nets.get(i);
-            int sig = 0;
-            try { sig = Integer.parseInt(f[2]); } catch (NumberFormatException ignored) { }
-            // 信号用细竖线（│）：■/□ 在墨水屏上太扎眼，▮/▯ 又没有字形
-            int b = Math.max(1, Math.min(5, sig));
-            StringBuilder sb = new StringBuilder();
-            for (int k = 0; k < b; k++) sb.append("│");
-            String bars = sb.toString();
-            String kind = f[4].equals(current) ? "已连接" : "y".equals(f[0]) ? "已保存" : "y".equals(f[1]) ? "需要密码" : "开放网络（不加密）";
-            labels[i] = f[4] + "\n" + bars + "  " + kind;
+        showNearby(nets);
+    }
+
+    /** 附近的网络：每行 名字 + 状态 + 手机那种阶梯信号条（红/黄/绿），标题栏固定，中间整页滑动。 */
+    private void showNearby(final List<String[]> nets) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(true);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setStroke(2, Color.BLACK);
+        bg.setCornerRadius(dp(4));
+        box.setBackground(bg);
+        box.setPadding(dp(18), dp(12), dp(18), dp(14));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Ui.text(this, "附近的网络", 22, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView close = Ui.text(this, "取消", 16, false);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(dp(14), dp(6), dp(6), dp(6));
+        close.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
+        head.addView(close);
+        box.addView(head);
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView hint = Ui.text(this, "共 " + nets.size() + " 个网络 · 上下划动翻页", 12, false);
+        hint.setTextColor(Color.DKGRAY);
+        hint.setPadding(0, dp(2), 0, dp(6));
+        body.addView(hint);
+        for (int i = 0; i < nets.size(); i++) {
+            body.addView(nearbyRow(nets.get(i), d));
+            if (i + 1 < nets.size()) body.addView(Ui.rule(this, 1, Color.LTGRAY));
         }
-        new VeraDialog.Builder(this).title("附近的网络").items(labels, new VeraDialog.OnPick() {
-            @Override public void onPick(int which) {
-                String[] f = nets.get(which);
-                if (f[4].equals(current)) return;
-                if ("y".equals(f[0]) || !"y".equals(f[1])) connect(f[4]);
-                else askPassword(f[4], f[3]);
+        final int maxH = Math.max(dp(220), (int) (getResources().getDisplayMetrics().heightPixels * 0.64f));
+        PageScrollView sv = new PageScrollView(this) {
+            @Override protected void onMeasure(int ws, int hs) {
+                int mode = MeasureSpec.getMode(hs);
+                int sz = MeasureSpec.getSize(hs);
+                int cap = (mode == MeasureSpec.UNSPECIFIED) ? maxH : Math.min(sz, maxH);
+                super.onMeasure(ws, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
             }
-        }).negative("取消", null).show();
+        };
+        sv.setBackgroundColor(Color.TRANSPARENT);
+        sv.addView(body, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        d.setContentView(box);
+        d.show();
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setWindowAnimations(0);
+            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.90);
+            w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.CENTER);
+        }
+    }
+
+    private View nearbyRow(final String[] f, final android.app.Dialog d) {
+        final String name = f[4];
+        boolean on = name.equals(current);
+        String kind = on ? "已连接" : "y".equals(f[0]) ? "已保存" : "y".equals(f[1]) ? "需要密码" : "开放网络";
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(2), dp(10), dp(2), dp(10));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView tn = Ui.text(this, name, 17, true);
+        tn.setSingleLine(true);
+        tn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(tn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView ts = Ui.text(this, kind, 12, false);
+        ts.setTextColor(Color.DKGRAY);
+        col.addView(ts, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        r.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        int sig = 0;
+        try { sig = Integer.parseInt(f[2]); } catch (NumberFormatException ignored) { }
+        r.addView(new SignalBars(this, Math.max(1, Math.min(5, sig))), new LinearLayout.LayoutParams(dp(42), dp(26)));
+
+        if (!on) {
+            r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+                d.dismiss();
+                if ("y".equals(f[0]) || !"y".equals(f[1])) connect(name);
+                else askPassword(name, f[3]);
+            } });
+        }
+        return r;
+    }
+
+    /** 手机那种四级阶梯信号条：弱=红、中=黄、强=绿。 */
+    static final class SignalBars extends View {
+        private final int level;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        SignalBars(Context c, int level) { super(c); this.level = level; }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            int n = 4;
+            float gap = w * 0.10f;
+            float bw = (w - gap * (n - 1)) / n;
+            float[] hh = { 0.32f, 0.54f, 0.76f, 1.0f };
+            int active = level <= 1 ? 1 : level == 2 ? 2 : level == 3 ? 3 : 4;
+            int color = level <= 2 ? 0xFFC0362C : level == 3 ? 0xFFC08A1B : 0xFF2F7D4F;
+            for (int i = 0; i < n; i++) {
+                p.setColor(i < active ? color : 0xFFDCDCDC);
+                float left = i * (bw + gap);
+                float top = h - hh[i] * h;
+                c.drawRoundRect(new RectF(left, top, left + bw, h), bw * 0.25f, bw * 0.25f, p);
+            }
+        }
     }
 
     private void askPassword(final String name, String mgmt) {

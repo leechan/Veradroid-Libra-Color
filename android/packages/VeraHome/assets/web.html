@@ -220,7 +220,7 @@ img.shot{max-width:100%;max-height:75vh;border-radius:10px;border:1px solid var(
 
 <div id="app">
 <aside id="side" aria-label="导航">
- <div class="brand"><div class="logo">V</div><div><b>VeraDroid</b><small id="sideDev">Colorful You</small><small class="ver" id="sideVer"></small></div></div>
+ <div class="brand"><div class="logo">V</div><div><b>VeraDroid</b><small class="ver" id="sideVer"></small></div></div>
  <div id="navList"></div>
  <div style="margin-top:auto" class="sub">
   <button class="nav" id="themeBtn" title="切换浅色 / 深色"></button>
@@ -523,7 +523,6 @@ function applyTheme(){var m=localStorage.getItem('vd-theme')||'';if(m)document.d
 $('themeBtn').onclick=function(){var m=localStorage.getItem('vd-theme')||'';try{localStorage.setItem('vd-theme',m===''?'dark':m==='dark'?'light':'')}catch(e){}applyTheme()};
 
 function init(){refreshToken().then(function(){return api('/api/state')}).then(function(j){LOGGED=true;
- $('sideDev').textContent=(function(n){n=(n||'').trim();return n||'VeraDroid'})(j.devname);
  $('sideVer').textContent=((j.home||'').split('-')[0]||'');
  var h=(location.hash||'').slice(1);show($('s-'+h)?h:cur)}).catch(function(){})}
 

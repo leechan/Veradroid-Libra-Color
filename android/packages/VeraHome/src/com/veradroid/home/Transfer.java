@@ -464,12 +464,7 @@ final class Transfer {
         File d = new File("/data");
         String ver = "";
         try { ver = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName; } catch (Exception ignored) { }
-        String devname = "Colorful You";
-        try {
-            String n = Store.prefs(ctx, "home").getString("name", "");
-            if (n != null && n.trim().length() > 0) devname = n.trim();
-        } catch (Throwable ignored) { }
-        return obj("ok", true, "name", android.os.Build.MODEL, "devname", devname, "free", d.getUsableSpace(), "received", received,
+        return obj("ok", true, "name", android.os.Build.MODEL, "free", d.getUsableSpace(), "received", received,
             "idleMin", idleMs / 60000, "books", BOOKS, "kindle", KINDLE, "token", csrf, "home", ver);
     }
 

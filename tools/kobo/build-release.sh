@@ -191,8 +191,8 @@ ${PKG_NAME} — 离线升级目录
 
 将增量升级包（${PKG_NAME}-<版本>-upgrade.zip）放入本目录，
 然后通过以下任一方式即可自动完成升级（保留全部已安装应用、书籍与设置）：
-  1. 在 NickelMenu 中点击「${PKG_NAME} 检查更新」或直接启动 ${PKG_NAME}；
-  2. 在 KOReader 中点击「工具 → ${PKG_NAME} → 应用离线升级包」或直接启动 ${PKG_NAME}。
+  1. 直接启动 ${PKG_NAME}（启动时会检查本目录并应用升级包）；
+  2. 在 KOReader 中点击「工具 → ${PKG_NAME} → 应用离线升级包」。
 EOF
 
     # Permissions
@@ -210,11 +210,13 @@ EOF
     if [ "$KOBO_MODEL" = libracolour ]; then
         MODEL_NOTE="
 注意（Libra Colour 彩色屏）：
-- 当前显示桥把 Android 画面转换为 8 位灰度输出，彩色内容会以灰阶显示；
-  这是为墨水屏文字锐利度与刷新速度做的取舍，不影响微信读书等文字类应用。
+- 显示桥按区域检测色度：彩色内容（封面、插图、高亮）走 GCC16/GLRC16 + CFA 彩色波形，
+  纯文字区域走快速灰度波形；不需要额外设置。
 - 必须使用支持 N428 / Libra Colour 的 FBInk（>= 1.25.0-544）构建的 fbink，
   旧版 FBInk 会报 Unidentified Kobo device code 且屏幕不刷新。
-- 内核模块仅匹配 4.9.77（固件 4.42.23303）；升级 Kobo 固件后需重新获取对应模块。
+- 内核模块仅匹配 4.9.77（固件 4.42.23303 / 4.46.23852）；升级 Kobo 固件后需重新获取对应模块。
+- 本系统不包含任何在线服务（无应用商店 / 字体商店 / 天气 / 在线更新 / 账号），
+  唯一联网功能是局域网「传书」网页；系统升级只用离线包。
 "
     fi
     cat > "$root/README-INSTALL.txt" <<EOF
@@ -245,8 +247,8 @@ ${PKG_NAME} (${MODEL_NAME} / ${MODEL_CODE})  v${VER} (${pkg_type})
 方式 A（推荐，无需覆盖目录）：
   将 ${PKG_NAME}-${VER}-upgrade.zip 直接放入 Kobo 的：
     .adds/${PKG_NAME}/update/
-  弹出 USB 后，点击 NickelMenu「${PKG_NAME} 检查更新」/ KOReader「应用离线升级包」，
-  或直接启动 ${PKG_NAME}，系统会自动校验 SHA-256 并完成增量升级（失败自动回滚）。
+  弹出 USB 后，点击 KOReader「应用离线升级包」，或直接启动 ${PKG_NAME}，
+  系统会自动校验 SHA-256 并完成增量升级（失败自动回滚）。
 
 方式 B（USB 直接覆盖）：
   将升级包内的「.adds」目录直接解压覆盖到 Kobo 根目录即可。
@@ -256,9 +258,8 @@ ${PKG_NAME} (${MODEL_NAME} / ${MODEL_CODE})  v${VER} (${pkg_type})
 ----------------------------------------------------------------
 - 本安装包为纯净系统，不含任何个人数据或第三方应用。
 - 安装应用方式：
-  1. 进入桌面 → 应用商店直接下载安装；或
-  2. 将 32 位 ARM（armeabi-v7a）APK 放入 .adds/${PKG_NAME}/apps/ 后启动自动安装；或
-  3. 使用桌面「传书与安装」网页通过局域网上传安装。
+  1. 桌面「我的 → 传输」，用电脑/手机浏览器打开设备地址，上传 32 位 ARM（armeabi-v7a）APK；
+  2. 或把 APK 放入 .adds/${PKG_NAME}/apps/，启动后自动安装。
 
 四、退出与常用操作
 ----------------------------------------------------------------

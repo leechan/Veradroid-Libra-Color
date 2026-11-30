@@ -329,9 +329,11 @@ public class ScreensaverActivity extends Activity {
             cell.setBackground(bg);
             cell.setPadding(dp(4), dp(4), dp(4), dp(4));
             if (it.key.equals("random")) {
-                Icons.IconView ic = new Icons.IconView(this, Icons.Kind.SWIPE);
+                Icons.IconView ic = new Icons.IconView(this, Icons.Kind.SHUFFLE);
+                ic.setColor(Palette.PLUM);
                 cell.addView(ic, new LinearLayout.LayoutParams(dp(52), dp(52)));
                 TextView r = Ui.text(this, "随机", 18, true);
+                r.setTextColor(Palette.PLUM);
                 r.setGravity(Gravity.CENTER);
                 cell.addView(r, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             } else if (it.why != null) {
@@ -348,11 +350,13 @@ public class ScreensaverActivity extends Activity {
                 none.setGravity(Gravity.CENTER);
                 cell.addView(none, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             }
-            TextView name = Ui.text(this, (sel ? "[当前] " : it.why != null ? "[用不了] " : "") + it.label, 13, sel);
-            name.setSingleLine(true);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            name.setGravity(Gravity.CENTER);
-            cell.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            if (!it.key.equals("random")) {   // 随机格底部不再放“随机”小字（格子中间已经写了）
+                TextView name = Ui.text(this, (sel ? "[当前] " : it.why != null ? "[用不了] " : "") + it.label, 13, sel);
+                name.setSingleLine(true);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                name.setGravity(Gravity.CENTER);
+                cell.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
             cell.setClickable(true);
             cell.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {

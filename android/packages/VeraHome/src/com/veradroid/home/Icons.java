@@ -23,7 +23,7 @@ final class Icons {
         SLIDERS, INFO, CLOSE, PLUS, MINUS, BELL, MOON, FONT, SWIPE, BOOK, UPLOAD, CLOUD, SEARCH, STORE, CHART, BLUETOOTH, CAMERA,
         EXIT, MORE, LIST, PLANE, BOOKMARK, TOC,
         FOLDER, USER, DEVICE, IMAGE, NOTE, LAYOUT, CLOCK, CALENDAR, WIDGET, CLEAN, LOCK, UNLOCK,
-        SPARKLE, RESTART, ANDROID, BROOM, EDIT, TRANSFER
+        SPARKLE, RESTART, ANDROID, BROOM, EDIT, TRANSFER, SHUFFLE
     }
 
     static void draw(Canvas c, Kind k, float size, int color) {
@@ -150,6 +150,21 @@ final class Icons {
             c.drawPath(star, sf);
             c.drawCircle(19.5f, 19.5f, 1.3f, sf);
             c.drawCircle(20.5f, 5.0f, 1.0f, sf);
+            break; }
+        case SHUFFLE: {
+            // 随机：两根交叉的箭头
+            Path a = new Path();
+            a.moveTo(3.5f, 7.5f); a.lineTo(8.5f, 7.5f); a.quadTo(12, 7.5f, 14, 12);
+            a.quadTo(16, 16.5f, 19, 16.5f); a.lineTo(20.5f, 16.5f);
+            c.drawPath(a, p);
+            Path b = new Path();
+            b.moveTo(3.5f, 16.5f); b.lineTo(8.5f, 16.5f); b.quadTo(12, 16.5f, 14, 12);
+            b.quadTo(16, 7.5f, 19, 7.5f); b.lineTo(20.5f, 7.5f);
+            c.drawPath(b, p);
+            c.drawLine(17.5f, 4.8f, 20.5f, 7.5f, p);
+            c.drawLine(20.5f, 7.5f, 17.5f, 10.2f, p);
+            c.drawLine(17.5f, 13.8f, 20.5f, 16.5f, p);
+            c.drawLine(20.5f, 16.5f, 17.5f, 19.2f, p);
             break; }
         case ANDROID: {
             // a friendly Android head: dome, antennas, two eyes

@@ -34,6 +34,8 @@ _subpid() {
 }
 
 wifi_list() {
+    # supplicant 挂掉时列表只剩配置文件；先把它拉起来（快，socket 在就直接返回）
+    kobo_wifi_up >/dev/null 2>&1 || true
     _tp="$X/ctl/wifi.list.tmp.$(_subpid)"
     cur=$(kobo_wifi_current)
     kobo_wifi_saved | while IFS= read -r n; do
@@ -49,105 +51,139 @@ wifi_result() {
 }
 
 wifi_scan() {
-    rm -f "$X/ctl/wifi.result" 2>/dev/null || true
     _tp="$X/ctl/wifi.scan.tmp.$(_subpid)"
-    kobo_wifi_scan > "$_tp" 2>/dev/null || : > "$_tp"
-    chmod 644 "$_tp" 2>/dev/null
+    _mp="$X/ctl/wifi.scan.meta.tmp.$(_subpid)"
+    if ! wifi_lock scan 40; then
+        t "wifi: scan busy (connect in progress)"
+        # 也让界面立刻知道：写一个空结果 + meta，别让它等到超时
+        : > "$_tp"
+        printf 'state=busy\ncount=0\ntime=%s\n' "$(date +%s)" > "$_mp"
+        chmod 644 "$_tp" "$_mp" 2>/dev/null
+        mv -f "$_mp" "$X/ctl/wifi.scan.meta"
+        mv -f "$_tp" "$X/ctl/wifi.scan"
+        return 1
+    fi
+    if kobo_wifi_scan > "$_tp" 2>/dev/null; then _st=ok; else _st=noap; fi
+    _n=$(awk 'NF { c++ } END { print c + 0 }' "$_tp" 2>/dev/null)
+    if [ "${_n:-0}" -gt 0 ]; then _st=ok
+    elif ! kobo_wifi_up >/dev/null 2>&1; then _st=nosupp
+    fi
+    t "wifi: scan result state=$_st count=${_n:-0}"
+    printf 'state=%s\ncount=%s\ntime=%s\n' "$_st" "${_n:-0}" "$(date +%s)" > "$_mp"
+    chmod 644 "$_tp" 2>/dev/null; chmod 644 "$_mp" 2>/dev/null
+    mv -f "$_mp" "$X/ctl/wifi.scan.meta"
     mv -f "$_tp" "$X/ctl/wifi.scan"
+    wifi_unlock
+    return 0
+}
+
+wifi_connect_finish() { # $1 = essid hex, $2 = error（空 = 成功）
+    if [ -z "$2" ]; then
+        hostnet_write 2>/dev/null || true
+        type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
+        wifi_result ok=1 "essid=$1"
+    else
+        wifi_result ok=0 "error=$2" "essid=$1"
+    fi
+    t "wifi: connect done err=${2:-ok} after $(( $(date +%s) - ${WIFI_CONNECT_T0:-$(date +%s)} ))s"
+    wifi_list; status_write
+    wifi_unlock
 }
 
 wifi_connect() {
     rm -f "$X/ctl/wifi.result" 2>/dev/null || true
-    # 接口都不在：模块没起来（休眠后卡死过），怎么连都没用，直接告诉桌面
-    _wcdev=$(kobo_wifi_if)
-    if [ ! -d "/sys/class/net/$_wcdev" ]; then
-        t "wifi: $_wcdev missing, restarting the whole stack"
-        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect: $_wcdev missing"
-        type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart
-        sleep 2
-    fi
-    if [ ! -d "/sys/class/net/$_wcdev" ]; then
-        t "wifi: connect rejected, $_wcdev still missing"
-        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect: $_wcdev still missing"
-        wifi_result ok=0 "error=nodev" "essid=$1"
-        wifi_list; status_write
-        return 1
-    fi
     hex=$1
     case "$hex" in ''|*[!0-9a-f]*) wifi_result ok=0 "error=bad name"; return 1 ;; esac
-    want=$(printf "$(printf '%s' "$hex" | sed 's/../\\x&/g')")
+    dev=$(kobo_wifi_if)
+    if ! wifi_lock connect 45; then
+        t "wifi: connect busy"
+        wifi_result ok=0 "error=busy" "essid=$hex"
+        return 1
+    fi
+    WIFI_CONNECT_T0=$(date +%s)
+    want=$(wifi_hex2str "$hex")
     psk=
     if [ -f "$W/wifi.psk" ]; then
         read -r phn php < "$W/wifi.psk" 2>/dev/null || true
         rm -f "$W/wifi.psk"
         if [ "$phn" = "$hex" ] && [ -n "$php" ]; then
-            psk=$(printf "$(printf '%s' "$php" | sed 's/../\\x&/g')")
+            psk=$(wifi_hex2str "$php")
         fi
     fi
-    ok_sel=0
+
+    # 1) supplicant / 接口就绪（唤醒后经常是死的）
+    if ! kobo_wifi_up; then
+        t "wifi: supplicant not ready before connect, recovering"
+        type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
+        if ! kobo_wifi_up; then
+            type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: no supplicant"
+            wifi_connect_finish "$hex" nodev; return 1
+        fi
+    fi
+
+    # 2) 选网 / 建网
     if [ -n "$psk" ]; then
-        kobo_wifi_connect_new "$want" "$psk" && ok_sel=1
-    elif kobo_wifi_select "$want"; then
-        ok_sel=1
+        kobo_wifi_connect_new "$want" "$psk" || { wifi_connect_finish "$hex" create; return 0; }
     else
-        # Open network not yet saved
-        kobo_wifi_connect_new "$want" "" && ok_sel=1
+        kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || { wifi_connect_finish "$hex" create; return 0; }
     fi
-    if [ "$ok_sel" = 1 ]; then
-        i=0
-        while [ $i -lt 25 ]; do
-            sleep 1; i=$((i + 1))
-            [ "$(kobo_wifi_current)" = "$want" ] && [ -n "$(kobo_wifi_ip)" ] && break
-        done
-        if [ "$(kobo_wifi_current)" = "$want" ] && [ -n "$(kobo_wifi_ip)" ]; then
-            hostnet_write 2>/dev/null || true
-            wifi_result ok=1 "essid=$hex"
-        else
-            # 长时间休眠后首次连接经常失败：把 Wi-Fi 彻底重启一次再试
-            t "wifi: connect $want failed, hard recovery and retry"
-            type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
-            sleep 2
-            if [ -n "$psk" ]; then
-                kobo_wifi_connect_new "$want" "$psk" || kobo_wifi_select "$want" || true
-            else
-                kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || true
-            fi
-            i=0
-            while [ $i -lt 25 ]; do
-                sleep 1; i=$((i + 1))
-                [ "$(kobo_wifi_current)" = "$want" ] && [ -n "$(kobo_wifi_ip)" ] && break
-            done
-            if [ "$(kobo_wifi_current)" = "$want" ] && [ -n "$(kobo_wifi_ip)" ]; then
-                hostnet_write 2>/dev/null || true
-                wifi_result ok=1 "essid=$hex"
-            else
-                # 还连不上：把 Wi-Fi 模块栈重启一次再试（上次失败是因为没卸蓝牙模块，wmt_drv 卸不掉）
-                type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: before stack restart"
-                if type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart; then
-                    if [ -n "$psk" ]; then
-                        kobo_wifi_connect_new "$want" "$psk" || kobo_wifi_select "$want" || true
-                    else
-                        kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || true
-                    fi
-                    i=0
-                    while [ $i -lt 20 ]; do
-                        sleep 1; i=$((i + 1))
-                        [ "$(kobo_wifi_current)" = "$want" ] && [ -n "$(kobo_wifi_ip)" ] && break
-                    done
-                fi
-                type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: final"
-                if [ "$(kobo_wifi_current)" = "$want" ] && [ -n "$(kobo_wifi_ip)" ]; then
-                    hostnet_write 2>/dev/null || true
-                    wifi_result ok=1 "essid=$hex"
-                else
-                    wifi_result ok=0 "error=timeout" "essid=$hex"
-                fi
-            fi
+    WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+    r=$(kobo_wifi_wait_assoc 20)
+    t "wifi: connect $want assoc=$r"
+
+    if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
+    if [ "$r" != completed ]; then
+        # 一次硬恢复（重启 supplicant、清旧 socket、必要时 wext）再试
+        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: assoc failed ($r)"
+        type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
+        if [ -n "$psk" ]; then kobo_wifi_connect_new "$want" "$psk" || kobo_wifi_select "$want" || true
+        else kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || true
         fi
-    else
-        wifi_result ok=0 "error=create" "essid=$hex"
+        WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+        r=$(kobo_wifi_wait_assoc 15)
+        t "wifi: connect $want retry assoc=$r"
     fi
-    wifi_list; status_write
+    if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
+    if [ "$r" != completed ]; then
+        # 最后手段：整个组合模块栈重启一次（含蓝牙模块）再试
+        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: before stack restart"
+        if type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart; then
+            if [ -n "$psk" ]; then kobo_wifi_connect_new "$want" "$psk" || kobo_wifi_select "$want" || true
+            else kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || true
+            fi
+            WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+            r=$(kobo_wifi_wait_assoc 15)
+            t "wifi: connect $want after stack restart assoc=$r"
+        fi
+    fi
+    if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
+    if [ "$r" != completed ]; then
+        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: final (assoc=$r)"
+        wifi_connect_finish "$hex" timeout; return 0
+    fi
+
+    # 3) 关联上了：重新拿地址（切网后旧租约必须释放，这一步以前完全没做）
+    dh=$(kobo_wifi_dhcp)
+    if [ "$dh" != ok ] || [ -z "$(kobo_wifi_ip)" ]; then
+        # 再来一次：有的路由器第一次 DHCP 不回应
+        /sbin/dhcpcd -k "$dev" >/dev/null 2>&1 || true
+        sleep 1
+        dh=$(kobo_wifi_dhcp)
+    fi
+    if [ "$dh" != ok ] || [ -z "$(kobo_wifi_ip)" ]; then
+        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: no DHCP address"
+        wifi_connect_finish "$hex" noip; return 0
+    fi
+    if ! wifi_route_ok; then
+        t "wifi: no default route after DHCP, renewing once"
+        kobo_wifi_dhcp >/dev/null 2>&1 || true
+    fi
+    if ! wifi_route_ok; then
+        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: no default route"
+        wifi_connect_finish "$hex" noip; return 0
+    fi
+    wifi_connect_finish "$hex" ""
+    return 0
 }
 
 opt_run() {

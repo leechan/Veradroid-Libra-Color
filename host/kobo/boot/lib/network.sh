@@ -100,6 +100,15 @@ wifi_net_ok() {
 }
 
 wifi_resume() {
+    # 标记“正在修网络”：扫描/连接会等它结束，避免在 supplicant 重启中途操作
+    date +%s > "$W/wifi.resuming" 2>/dev/null
+    wifi_resume_body
+    _wr_rc=$?
+    rm -f "$W/wifi.resuming" 2>/dev/null
+    return $_wr_rc
+}
+
+wifi_resume_body() {
     [ "$(cat "$W/wifi.was" 2>/dev/null)" = 1 ] || return 0   # Wi-Fi was off before sleep: leave it off
     dev=$(kobo_wifi_if)
     if [ ! -d "/sys/class/net/$dev" ]; then

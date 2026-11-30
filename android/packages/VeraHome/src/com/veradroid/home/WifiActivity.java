@@ -158,7 +158,7 @@ public class WifiActivity extends Activity {
     private void changed(String file) {
         if (isFinishing()) return;
         if ("wifi.list".equals(file)) { render(read("wifi.list")); return; }
-        if ("wifi.scan".equals(file)) { if (scanning) showScan(read("wifi.scan")); return; }
+        if ("wifi.scan".equals(file)) { showScan(read("wifi.scan")); return; }   // 慢一点的结果也要显示，别因为超时就丢掉
         if (pending == null) return;   // 忽略进入页面前残留的旧 wifi.result
         Map<String, String> m = HostLink.kv(HostLink.CTL + "wifi.result");
         String name = unhex(m.get("essid"));
@@ -167,8 +167,10 @@ public class WifiActivity extends Activity {
         else {
             String e = m.get("error");
             boolean fresh = newNet != null && newNet.equals(name);
-            String why = "timeout".equals(e) ? (fresh ? "40 秒内没有连上：密码可能不对，或者信号太弱" : "40 秒内没有连上：可能不在信号范围内，或者路由器的密码改过（改过的话请在 Kobo 设置里重新连一次）")
+            String why = "timeout".equals(e) ? (fresh ? "没有连上：密码可能不对，或者信号太弱" : "没有连上：可能不在信号范围内，或者路由器的密码改过（改过的话请在 Kobo 设置里重新连一次）")
                 : "auth".equals(e) ? "密码不对，路由器拒绝了连接，请重新输入"
+                : "noip".equals(e) ? "已经连上路由器，但没拿到地址（路由器的 DHCP 没回应）。等几秒再试一次"
+                : "busy".equals(e) ? "上一次操作还没结束，等几秒再试"
                 : "notfound".equals(e) ? "附近没有找到这个网络，靠近路由器后再试"
                 : "needpsk".equals(e) ? "这个网络需要密码"
                 : "badpsk".equals(e) ? "密码要 8–63 个字符，不能含有英文引号 \" 或反斜杠 \\"
@@ -255,13 +257,15 @@ public class WifiActivity extends Activity {
 
     private void scan() {
         if (pending != null) { status.setText("正在切换到 " + pending + "，请稍等…"); return; }
+        if (scanning) return;            // 已经在扫：宿主那边一次扫描要等 dwel，连点只会互相打断
         scanning = true;
-        status.setText("正在搜索附近的网络…（几秒钟）");
+        status.setText("正在搜索附近的网络…（最多 30 秒）");
         new java.io.File(HostLink.CTL + "wifi.scan").delete();
+        new java.io.File(HostLink.CTL + "wifi.scan.meta").delete();
         HostLink.cmd("wifiscan");
         handler.postDelayed(new Runnable() { @Override public void run() {
-            if (scanning && !isFinishing()) { scanning = false; status.setText("没有搜到附近的网络（Wi-Fi 是不是关着？）"); }
-        } }, 15000);
+            if (scanning && !isFinishing()) { scanning = false; status.setText("还在搜索：Wi-Fi 可能在恢复，稍等一下或再点一次「附近」"); }
+        } }, 35000);
     }
 
     /** wpa_supplicant 有时把非 ASCII 字符输出成 \xNN：还原成 UTF-8，中文网络名才能正常显示/连接 */
@@ -290,16 +294,25 @@ public class WifiActivity extends Activity {
             if (f.length == 5) f[4] = unescape(f[4]);
             if (f.length == 5 && f[4].length() > 0) nets.add(f);
         }
-        if (nets.isEmpty()) { status.setText("附近没有搜到网络。"); return; }
+        if (nets.isEmpty()) {
+            Map<String, String> meta = HostLink.kv(HostLink.CTL + "wifi.scan.meta");
+            String st = meta.get("state");
+            status.setText("busy".equals(st) ? "上一次操作还没结束，等几秒再点「附近」"
+                : "nosupp".equals(st) ? "Wi-Fi 还没就绪，正在恢复：再点一次「附近」"
+                : "附近没有搜到网络。走到窗边、或者再点一次「附近」重试。");
+            return;
+        }
         status.setText("");
         String[] labels = new String[nets.size()];
         for (int i = 0; i < labels.length; i++) {
             String[] f = nets.get(i);
             int sig = 0;
             try { sig = Integer.parseInt(f[2]); } catch (NumberFormatException ignored) { }
-            // 信号格用 ■/□（GB2312 里就有，霞鹭文楷也带）：原来的 ▮/▯ 在部分字体里是空白 / 方块
-            int b = Math.max(0, Math.min(5, sig));
-            String bars = "■■■■■".substring(0, b) + "□□□□□".substring(0, 5 - b);
+            // 信号用细竖线（│）：■/□ 在墨水屏上太扎眼，▮/▯ 又没有字形
+            int b = Math.max(1, Math.min(5, sig));
+            StringBuilder sb = new StringBuilder();
+            for (int k = 0; k < b; k++) sb.append("│");
+            String bars = sb.toString();
             String kind = f[4].equals(current) ? "已连接" : "y".equals(f[0]) ? "已保存" : "y".equals(f[1]) ? "需要密码" : "开放网络（不加密）";
             labels[i] = f[4] + "\n" + bars + "  " + kind;
         }
@@ -328,7 +341,7 @@ public class WifiActivity extends Activity {
                 final String hn = hex(name);
                 if (hn == null) { status.setText("这个网络名太长或含有特殊字符，无法连接"); return; }
                 pending = name; newNet = name;
-                status.setText("正在连接 " + name + "…（最多 40 秒）");
+                status.setText("正在连接 " + name + "…（最多 2 分钟）");
                 new Thread(new Runnable() { @Override public void run() {
                     String hp = hexAny(pw);
                     byte[] r = HostReq.run(WifiActivity.this, "wifipsk", hn, hp, 8000);
@@ -355,7 +368,7 @@ public class WifiActivity extends Activity {
         String hex = hex(name);
         if (hex == null) { status.setText("这个网络名太长或含有特殊字符，无法切换"); return; }
         pending = name;
-        status.setText("正在切换到 " + name + "…（最多 40 秒）");
+        status.setText("正在切换到 " + name + "…（最多 2 分钟）");
         sendConnect(name, hex);
     }
 
@@ -369,7 +382,7 @@ public class WifiActivity extends Activity {
                 pending = null;
                 status.setText("切换到 " + asked + " 没有回音，可以再试一次");
             }
-        }, 90000);
+        }, 150000);
     }
 
     /** UTF-8 字节的小写十六进制；宿主最多接受 32 字节（SSID 上限），控制字符不发。 */

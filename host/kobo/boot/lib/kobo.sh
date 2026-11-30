@@ -511,6 +511,7 @@ kobo_wifi_current() {
     dev=$(kobo_wifi_if); cur=
     if [ -S "/var/run/wpa_supplicant/$dev" ] && command -v wpa_cli >/dev/null 2>&1; then
         cur=$(wpa_cli -i "$dev" status 2>/dev/null | sed -n 's/^ssid=//p' | head -1)
+        case "$cur" in *'\x'*) cur=$(wifi_hex2str "$(printf '%s' "$cur" | sed 's/\\x//g')") ;; esac
     fi
     if [ -z "$cur" ] && command -v iwconfig >/dev/null 2>&1; then
         cur=$(iwconfig "$dev" 2>/dev/null | sed -n 's/.*ESSID:"\([^"]*\)".*/\1/p' | head -1)
@@ -534,21 +535,135 @@ kobo_wifi_select() { # $1 = ssid
     dev=$(kobo_wifi_if)
     command -v wpa_cli >/dev/null 2>&1 || return 1
     kobo_wpa_ensure || return 1
-    nid=$(wpa_cli -i "$dev" list_networks 2>/dev/null | awk -F'\t' -v s="$1" 'NR > 1 && $2 == s { print $1; exit }')
+    nid=$(kobo_wifi_find_network "$1")
     [ -n "$nid" ] || return 1
     wpa_cli -i "$dev" enable_network "$nid" >/dev/null 2>&1
     wpa_cli -i "$dev" select_network "$nid" >/dev/null 2>&1
 }
 
-# Scan nearby Wi-Fi APs via wpa_cli (or iwlist fallback when wpa ctrl socket was removed by Nickel)
-# and print TAB-separated lines for WifiActivity:
+# ------------------------------------------------------------------ Wi-Fi：串行化 / 扫描 / 连接（宿主）
+
+# 扫描和连接互斥：连点“附近 / 切换”时不会两个 wpa_cli 抢 supplicant（抢不到就 FAIL-BUSY / 空结果）。
+WIFI_LOCK=$W/wifi.lock
+wifi_lock() { # $1 = owner  $2 = 最多等几秒
+    _i=0
+    while ! mkdir "$WIFI_LOCK" 2>/dev/null; do
+        _t0=$(cat "$WIFI_LOCK/t" 2>/dev/null)
+        _now=$(date +%s)
+        case "$_t0" in
+            ''|*[!0-9]*) rm -rf "$WIFI_LOCK" 2>/dev/null ;;   # 半截锁
+            *) [ $((_now - _t0)) -gt 150 ] && { t "wifi: stale lock ($1), cleared"; rm -rf "$WIFI_LOCK" 2>/dev/null; } ;;
+        esac
+        _i=$((_i + 1))
+        [ "$_i" -gt $((${2:-10} * 4)) ] && return 1
+        usleep 250000
+    done
+    date +%s > "$WIFI_LOCK/t" 2>/dev/null
+    printf '%s\n' "$1" > "$WIFI_LOCK/owner" 2>/dev/null
+    return 0
+}
+wifi_unlock() { rm -rf "$WIFI_LOCK" 2>/dev/null; }
+
+# 唤醒后 wifi_resume 在后台修网络：等它跑完再扫，避免在 supplicant 重启中途操作
+wifi_wait_resume() {
+    _i=0
+    while [ -f "$W/wifi.resuming" ] && [ "$_i" -lt 240 ]; do
+        _ts=$(cat "$W/wifi.resuming" 2>/dev/null)
+        case "$_ts" in
+            ''|*[!0-9]*) : ;;
+            *) [ $(($(date +%s) - _ts)) -gt 150 ] && { t "wifi: stale resume marker removed"; rm -f "$W/wifi.resuming"; break; } ;;
+        esac
+        usleep 250000; _i=$((_i + 1))
+    done
+}
+
+# 十六进制 → 原始字节（SSID / 密码）。用 %b 展开，别把用户数据当格式串。
+wifi_hex2str() {
+    printf '%b' "$(printf '%s' "$1" | sed 's/../\\x&/g')"
+}
+
+# 接口 up + supplicant 就绪（socket 和进程都要在）
+kobo_wifi_up() {
+    dev=$(kobo_wifi_if)
+    [ -d "/sys/class/net/$dev" ] || return 1
+    ifconfig "$dev" up 2>/dev/null || true
+    kobo_wpa_ensure >/dev/null 2>&1
+}
+
+# 触发一次扫描，等它真正扫完：
+#  - supplicant 打 CTRL-EVENT-SCAN-RESULTS 就以它为准；
+#  - 没打日志的固件，用“结果数量连续稳定 1.5 秒”判断。
+# 不能“看到第一个 BSS 就返回”：扫描按信道推进，先出来的是 5G，2.4G 还没扫到。
+kobo_wifi_scan_wait() { # $1 = 最多等几秒
+    dev=$(kobo_wifi_if)
+    command -v wpa_cli >/dev/null 2>&1 || return 1
+    _lm=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+    _k=0
+    while [ "$_k" -lt 3 ]; do
+        _o=$(wpa_cli -i "$dev" scan 2>&1)
+        case "$_o" in
+            *FAIL-BUSY*) sleep 1; _k=$((_k + 1)); continue ;;
+        esac
+        break
+    done
+    _i=0; _lim=$((${1:-12} * 4)); _last=-1; _stable=0; _n=0
+    while [ "$_i" -lt "$_lim" ]; do
+        _n=$(wpa_cli -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { c++ } END { print c + 0 }')
+        if tail -n +"$((_lm + 1))" /var/log/messages 2>/dev/null | grep -q 'CTRL-EVENT-SCAN-RESULTS'; then
+            t "wifi: scan complete (event) $_n BSS"
+            [ "${_n:-0}" -gt 0 ] && return 0
+        fi
+        if [ "${_n:-0}" -gt 0 ]; then
+            if [ "$_n" = "$_last" ]; then _stable=$((_stable + 1)); else _last=$_n; _stable=0; fi
+            if [ "$_stable" -ge 6 ]; then
+                t "wifi: scan settled at $_n BSS"
+                return 0
+            fi
+        fi
+        usleep 250000; _i=$((_i + 1))
+    done
+    if [ "${_n:-0}" -gt 0 ]; then
+        t "wifi: scan timeout with $_n BSS"
+        return 0
+    fi
+    t "wifi: scan still empty after ${1:-12}s (wpa_state=$(wpa_cli -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p'))"
+    return 1
+}
+
+# Scan nearby Wi-Fi APs and print TAB-separated lines for WifiActivity:
 #   saved(y|n) \t secured(y|n) \t bars(1..5) \t mgmt \t ssid
 kobo_wifi_scan() {
     dev=$(kobo_wifi_if)
     saved=$(kobo_wifi_saved)
-    if [ -S "/var/run/wpa_supplicant/$dev" ] && command -v wpa_cli >/dev/null 2>&1; then
-        wpa_cli -i "$dev" scan >/dev/null 2>&1 || true
-        sleep 2
+    wifi_wait_resume
+
+    _wpa=0
+    if command -v wpa_cli >/dev/null 2>&1 && [ -d "/sys/class/net/$dev" ]; then
+        if kobo_wifi_up; then
+            if kobo_wifi_scan_wait 10; then
+                _wpa=1
+            else
+                # 扫不到：没连网的时候做一次硬恢复（重启 supplicant / wext 回退）再扫；
+                # 已经连着网就不动它，免得把现有连接弄断。
+                if [ -z "$(kobo_wifi_ip)" ]; then
+                    type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
+                    kobo_wifi_scan_wait 15 && _wpa=1
+                else
+                    kobo_wifi_scan_wait 5 && _wpa=1
+                fi
+            fi
+        else
+            t "wifi: scan: supplicant not ready (iface=$([ -d /sys/class/net/$dev ] && echo yes || echo no) socket=$([ -S /var/run/wpa_supplicant/$dev ] && echo yes || echo no) pid=$(pidof wpa_supplicant 2>/dev/null) oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null))"
+        fi
+    fi
+
+    if [ "$_wpa" = 1 ]; then
+        _has24=$(wpa_cli -i "$dev" scan_results 2>/dev/null | awk -F'\t' 'NR > 1 && $2 + 0 > 0 && $2 + 0 < 2500 { f = 1 } END { print f + 0 }')
+        if [ "$_has24" = 0 ] && [ -z "$(kobo_wifi_ip)" ]; then
+            t "wifi: scan has no 2.4G and not connected, hard recover + rescan"
+            type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
+            kobo_wifi_scan_wait 12 || true
+        fi
         res=$(wpa_cli -i "$dev" scan_results 2>/dev/null | awk -F'\t' -v saved="$saved" '
             BEGIN {
                 n = split(saved, sv, "\n")
@@ -556,10 +671,7 @@ kobo_wifi_scan() {
             }
             NR > 1 && NF >= 5 && $5 != "" {
                 ssid = $5; sig = $3 + 0; flags = $4
-                if (!(ssid in best) || sig > best[ssid]) {
-                    best[ssid] = sig
-                    flg[ssid] = flags
-                }
+                if (!(ssid in best) || sig > best[ssid]) { best[ssid] = sig; flg[ssid] = flags }
             }
             END {
                 for (s in best) {
@@ -572,11 +684,9 @@ kobo_wifi_scan() {
                     printf "%s\t%s\t%d\t%s\t%s\n", sv_f, sec, bars, mgmt, s
                 }
             }' | sort -t"$(printf '\t')" -k3,3nr)
-        if [ -n "$res" ]; then
-            printf '%s\n' "$res"
-            return 0
-        fi
+        if [ -n "$res" ]; then printf '%s\n' "$res"; return 0; fi
     fi
+
     command -v iwlist >/dev/null 2>&1 || return 1
     iwlist "$dev" scan 2>/dev/null | awk -v saved="$saved" '
         BEGIN {
@@ -585,26 +695,16 @@ kobo_wifi_scan() {
         }
         function flush() {
             if (ssid != "") {
-                if (!(ssid in best) || qual > best[ssid]) {
-                    best[ssid] = qual
-                    bsec[ssid] = sec
-                    bmgmt[ssid] = mgmt
-                }
+                if (!(ssid in best) || qual > best[ssid]) { best[ssid] = qual; bsec[ssid] = sec; bmgmt[ssid] = mgmt }
             }
             ssid = ""; qual = 0; sec = "n"; mgmt = "NONE"
         }
         /Cell [0-9]+ - Address:/ { flush(); next }
-        /ESSID:"/ {
-            s = $0; sub(/.*ESSID:"/, "", s); sub(/".*/, "", s)
-            ssid = s; next
-        }
+        /ESSID:"/ { s = $0; sub(/.*ESSID:"/, "", s); sub(/".*/, "", s); ssid = s; next }
         /Encryption key:on/ { sec = "y"; if (mgmt == "NONE") mgmt = "WEP"; next }
         /WPA2|IEEE 802\.11i/ { sec = "y"; mgmt = "WPA2"; next }
         /WPA Version/ { sec = "y"; if (mgmt != "WPA2") mgmt = "WPA"; next }
-        /Quality=/ {
-            q = $0; sub(/.*Quality=/, "", q); sub(/\/.*/, "", q)
-            qual = q + 0; next
-        }
+        /Quality=/ { q = $0; sub(/.*Quality=/, "", q); sub(/\/.*/, "", q); qual = q + 0; next }
         END {
             flush()
             for (s in best) {
@@ -616,25 +716,87 @@ kobo_wifi_scan() {
         }' | sort -t"$(printf '\t')" -k3,3nr
 }
 
+# 等关联：输出 completed / auth / timeout；返回 0 / 2 / 1
+kobo_wifi_wait_assoc() { # $1 = 最多等几秒
+    dev=$(kobo_wifi_if); _i=0; _st=
+    while [ "$_i" -lt "${1:-20}" ]; do
+        _st=$(wpa_cli -i "$dev" status 2>/dev/null)
+        case "$_st" in
+            *"wpa_state=COMPLETED"*) echo completed; return 0 ;;
+        esac
+        sleep 1; _i=$((_i + 1))
+    done
+    if _msg=$(tail -n +"$((${WIFI_LOG_MARK:-0} + 1))" /var/log/messages 2>/dev/null | grep -i -m1 -E "pre-shared key|4-Way Handshake failed|wrong password|authentication with .* timed out") ; then
+        t "wifi: assoc failed: $_msg"
+        echo auth; return 2
+    fi
+    t "wifi: assoc timeout (wpa_state=$(printf '%s' "$_st" | sed -n 's/^wpa_state=//p'))"
+    echo timeout; return 1
+}
+
+# 切网后必须重新拿地址：旧租约属于上一个网络，不清掉新网络永远没有 IP
+kobo_wifi_dhcp() { # 输出 ok / noip
+    dev=$(kobo_wifi_if)
+    if [ -x /sbin/dhcpcd ]; then
+        /sbin/dhcpcd -k "$dev" >/dev/null 2>&1 || true
+        usleep 300000
+        /sbin/dhcpcd -t 20 -w "$dev" >/dev/null 2>&1 || true
+    else
+        killall -q -TERM udhcpc 2>/dev/null || true
+        usleep 300000
+        udhcpc -S -i "$dev" -s /etc/udhcpc.d/default.script -b -q >/dev/null 2>&1 || true
+    fi
+    _i=0
+    while [ "$_i" -lt 20 ]; do
+        if [ -n "$(kobo_wifi_ip)" ]; then
+            t "wifi: dhcp ip=$(kobo_wifi_ip)"
+            echo ok; return 0
+        fi
+        sleep 1; _i=$((_i + 1))
+    done
+    t "wifi: dhcp gave no address"
+    echo noip; return 1
+}
+
+# 在 list_networks 里按“解码后的 SSID”找网络 id：wpa_cli 会把中文 SSID 输出成 \xNN，直接比字符串会找不到
+kobo_wifi_find_network() { # $1 = ssid（原始字节）
+    dev=$(kobo_wifi_if)
+    command -v wpa_cli >/dev/null 2>&1 || return 1
+    wpa_cli -i "$dev" list_networks 2>/dev/null | tail -n +2 | while IFS="$(printf '\t')" read -r nid ssid rest; do
+        [ -n "$nid" ] || continue
+        case "$ssid" in *'\x'*) ssid=$(wifi_hex2str "$(printf '%s' "$ssid" | sed 's/\\x//g')") ;; esac
+        if [ "$ssid" = "$1" ]; then echo "$nid"; return 0; fi
+    done
+}
+
+wifi_route_ok() {
+    ip route 2>/dev/null | awk '$1 == "default" { f = 1 } END { exit !f }'
+}
+
 # Add & connect to a new Wi-Fi network (open if $2 empty, WPA-PSK if $2 non-empty).
 kobo_wifi_connect_new() { # $1 = ssid  $2 = psk (optional)
     dev=$(kobo_wifi_if)
     command -v wpa_cli >/dev/null 2>&1 || return 1
     kobo_wpa_ensure || return 1
-    nid=$(wpa_cli -i "$dev" list_networks 2>/dev/null | awk -F'\t' -v s="$1" 'NR > 1 && $2 == s { print $1; exit }')
+    nid=$(kobo_wifi_find_network "$1")
     if [ -z "$nid" ]; then
         nid=$(wpa_cli -i "$dev" add_network 2>/dev/null | tail -1 | tr -cd '0-9')
         [ -n "$nid" ] || return 1
-        wpa_cli -i "$dev" set_network "$nid" ssid "\"$1\"" >/dev/null 2>&1 || return 1
     fi
+    wpa_cli -i "$dev" set_network "$nid" ssid "\"$1\"" >/dev/null 2>&1 || return 1
+    # 隐藏网络也要能连：扫描不到 SSID 时 supplicant 需要主动探测
+    wpa_cli -i "$dev" set_network "$nid" scan_ssid 1 >/dev/null 2>&1 || true
     if [ -n "$2" ]; then
+        # 显式设 key_mgmt：以前这个网络可能被当成开放网络存过，只改 psk 会连不上
+        wpa_cli -i "$dev" set_network "$nid" key_mgmt WPA-PSK >/dev/null 2>&1 || return 1
         wpa_cli -i "$dev" set_network "$nid" psk "\"$2\"" >/dev/null 2>&1 || return 1
     else
         wpa_cli -i "$dev" set_network "$nid" key_mgmt NONE >/dev/null 2>&1 || return 1
+        wpa_cli -i "$dev" set_network "$nid" psk "" >/dev/null 2>&1 || true
     fi
     wpa_cli -i "$dev" enable_network "$nid" >/dev/null 2>&1 || return 1
     wpa_cli -i "$dev" select_network "$nid" >/dev/null 2>&1 || return 1
-    wpa_cli -i "$dev" save_config >/dev/null 2>&1 || true
+    wpa_cli -i "$dev" save_config >/dev/null 2>&1 || t "wifi: save_config failed (network kept in memory only)"
     return 0
 }
 

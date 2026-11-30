@@ -1486,7 +1486,12 @@ final class BlocksHome {
     }
 
     String version() {
-        try { return a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName; } catch (Throwable t) { return "?"; }
+        try {
+            String v = a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
+            if (v == null) return "?";
+            int i = v.indexOf('-');            // 1.1.6-kobo-multi -> 1.1.6（我的页只显示版本号）
+            return i > 0 ? v.substring(0, i) : v;
+        } catch (Throwable t) { return "?"; }
     }
 
     String buildDate() {

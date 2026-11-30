@@ -45,58 +45,62 @@ final class VeraDialog {
 
             LinearLayout box = new LinearLayout(a);
             box.setOrientation(LinearLayout.VERTICAL);
-            box.setPadding(dp(22), dp(18), dp(22), dp(16));
+            box.setPadding(dp(20), dp(14), dp(20), dp(12));
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.WHITE);
             bg.setStroke(2, Color.BLACK);
             bg.setCornerRadius(dp(4));
             box.setBackground(bg);
-            // 方块风格：对话框也是直角双线框 + 投影，选项是直角框，选中的黑底
             final boolean blk = Blocks.on(a);
             if (blk) {
                 box.setBackground(Blocks.frameDouble(a));
-                box.setPadding(dp(22), dp(18), dp(22) + Blocks.shade(a), dp(16) + Blocks.shade(a));
+                box.setPadding(dp(20), dp(14), dp(20) + Blocks.shade(a), dp(12) + Blocks.shade(a));
             }
 
+            // 标题栏固定在最上面：标题在左，「取消」这类关闭按钮在右，长列表滚动时不会跑掉
+            LinearLayout header = new LinearLayout(a);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            boolean hasHeader = (title != null && title.length() > 0) || negative != null;
             if (title != null && title.length() > 0) {
-                TextView t = Ui.text(a, title, 24, true);
-                t.setPadding(0, 0, 0, dp(6));
-                box.addView(t);
+                TextView t = Ui.text(a, title, 22, true);
+                t.setSingleLine(true);
+                t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                header.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            } else {
+                header.addView(new View(a), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             }
+            if (negative != null) {
+                TextView close = Ui.text(a, negative, 16, false);
+                close.setGravity(Gravity.CENTER);
+                close.setPadding(dp(14), dp(6), dp(6), dp(6));
+                close.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { d.dismiss(); if (negativeAction != null) negativeAction.run(); }
+                });
+                header.addView(close);
+            }
+            if (hasHeader) box.addView(header);
+
+            // 中间：说明 / 输入框 / 选项，超出高度只滚这一块
+            LinearLayout body = new LinearLayout(a);
+            body.setOrientation(LinearLayout.VERTICAL);
             if (message != null && message.length() > 0) {
-                TextView m = Ui.text(a, message, 16, false);
-                m.setTextColor(Blocks.on(a) ? Color.BLACK : Color.DKGRAY);   // 方块风格只用纯黑白
-                m.setPadding(0, dp(4), 0, dp(12));
-                // 长错误文案（如安装/更新失败堆栈）放入限高滚动容器，防止把底部「知道了」按钮挤出屏幕
-                if (message.length() > 140 || message.indexOf('\n') >= 0) {
-                    final int maxH = Math.max(dp(180), (int) (a.getResources().getDisplayMetrics().heightPixels * 0.50f));
-                    PageScrollView msv = new PageScrollView(a) {
-                        @Override protected void onMeasure(int ws, int hs) {
-                            int mode = MeasureSpec.getMode(hs);
-                            int sz = MeasureSpec.getSize(hs);
-                            int cap = (mode == MeasureSpec.UNSPECIFIED) ? maxH : Math.min(sz, maxH);
-                            super.onMeasure(ws, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
-                        }
-                    };
-                    msv.addView(m, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                    box.addView(msv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                } else {
-                    box.addView(m);
-                }
+                TextView m = Ui.text(a, message, 15, false);
+                m.setTextColor(blk ? Color.BLACK : Color.DKGRAY);
+                m.setPadding(0, dp(6), 0, dp(10));
+                body.addView(m);
             }
             if (extra != null) {
-                // 闪烁的光标会让墨水屏每 0.5 秒刷一小块：对话框里的输入框一律不显示光标
                 if (extra instanceof EditText) ((EditText) extra).setCursorVisible(false);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.bottomMargin = dp(12);
-                box.addView(extra, lp);
+                lp.bottomMargin = dp(10);
+                body.addView(extra, lp);
             }
             if (items != null) {
                 for (int i = 0; i < items.length; i++) {
                     final int at = i;
                     TextView b = Ui.text(a, items[i], 17, i == selected);
                     b.setGravity(Gravity.CENTER_VERTICAL);
-                    b.setPadding(dp(14), dp(13), dp(14), dp(13));
+                    b.setPadding(dp(14), dp(12), dp(14), dp(12));
                     b.setBackground(blk ? (i == selected ? Blocks.plainFilled(a) : Blocks.plain(a)) : Ui.frame(a, i == selected));
                     if (i == selected) b.setTextColor(Color.WHITE);
                     b.setOnClickListener(new View.OnClickListener() {
@@ -107,41 +111,42 @@ final class VeraDialog {
                     });
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     lp.topMargin = dp(5);
-                    box.addView(b, lp);
+                    body.addView(b, lp);
                 }
             }
+            final int maxBody = Math.max(dp(220), (int) (a.getResources().getDisplayMetrics().heightPixels * 0.62f));
+            PageScrollView sv = new PageScrollView(a) {
+                @Override protected void onMeasure(int ws, int hs) {
+                    int mode = MeasureSpec.getMode(hs);
+                    int sz = MeasureSpec.getSize(hs);
+                    int cap = (mode == MeasureSpec.UNSPECIFIED) ? maxBody : Math.min(sz, maxBody);
+                    super.onMeasure(ws, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
+                }
+            };
+            sv.setBackgroundColor(Color.TRANSPARENT);
+            sv.addView(body, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            if (negative != null || positive != null) {
+            // 底部固定：只放确认按钮（「取消」已经在标题那一行了）
+            if (positive != null) {
                 LinearLayout row = new LinearLayout(a);
                 row.setGravity(Gravity.END);
-                row.setPadding(0, dp(14), 0, 0);
-                if (negative != null) {
-                    View b = Ui.button(a, negative, 16, false, new View.OnClickListener() {
-                        @Override public void onClick(View v) { d.dismiss(); if (negativeAction != null) negativeAction.run(); }
-                    });
-                    if (blk) b.setBackground(Blocks.plain(a));
-                    row.addView(b);
-                }
-                if (positive != null) {
-                    View b = Ui.button(a, positive, 16, true, new View.OnClickListener() {
-                        @Override public void onClick(View v) { d.dismiss(); if (positiveAction != null) positiveAction.run(); }
-                    });
-                    if (blk) b.setBackground(Blocks.plainFilled(a));
-                    row.addView(b);
-                }
+                row.setPadding(0, dp(12), 0, 0);
+                View b = Ui.button(a, positive, 16, true, new View.OnClickListener() {
+                    @Override public void onClick(View v) { d.dismiss(); if (positiveAction != null) positiveAction.run(); }
+                });
+                if (blk) b.setBackground(Blocks.plainFilled(a));
+                row.addView(b);
                 box.addView(row);
             }
 
-            PageScrollView sv = new PageScrollView(a);
-            sv.setBackgroundColor(Color.TRANSPARENT);
-            sv.addView(box, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            d.setContentView(sv);
+            d.setContentView(box);
             d.show();
             Window w = d.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setWindowAnimations(0);
-                w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // 墨水屏不压暗背景，黑框已经够清楚
+                w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                 int width = (int) (a.getResources().getDisplayMetrics().widthPixels * 0.86);
                 w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
                 w.setGravity(Gravity.CENTER);

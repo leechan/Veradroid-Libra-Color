@@ -136,15 +136,21 @@ final class VeraDialog {
                 box.addView(row);
             }
 
-            d.setContentView(box);
-            Ui.scrim(a, d);          // 先铺遮罩再显示弹窗，少闪一帧
+            // 遮罩和弹窗在同一个窗口里：窗口一关遮罩必然一起消失，不会残留
+            FrameLayout root = new FrameLayout(a);
+            View scrim = new View(a);
+            scrim.setBackgroundColor(0x40000000);
+            scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
+            root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            root.addView(box, new FrameLayout.LayoutParams(boxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+            d.setContentView(root);
             d.show();
             Window w = d.getWindow();
             if (w != null) {
                 w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // 主题 dim 在这套墨水屏合成链上会盖住内容
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setWindowAnimations(0);
-                w.setLayout(boxW, ViewGroup.LayoutParams.WRAP_CONTENT);
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
                 w.setGravity(Gravity.CENTER);
             }
             Ui.pageKeys(d, sv);

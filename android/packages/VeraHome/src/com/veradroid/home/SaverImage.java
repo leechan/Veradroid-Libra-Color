@@ -58,6 +58,8 @@ final class SaverImage {
         String why = SaverFormat.unsupportedReason(kind, f.getName());
         if (why != null) return why;
         if (!SaverFormat.androidDecodes(kind)) return "这种格式用不了：请转成 JPG 或 PNG";
+        // 彩屏不转缓存、休眠时直接画原图：fbink 画不了的格式（Android 能解但 fbink 不能）就明确拒绝
+        if (colorPanel() && !fbinkNative(kind)) return "彩屏直接用原图显示，这种格式画不出来：请转成 JPG 或 PNG";
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
         try { BitmapFactory.decodeFile(f.getPath(), o); } catch (Throwable t) { o.outWidth = -1; }
@@ -74,6 +76,31 @@ final class SaverImage {
                 byte[] b = new byte[k]; r.seek(len - k); r.readFully(b); return b;
             } finally { r.close(); }
         } catch (Exception e) { return null; }
+    }
+
+    /** 这块屏是不是彩色（Kaleido）：宿主在 /dev/kfb/color 写 0/1（container.sh 的 FB_COLOR）。 */
+    static boolean colorPanel() {
+        try {
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/dev/kfb/color"));
+            try {
+                String s = r.readLine();
+                return s != null && "1".equals(s.trim());
+            } finally { r.close(); }
+        } catch (Throwable t) {
+            // 宿主还是旧版、没有 color 文件时按机型名兜底（/dev/kfb/model = libracolour / libra2）
+            try {
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/dev/kfb/model"));
+                try {
+                    String s = r.readLine();
+                    return s != null && s.toLowerCase(java.util.Locale.ROOT).contains("colour");
+                } finally { r.close(); }
+            } catch (Throwable ignored) { return false; }
+        }
+    }
+
+    /** fbink 自己能画的格式（彩屏不转换、直接画原图）。 */
+    private static boolean fbinkNative(String kind) {
+        return "png".equals(kind) || "jpeg".equals(kind) || "gif".equals(kind) || "bmp".equals(kind);
     }
 
     static File cacheFile(String key) { return SaverFormat.cacheFile(CACHE, key); }
@@ -95,6 +122,8 @@ final class SaverImage {
     static synchronized String convert(String key, File src, int pw, int ph) {   // 一次一张（导入和页面的转换线程可能同时来）
         String why = check(src);
         if (why != null) return why;
+        // 彩屏：不生成任何转换图，休眠时直接画原图（颜色最准，也没有灰度缓存这一层）
+        if (colorPanel()) return null;
         if (cacheValid(key, src)) return null;
         String kind = SaverFormat.sniff(src);
         Bitmap b = null;
@@ -150,10 +179,19 @@ final class SaverImage {
         } catch (OutOfMemoryError e) {
             return "分辨率太高，内存不够转换：请缩小一些再放进来";
         } catch (Throwable e) {
+            noteError(key + ": " + e);
             return "转换失败：" + e.getMessage();
         } finally {
             if (b != null) b.recycle();
         }
+    }
+
+    /** 把转换异常写到 /dev/kfb/ctl/saver-error，宿主 saver list 时记进 veradroid.log（页面上的原因会被截短）。 */
+    private static void noteError(String s) {
+        try {
+            FileWriter w = new FileWriter("/dev/kfb/ctl/saver-error");
+            try { w.write(s + "\n"); } finally { w.close(); }
+        } catch (Throwable ignored) { }
     }
 
     /** EXIF 方向 1–8 转正（返回新图时旧图已回收）。 */
@@ -186,16 +224,25 @@ final class SaverImage {
     }
 
     /** 删掉原图已经不在了的转换图（keys = 现在两个文件夹里的全部 "sd/名字"、"vd/名字"）。宿主没导出 veradroid/screensaver 时
-     *  （宿主太旧、4 秒没回）不知道那边有哪些图，vd- 的不删（withVd = false）。 */
+     *  （宿主太旧、4 秒没回）不知道那边有哪些图，vd- 的不删（withVd = false）。
+     *  彩屏完全不生成缓存：这里把历史遗留的灰度缓存全部清掉。 */
     static void prune(Set<String> keys, boolean withVd) {
         File[] l = new File(CACHE).listFiles();
         if (l == null) return;
+        boolean color = colorPanel();
         for (File f : l) {
             String n = f.getName();
-            String base = n.endsWith(".png.src") ? n.substring(0, n.length() - 4) : n.endsWith(".png.tmp") ? null : n;
-            if (base == null || !base.endsWith(".png") || base.length() < 8) { if (n.endsWith(".tmp")) f.delete(); continue; }
-            String k = base.substring(0, 2) + "/" + base.substring(3, base.length() - 4);
-            if ((base.startsWith("sd-") || (withVd && base.startsWith("vd-"))) && !keys.contains(k)) f.delete();
+            if (n.endsWith(".tmp")) { f.delete(); continue; }
+            if (n.endsWith(".src") || !n.endsWith(".png")) continue;
+            String base = n.substring(0, n.length() - 4);
+            if (!(base.startsWith("sd-") || base.startsWith("vd-"))) continue;
+            String k = base.substring(0, 2) + "/" + base.substring(3);
+            boolean orphan = (base.startsWith("sd-") || withVd) && !keys.contains(k);
+            if (color || orphan) { f.delete(); new File(f.getPath() + ".src").delete(); }
+        }
+        for (File f : l) {   // .src 没有对应 .png 的也清掉
+            if (!f.getName().endsWith(".src")) continue;
+            if (!new File(f.getPath().substring(0, f.getPath().length() - 4)).isFile()) f.delete();
         }
     }
 }

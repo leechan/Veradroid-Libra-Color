@@ -96,7 +96,9 @@ wifi_net_ok() {
     [ -n "$(kobo_wifi_ip)" ] || return 1
     gw=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
     [ -n "$gw" ] || return 1
-    ping -c 1 -W 2 "$gw" >/dev/null 2>&1
+    ping -c 1 -W 2 "$gw" >/dev/null 2>&1 && return 0
+    # 有的路由器不回 ICMP：网关在 ARP 表里解析到 MAC 也说明二层是通的
+    awk -v g="$gw" '$1 == g && $4 != "00:00:00:00:00:00" { f = 1 } END { exit !f }' /proc/net/arp 2>/dev/null
 }
 
 wifi_resume() {
@@ -156,12 +158,18 @@ wifi_resume_body() {
         type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
     fi
     if ! wifi_net_ok; then
-        # 射频卡住（有接口、扫不到/连不上）先做一次不断电模块的射频循环
-        t "wifi: still no network after wake, radio cycle"
-        type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
-        kobo_wifi_set 1
+        # 还没网：先选一个“当前可见的已保存网络”（不是死等上次那个）
+        t "wifi: still no network after wake, autoconnect to a visible saved network"
+        type wifi_autoconnect >/dev/null 2>&1 && wifi_autoconnect
         i=0
         while [ $i -lt 15 ]; do wifi_net_ok && break; sleep 1; i=$((i + 1)); done
+        hostnet_write 2>/dev/null || true
+        type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
+    fi
+    if ! wifi_net_ok; then
+        t "wifi: still no network, radio cycle + autoconnect"
+        type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
+        type wifi_autoconnect >/dev/null 2>&1 && wifi_autoconnect
         hostnet_write 2>/dev/null || true
         type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
     fi
@@ -225,9 +233,13 @@ wifi_boot_ensure() {
     fi
     kobo_wifi_set 1
     if [ -z "$(kobo_wifi_ip)" ]; then
-        t "wifi: boot ensure: no address, radio cycle + retry"
+        t "wifi: boot ensure: no address, autoconnect"
+        type wifi_autoconnect >/dev/null 2>&1 && wifi_autoconnect
+    fi
+    if [ -z "$(kobo_wifi_ip)" ]; then
+        t "wifi: boot ensure: still no address, radio cycle + autoconnect"
         type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
-        kobo_wifi_set 1
+        type wifi_autoconnect >/dev/null 2>&1 && wifi_autoconnect
     fi
     hostnet_write 2>/dev/null || true
     type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true

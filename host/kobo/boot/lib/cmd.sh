@@ -38,8 +38,11 @@ wifi_list() {
     kobo_wifi_up >/dev/null 2>&1 || true
     _tp="$X/ctl/wifi.list.tmp.$(_subpid)"
     cur=$(kobo_wifi_current)
+    cur_hex=
+    [ -n "$cur" ] && cur_hex=$(printf '%s' "$cur" | od -An -v -tx1 | tr -d ' \n')
     kobo_wifi_saved | while IFS= read -r n; do
-        if [ -n "$cur" ] && [ "$n" = "$cur" ]; then printf '*%s\n' "$n"; else printf ' %s\n' "$n"; fi
+        n_hex=$(kobo_ssid_hex "$n")
+        if [ -n "$cur_hex" ] && [ "$n_hex" = "$cur_hex" ]; then printf '*%s\n' "$n"; else printf ' %s\n' "$n"; fi
     done > "$_tp"
     chmod 644 "$_tp" 2>/dev/null
     mv -f "$_tp" "$X/ctl/wifi.list"
@@ -63,6 +66,9 @@ wifi_scan() {
         mv -f "$_tp" "$X/ctl/wifi.scan"
         return 1
     fi
+    printf 'state=scanning\ncount=0\ntime=%s\n' "$(date +%s)" > "$_mp"
+    chmod 644 "$_mp" 2>/dev/null
+    mv -f "$_mp" "$X/ctl/wifi.scan.meta"
     if kobo_wifi_scan > "$_tp" 2>/dev/null; then _st=ok; else _st=noap; fi
     _n=$(awk 'NF { c++ } END { print c + 0 }' "$_tp" 2>/dev/null)
     if [ "${_n:-0}" -gt 0 ]; then _st=ok
@@ -79,11 +85,25 @@ wifi_scan() {
 
 wifi_connect_finish() { # $1 = essid hex, $2 = error（空 = 成功）
     if [ -z "$2" ]; then
+        # 有 IP 不等于有网：网关都通不了时不能报“已连接”，否则界面显示连上、实际打不开
+        if type wifi_net_ok >/dev/null 2>&1 && ! wifi_net_ok; then
+            t "wifi: $1 has an address but the gateway is unreachable, renewing once"
+            kobo_wifi_dhcp >/dev/null 2>&1 || true
+        fi
+        if type wifi_net_ok >/dev/null 2>&1 && ! wifi_net_ok; then
+            t "wifi: connect done err=nogw (address $(kobo_wifi_ip), no gateway)"
+            wifi_result ok=0 "error=nogw" "essid=$1"
+            wifi_state_write state=offline "err=nogw"
+            wifi_list; status_write; wifi_unlock
+            return 0
+        fi
         hostnet_write 2>/dev/null || true
         type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
         wifi_result ok=1 "essid=$1"
+        wifi_state_write state=online ssid="$(kobo_wifi_current)" ip="$(kobo_wifi_ip)"
     else
         wifi_result ok=0 "error=$2" "essid=$1"
+        wifi_state_write state=offline "err=$2"
     fi
     t "wifi: connect done err=${2:-ok} after $(( $(date +%s) - ${WIFI_CONNECT_T0:-$(date +%s)} ))s"
     wifi_list; status_write
@@ -145,7 +165,7 @@ wifi_connect() {
         kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || { wifi_connect_finish "$hex" create; return 0; }
     fi
     WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
-    r=$(kobo_wifi_wait_assoc 20)
+    r=$(kobo_wifi_wait_assoc 8)
     t "wifi: connect $want assoc=$r"
 
     if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
@@ -161,7 +181,7 @@ wifi_connect() {
         else kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || true
         fi
         WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
-        r=$(kobo_wifi_wait_assoc 15)
+        r=$(kobo_wifi_wait_assoc 6)
         t "wifi: connect $want retry assoc=$r"
     fi
     if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
@@ -183,8 +203,8 @@ wifi_connect() {
         wifi_connect_finish "$hex" noip; return 0
     fi
     if ! wifi_route_ok; then
-        t "wifi: no default route after DHCP, renewing once"
-        kobo_wifi_dhcp >/dev/null 2>&1 || true
+        # 只等 DHCP 客户端把路由装好，不再整轮重来（重来会再动一次 dhcpcd，曾经卡住好几分钟）
+        _i=0; while [ "$_i" -lt 6 ] && ! wifi_route_ok; do sleep 1; _i=$((_i + 1)); done
     fi
     if ! wifi_route_ok; then
         type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: no default route"
@@ -346,6 +366,8 @@ cmd_listen() {
             esac ;;
         wifilist) ( wifi_list ) & ;;
         wifiscan) ( wifi_scan ) & ;;
+        wifiopen) ( wifi_prepare_scan; wifi_scan; [ -z "$(kobo_wifi_ip)" ] && wifi_autoconnect ) </dev/null >>"$LOG" 2>&1 & ;;
+        wififorget) ( wifi_forget "$a" ) </dev/null >>"$LOG" 2>&1 & ;;
         wificonnect) ( wifi_connect "$a" ) & ;;
         dns)
             case "$a" in

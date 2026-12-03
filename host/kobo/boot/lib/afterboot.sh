@@ -212,7 +212,7 @@ after_boot() {
         slim_after_boot
         # 动画全关 + 关掉“始终允许扫描 Wi-Fi”：墨水屏上每一帧动画都是一次刷新和一次 CPU 唤醒，
         # 以前只在 512 MB 机型做（lowmem），1 GB 的 Libra Colour 上动画一直是开着的。
-        adb_sh 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global wifi_scan_always_enabled 0; settings put global captive_portal_detection_enabled 0' >/dev/null 2>&1
+        adb_sh 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global wifi_scan_always_enabled 0; settings put global captive_portal_detection_enabled 0; settings put global wifi_wakeup_enabled 0; settings put global wifi_networks_available_notification_on 0; settings put global network_recommendations_enabled 0' >/dev/null 2>&1
         # 用不到的后台应用：打印 / 引导 / 日历 / 相机 / 图库 / 备份 / 系统屏保，全部关掉（省内存也少后台唤醒）
         extra_dis=
         for p in com.android.printspooler com.android.managedprovisioning com.android.companiondevicesupport \
@@ -255,6 +255,13 @@ RDME
     # /sdcard/VeraDroid（壁纸图库、自定义图标）也是 VeraHome 建的 0700 目录，同样要跟着换属主：rc089 矩阵 kt6-5192 上重装后
     # VeraHome 从 10006 变成 10001，这个目录还属于 10006，网页传壁纸报“空间不够：剩余 0 MB”、VeraDroid/icons 里的图标不生效。
     case "$hu" in ''|*[!0-9]*) ;; *) for hd in .vdhome VeraDroid; do [ -d $SYS/data/media/0/$hd ] && chown -R "$hu" $SYS/data/media/0/$hd 2>/dev/null; done ;; esac
+    # 屏保目录：宿主的 saver 迁移可能以 root 建过它（0755），桌面写 .vd-cache 会 Permission denied，
+    # 表现为设置页里每张图都“用不了 / 转换失败”。交给当前 VeraHome 并放开写权限。
+    sd=$SYS/data/media/0/Screensaver
+    mkdir -p "$sd" 2>/dev/null
+    case "$hu" in ''|*[!0-9]*) ;; *) chown "$hu" "$sd" 2>/dev/null ;; esac
+    chmod 777 "$sd" 2>/dev/null
+    [ -d "$sd/.vd-cache" ] && { case "$hu" in ''|*[!0-9]*) ;; *) chown -R "$hu" "$sd/.vd-cache" 2>/dev/null ;; esac; chmod 777 "$sd/.vd-cache" 2>/dev/null; }
     # 网页「字体」上传要写 /data/media/0/Fonts：以前这个目录是 root:root 0755，
     # 桌面应用（普通 uid）写不进去，网页会报 Permission denied。开机时交给当前 VeraHome。
     mkdir -p "$VD/fonts" 2>/dev/null
@@ -376,18 +383,24 @@ RDME
     fi
     [ -n "$AB_ONCE" ] && [ -n "$ABV" ] && echo "$ABV" > $ABM
     ( sleep 90; home_aot ) </dev/null >>$LOG 2>&1 &
-    ( sleep 5; weread_boot_prefetch ) </dev/null >>$LOG 2>&1 &
+    ( sleep 30; weread_boot_prefetch ) </dev/null >>$LOG 2>&1 &
     # 可选 DNS：settings.conf 里的 DNS_MODE 在开机后重新应用到 netd（DHCP 会把它改回自动）
     dns_apply
     # 12 / 24 小时制跟 Kindle（tz.sh；值没变就不写）
     type time_format_apply >/dev/null 2>&1 && time_format_apply
     type tz_sync_live >/dev/null 2>&1 && tz_sync_live       # 开机前按偏移猜的时区，后台已经查到准确名字时换掉
+    type saver_seed_defaults >/dev/null 2>&1 && saver_seed_defaults     # 随包默认屏保图（升级时补到 screensaver/）
+    type saver_migrate_rotate >/dev/null 2>&1 && saver_migrate_rotate   # 屏保默认改成随机（只迁一次）
+    # 上一次开机里的 ANR 现场（/data/anr/）抄到 logs/：新版看门狗会自己抄，这里补第一次升级前的旧现场
+    type anr_collect >/dev/null 2>&1 && anr_collect 2>/dev/null || true
 }
 
 # Warm Linux page cache for WeRead's compact odex and core native libs after boot
 # (only when MemAvailable >= 180 MB; low priority so UI stays responsive).
 weread_boot_prefetch() {
     [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ] && return 0
+    # 用户已经在微信读书里：不要在这时读 29 MB odex/数据库抢 eMMC，等它自然变热
+    case "$(cat "$X/fg" 2>/dev/null)" in com.tencent.weread*) return 0 ;; esac
     avail=$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
     [ "${avail:-0}" -ge 180 ] || return 0
     renice -n 19 -p $$ >/dev/null 2>&1 || true
@@ -407,6 +420,9 @@ weread_boot_prefetch() {
         bytes=$((bytes + sz))
     fi
     # 书架/书的元数据都在 WeRead 自己的数据库里：先把库文件头部和索引页预热，几百本书的书架第一次打开会快很多
+    # （读数据库前再看一次前台：用户已经进微信读书就立刻停，别和排版/分词抢 eMMC —— 刚开机就打开书时，
+    #  29 MB 的预读会和 :seg 抢 IO，是那次连续 ANR 的现场之一）
+    case "$(cat "$X/fg" 2>/dev/null)" in com.tencent.weread*) return 0 ;; esac
     for f in "$SYS"/data/data/com.tencent.weread.eink/databases/*.db \
              "$SYS"/data/data/com.tencent.weread.eink/databases/*/*.db; do
         [ -f "$f" ] || continue

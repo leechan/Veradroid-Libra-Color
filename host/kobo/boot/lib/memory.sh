@@ -40,7 +40,16 @@ heap_fix() {
     _prop ro.config.low_ram true
     _prop ro.config.max_starting_bg "${MAX_STARTING_BG:-2}"
     _prop ro.sys.fw.bg_apps_limit "${PROC_LIMIT:-2}"
+    # 慢 CPU 机型：把 ANR 判定时间放大（默认 2 倍）。微信读书排版/分词偶尔超过 5 秒只是“慢”，
+    # 不是真死；以前会被判 ANR 直接杀掉再重启，看起来就是“卡死后回到首页”。
+    _prop ro.hw_timeout_multiplier "${HW_TIMEOUT_MULTIPLIER:-3}"
     _prop persist.sys.strictmode.disable true
+    # 省电 / 省 IO 的 AOSP 开关（都不改界面和功能）：
+    _prop ro.config.nocheckin 1                 # 不跑 checkin 上报
+    _prop debug.sf.nobootanimation 1            # 开机动画由宿主 splash 负责，省掉 SF 的动画
+    _prop ro.logd.size 256K                     # 限制内核 logd 环形缓冲（减少常驻内存与写入）
+    _prop ro.logd.size.stats 256K
+    _prop persist.sys.disable_rescue true       # 关掉 rescue party 的反复重启/清数据保护
     _prop ro.product.model "VeraDroid on ${MODEL_NAME:-Kobo}"
     _prop ro.product.board "${MODEL_ID:-libra2}"
     _prop ro.config.low_ram "${ANDROID_LOW_RAM:-true}"
@@ -58,6 +67,24 @@ zram_on() {
     [ "$ZRAM_MB" -gt "$zm" ] && ZRAM_MB=$zm
     if ! grep -q '^/dev/zram0 ' /proc/swaps; then
         [ "$(cat "$Z/disksize" 2>/dev/null)" != 0 ] && echo 1 > "$Z/reset" 2>/dev/null || true
+        # 压缩算法：优先 lz4（同样压缩率下 CPU 明显更低），只在内核列出的算法里选
+        if [ -w "$Z/comp_algorithm" ]; then
+            _ca=$(cat "$Z/comp_algorithm" 2>/dev/null)
+            case "$_ca" in
+                *\[lz4\]*) ;;
+                *lz4*) echo lz4 > "$Z/comp_algorithm" 2>/dev/null && t "zram: comp_algorithm=lz4 (was $_ca)" ;;
+            esac
+        fi
+        # 请求队列数与预读：eMMC / loop 都调小，减少排队与多余 IO
+        for _b in /sys/block/mmcblk[0-9] /sys/block/loop[0-9]*; do
+            [ -d "$_b/queue" ] || continue
+            [ -w "$_b/queue/iostats" ] && echo 0 > "$_b/queue/iostats" 2>/dev/null
+            [ -w "$_b/queue/rotational" ] && [ "$(cat "$_b/queue/rotational" 2>/dev/null)" != 0 ] && echo 0 > "$_b/queue/rotational" 2>/dev/null
+            [ -w "$_b/queue/add_random" ] && echo 0 > "$_b/queue/add_random" 2>/dev/null
+            case "$_b" in
+                */loop*) [ -w "$_b/queue/scheduler" ] && grep -qw none "$_b/queue/scheduler" 2>/dev/null && echo none > "$_b/queue/scheduler" 2>/dev/null ;;
+            esac
+        done
         mksw=mkswap
         [ -x "$VD/bin/vdmkswap" ] && mksw="$VD/bin/vdmkswap"
         if echo $((ZRAM_MB * 1048576)) > "$Z/disksize" && "$mksw" /dev/zram0 >/dev/null 2>&1 && { swapon -p 100 /dev/zram0 2>/dev/null || swapon /dev/zram0 2>/dev/null; }; then
@@ -141,7 +168,8 @@ readahead_restore() {
     rm -f "$W/readahead.saved"
 }
 
-TUNE_VM="vfs_cache_pressure:VM_VFS_CACHE_PRESSURE min_free_kbytes:VM_MIN_FREE_KB"
+TUNE_VM="vfs_cache_pressure:VM_VFS_CACHE_PRESSURE min_free_kbytes:VM_MIN_FREE_KB dirty_background_ratio:VM_DIRTY_BG dirty_ratio:VM_DIRTY_RATIO dirty_writeback_centisecs:VM_DIRTY_WB dirty_expire_centisecs:VM_DIRTY_EXPIRE \
+watermark_scale_factor:VM_WATERMARK stat_interval:VM_STAT_INTERVAL"
 tune_apply() {
     t "profile: kobo ${MODEL_ID:-?} (${MODEL_NAME:-Kobo}, $(uname -r), fw $(kobo_firmware), MemTotal $(awk '/^MemTotal:/{print $2}' /proc/meminfo) kB)"
     for kv in $TUNE_VM; do
@@ -152,6 +180,13 @@ tune_apply() {
         [ "$k" = min_free_kbytes ] && [ "$(cat "$f")" -ge "$v" ] 2>/dev/null && [ ! -f "$W/vm.$k.state" ] && continue
         [ -f "$W/vm.$k.state" ] || cat "$f" > "$W/vm.$k.state"
         echo "$v" > "$f" 2>/dev/null && t "vm: $k=$v (was $(cat "$W/vm.$k.state"))"
+    done
+    # inotify：桌面用 FileObserver 监听 ctl 目录（wifi / 状态 / 日志），默认 watches 太小会静默失败。
+    for _kv in max_user_watches:32768 max_user_instances:256 max_queued_events:32768; do
+        _k=${_kv%%:*}; _v=${_kv#*:}; _f=/proc/sys/fs/inotify/$_k
+        [ -w "$_f" ] || continue
+        [ -f "$W/ino.$_k.state" ] || cat "$_f" > "$W/ino.$_k.state" 2>/dev/null
+        echo "$_v" > "$_f" 2>/dev/null && t "inotify: $_k=$_v"
     done
     f=$R/system/build.prop
     case "${LCD_DENSITY:-300}" in
@@ -177,6 +212,8 @@ tune_apply() {
         [ -w "$ig/io_is_busy" ] && echo "${CPUFREQ_IO_IS_BUSY:-1}" > "$ig/io_is_busy" 2>/dev/null || true
         [ -w "$ig/min_sample_time" ] && echo "${CPUFREQ_MIN_SAMPLE_MS:-20000}" > "$ig/min_sample_time" 2>/dev/null || true
         [ -w "$ig/above_hispeed_delay" ] && echo "${CPUFREQ_ABOVE_HISPEED_MS:-20000}" > "$ig/above_hispeed_delay" 2>/dev/null || true
+        [ -n "${CPUFREQ_TIMER_RATE:-}" ] && [ -w "$ig/timer_rate" ] && echo "$CPUFREQ_TIMER_RATE" > "$ig/timer_rate" 2>/dev/null || true
+        [ -n "${CPUFREQ_TIMER_SLACK:-}" ] && [ -w "$ig/timer_slack" ] && echo "$CPUFREQ_TIMER_SLACK" > "$ig/timer_slack" 2>/dev/null || true
         t "cpufreq: interactive tuned (hispeed=${CPUFREQ_HISPEED_LOAD:-75} target_loads=${CPUFREQ_TARGET_LOADS:-auto} io_is_busy=${CPUFREQ_IO_IS_BUSY:-1})"
     fi
     # Switch the eMMC scheduler to the model's preference (deadline on both
@@ -207,6 +244,11 @@ tune_restore() {
         done < "$W/cpufreq.interactive.state"
         rm -f "$W/cpufreq.interactive.state"
     fi
+    for _k in max_user_watches max_user_instances max_queued_events; do
+        [ -f "$W/ino.$_k.state" ] || continue
+        cat "$W/ino.$_k.state" > "/proc/sys/fs/inotify/$_k" 2>/dev/null || true
+        rm -f "$W/ino.$_k.state"
+    done
     if [ -f "$W/iosched.state" ] && [ -w /sys/block/mmcblk0/queue/scheduler ]; then
         cat "$W/iosched.state" > /sys/block/mmcblk0/queue/scheduler 2>/dev/null || true
         rm -f "$W/iosched.state"

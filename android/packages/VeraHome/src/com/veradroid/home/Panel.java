@@ -312,7 +312,10 @@ final class Panel {
             g.setColor(on ? Color.BLACK : Color.WHITE);
             g.setStroke(2, Color.BLACK);
             disc.setBackground(g);
+            // 明确指定图标颜色，不只看 inverted：状态切换后偶发和底色同色，看起来像“图标不见了”
             icon.setInverted(on);
+            icon.setColor(on ? Color.WHITE : Color.BLACK);
+            icon.invalidate();
         }
 
         void set(boolean v) { if (v != on) { on = v; paint(); } }

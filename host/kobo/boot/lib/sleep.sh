@@ -4,6 +4,8 @@
 # VeraHome "sleep" command, and optional idle timeout ($SLEEP_TIMEOUT).
 
 saver_resolve_img() {
+    # 彩屏（Kaleido）不做任何转换：休眠时直接画原图，颜色最准。灰屏才用 .vd-cache 里的灰度转换图。
+    if [ "${FB_COLOR:-0}" = 1 ]; then echo "$1"; return 0; fi
     case "$1" in
         "$SYS/data/media/0/Screensaver/"*)
             c="$SYS/data/media/0/Screensaver/.vd-cache/sd-${1##*/}.png"
@@ -21,7 +23,8 @@ screensaver_show() {
     smode=; sone=
     type saver_choice >/dev/null 2>&1 && saver_choice
     if [ "$smode" = default ]; then
-        [ -f "$VD/boot/screensaver-default.png" ] && echo "$VD/boot/screensaver-default.png" >> "$list"
+        # 「默认屏保」= 随包的三张默认图，每次随机一张
+        type saver_default_list >/dev/null 2>&1 && saver_default_list >> "$list"
     elif [ "$smode" = one ] && [ -n "$sone" ]; then
         echo "$sone" >> "$list"
     elif [ "$smode" = kindle ]; then
@@ -68,10 +71,10 @@ screensaver_show() {
             break
         done
     fi
-    if [ "${n:-0}" -eq 0 ] && [ -f "$VD/boot/screensaver-default.png" ]; then
-        echo "$VD/boot/screensaver-default.png" >> "$list"
-        n=1
-        t "screensaver: using bundled default image"
+    if [ "${n:-0}" -eq 0 ] && type saver_default_list >/dev/null 2>&1; then
+        saver_default_list >> "$list"
+        n=$(wc -l < "$list" 2>/dev/null | tr -d ' ')
+        [ "${n:-0}" -gt 0 ] && t "screensaver: using bundled default images"
     fi
     fb_img="$VD/bin/fbink-img"
     [ -x "$fb_img" ] || fb_img="$FBINK"
@@ -94,8 +97,9 @@ screensaver_show() {
                 return 0
             fi
             t "screensaver: fbink failed for $draw_img"
-            if [ -f "$VD/boot/screensaver-default.png" ] \
-               && "$fb_img" -q -c -f -i "$VD/boot/screensaver-default.png" -g w=-2,h=-2,halign=CENTER,valign=CENTER,dither >/dev/null 2>&1; then
+            dflt=$(type saver_default_list >/dev/null 2>&1 && saver_default_list | head -1)
+            if [ -n "$dflt" ] \
+               && "$fb_img" -q -c -f -i "$dflt" -g w=-2,h=-2,halign=CENTER,valign=CENTER,dither >/dev/null 2>&1; then
                 t "screensaver: fallback bundled default"
                 return 0
             fi

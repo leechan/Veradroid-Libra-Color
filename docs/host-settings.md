@@ -38,12 +38,12 @@
 
 | 键 | 取值（默认） | 作用 |
 |---|---|---|
-| `G_EDGE_THIRDS` | `0` \| `1`（`0`） | `1`：从底边条（120 px，随 `G_EDGE_SENS`）往上划时，按起手位置在逻辑宽度的左 / 中 / 右三分之一分别做 `G_EB_L` / `G_EB_M` / `G_EB_R`；上划后手指停住（30 px 内，按 1272 px 宽折算）`G_EB_HOLD_MS` 毫秒做 `G_EB_HOLD`。`0`：整条底边都是返回（原来的做法） |
+| `G_EDGE_THIRDS` | `0` \| `1`（`0`；Kobo 上默认 `1`） | `1`：从底边条（120 px，随 `G_EDGE_SENS`）往上划时，按起手位置在逻辑宽度的左 / 中 / 右三分之一分别做 `G_EB_L` / `G_EB_M` / `G_EB_R`；上划后手指停住（30 px 内，按 1272 px 宽折算）`G_EB_HOLD_MS` 毫秒做 `G_EB_HOLD`。`0`：整条底边都是同一个动作（老机型返回；Kobo 上因为 `G_EDGE_HOME=1` 是回桌面） |
 | `G_EB_L` / `G_EB_M` / `G_EB_R` | 第 2 节的动作名（`appopt` / `home` / `back`） | `back` 由 veradroid-input 直接发返回键（和原来的底边返回一样快），其余交给 `action.sh eb <动作>`。`none` 且 `G_EB_HOLD=none` 时这一段不算手势，触摸照常给 Android |
 | `G_EB_HOLD` | 动作名（`switch`） | 上划后停住：默认切换应用（VeraHome 的切换器 = 最近任务）。`none` = 不等停住，划够距离马上做（和原来的底边返回同样的时机）；有停住动作时三段的动作在松手时才做 |
 | `G_EB_HOLD_MS` | 200..3000（`500`） | 停住多久算 |
 
-只在手势总开关开着（没有 `nogestures`）、`G_EDGE_BACK=1`、前台应用不在 `G_BACK_EXCLUDE` 里时生效；手势总开关关掉时底边仍是普通返回（不分段）。
+只在手势总开关开着（没有 `nogestures`）、`G_EDGE_BACK=1`、前台应用不在 `G_BACK_EXCLUDE` 里时生效；手势总开关关掉时底边仍是普通返回（不分段）。Kobo 的宿主写 `G_EDGE_HOME=1`：底边上滑固定回桌面（`action.sh eb home`），不再看 `G_EDGE_BACK` / `G_BACK_EXCLUDE`，`G_EDGE_THIRDS` 默认也改成 `1`；老机型不写这一项，行为和以前一样。
 和别的手势不冲突：四角长按要手指不动 2 秒，分段手势要先往上划够 `EDGE_SWIPE`；底边条里的轻点 / 长按照常 60 ms 后交给 Android；
 上划被认出来时已经交给 Android 的触摸会先收回（取消）。滑动提示（`SCROLL 1`）在认出手势时就收回（`SCROLL 0`）。
 左段为什么是“应用优化”而不是下拉面板：在应用里左段针对当前应用（刷新模式等）；

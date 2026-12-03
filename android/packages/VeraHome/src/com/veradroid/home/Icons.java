@@ -152,18 +152,15 @@ final class Icons {
             c.drawCircle(20.5f, 5.0f, 1.0f, sf);
             break; }
         case SHUFFLE: {
-            // 随机：一张照片 + 右下角的循环箭头
-            c.drawRoundRect(new RectF(4, 4.5f, 18.6f, 18), 2.4f, 2.4f, p);
-            Path mt = new Path();
-            mt.moveTo(5.6f, 15.6f); mt.lineTo(9.6f, 11.2f); mt.lineTo(12.6f, 14.2f);
-            mt.lineTo(15.2f, 11.6f); mt.lineTo(17.2f, 13.6f);
-            c.drawPath(mt, p);
-            Paint sun = new Paint(p);
-            sun.setStyle(Paint.Style.FILL);
-            c.drawCircle(15.4f, 8.2f, 1.25f, sun);
-            // 右下角的循环箭头
-            c.drawArc(new RectF(14.2f, 13.2f, 21.4f, 20.4f), -45, 250, false, p);
-            poly(c, p, 19.4f, 12.1f, 22.2f, 14.4f, 19.0f, 16.4f);
+            // 随机：一个骰子（圆角方框 + 点数）。原来的“照片 + 循环箭头”太杂，看起来像图标坏了
+            c.drawRoundRect(new RectF(4.5f, 4.5f, 19.5f, 19.5f), 4.5f, 4.5f, p);
+            Paint dot = new Paint(p);
+            dot.setStyle(Paint.Style.FILL);
+            c.drawCircle(9f, 9f, 1.5f, dot);
+            c.drawCircle(15f, 9f, 1.5f, dot);
+            c.drawCircle(12f, 12f, 1.5f, dot);
+            c.drawCircle(9f, 15f, 1.5f, dot);
+            c.drawCircle(15f, 15f, 1.5f, dot);
             break; }
         case ANDROID: {
             // a friendly Android head: dome, antennas, two eyes

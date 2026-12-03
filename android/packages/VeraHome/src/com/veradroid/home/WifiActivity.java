@@ -9,14 +9,12 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.os.Bundle;
-import android.os.FileObserver;
 import android.os.Handler;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.view.WindowManager;
-import android.widget.FrameLayout;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -24,24 +22,30 @@ import java.io.BufferedReader;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 无线网络：Kobo（com.lab126.wifid）里存过的网络，点一个就切过去；“附近的网络”扫一遍，没连过的输入密码就能连。
- * 列表、扫描和切换都交给宿主（wifilist / wifiscan / wificonnect），这里只显示：ctl/wifi.list 一行一个，第一个字符 '*' = 当前连着的；
- * ctl/wifi.scan 一行一个（已保存 y/n、要密码 y/n、信号、加密、名字，用 TAB 分开）。
- * 网络名以 UTF-8 十六进制发给宿主。新网络的密码不走命令通道（所有应用都能写、会进日志），用 HostReq 的 wifipsk 交给宿主。
- * 不轮询：用 inotify 等文件出现。
+ * Wi-Fi：进页面就自动准备并扫描，直接列出附近的网络；已保存的网络由宿主自动连接。
+ * 没有“刷新 / 附近”按钮——列表本身就是结果，空白处点一下就是重试。
  */
 public class WifiActivity extends Activity {
-    private static final String LOADING = "正在读取…";
     private final Handler handler = new Handler();
     private LinearLayout list;
-    private TextView status;
+    private PageScrollView scroll;
+    private Button refresh;
+
     private CtlWatch.Listener watch;
-    private String pending;            // 正在切换的网络名
-    private String lastList = null;    // 上次画出来的列表原文：没变就不重画（墨水屏）
+    private String pending;      // 正在连接的网络
+    private String newNet;       // 刚输入密码的网络
+    private String current;      // 当前连着的
+    private boolean scanning;
+    private int autoRetries;     // 扫描结果为空时的自动重试次数（唤醒后射频可能还没就绪）
+    private final List<String[]> nets = new ArrayList<String[]>();
+    private Map<String, String> st = new HashMap<String, String>();
+    private Map<String, String> meta = new HashMap<String, String>();
+    private long lastScanAt;
 
     static void open(Context c) {
         Intent i = new Intent(c, WifiActivity.class);
@@ -59,99 +63,127 @@ public class WifiActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
-        root.setPadding(dp(18), dp(12), dp(18), dp(12));
-        blk = Blocks.on(this);
-        if (blk) { buildBlocks(root); return; }
+        root.setPadding(dp(16), dp(10), dp(16), dp(8));
 
-        LinearLayout hd = new LinearLayout(this);
-        hd.setOrientation(LinearLayout.HORIZONTAL); hd.setGravity(Gravity.CENTER_VERTICAL);
-        hd.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         }));
-        TextView t = Ui.text(this, "Wi-Fi 网络", 24, true); t.setPadding(dp(10), 0, 0, 0);
-        hd.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        hd.addView(Ui.button(this, "附近的网络", 16, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { scan(); }
-        }));
-        hd.addView(Ui.button(this, "刷新", 16, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { status.setText(LOADING); HostLink.cmd("wifilist"); }
-        }));
-        root.addView(hd);
+        TextView t = Ui.text(this, "Wi-Fi", 24, true);
+        t.setPadding(dp(10), 0, 0, 0);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        refresh = Ui.button(this, "刷新", 15, false, new View.OnClickListener() {
+            @Override public void onClick(View v) { rescan(); }
+        });
+        refresh.setMinWidth(dp(80));
+        refresh.setMinimumWidth(dp(80));
+        refresh.setMinHeight(dp(36));
+        refresh.setMinimumHeight(dp(36));
+        refresh.setPadding(dp(18), dp(5), dp(18), dp(5));
+        // 全圆角（胶囊形），高度比默认小一点
+        android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+        pill.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        pill.setColor(Color.WHITE);
+        pill.setStroke(dp(2), Color.BLACK);
+        pill.setCornerRadius(dp(100));
+        refresh.setBackground(pill);
+        head.addView(refresh);
+        head.setPadding(0, 0, 0, dp(8));
+        root.addView(head);
         root.addView(Ui.rule(this, 2, Color.BLACK));
-
-        TextView hint = Ui.text(this, "下面是在 Kobo 上连过并保存的网络，点一个就切换过去。要连新的网络，点“附近的网络”，选一个输入密码。", 14, false);
-        hint.setTextColor(Color.DKGRAY); hint.setPadding(0, dp(8), 0, dp(4));
-        root.addView(hint);
-        status = Ui.text(this, LOADING, 15, false); status.setPadding(0, dp(6), 0, dp(6));
-        root.addView(status);
 
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        PageScrollView sv = new PageScrollView(this);
-        sv.addView(list, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        scroll = new PageScrollView(this);
+        scroll.addView(list, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
         setContentView(root);
         Ui.noOverlay(this);
         startWatch();
+        openFlow();
     }
 
-    /** 方块风格：页头 + 说明 + 分页列表（一页整数行，翻页条），每行一个已保存的网络。 */
-    private boolean blk;
-    private Blocks.PagedList paged;
-    private final List<String> names = new ArrayList<String>();
-    private String current;
+    /** 进页面：宿主先确保 supplicant 可用、自动连上可见的已保存网络，然后扫一次。 */
+    private void openFlow() {
+        scanning = true;
+        autoRetries = 0;
+        render();
+        HostLink.cmd("wifiopen");
+        // 唤醒后宿主有时要修一下射频/驱动，扫描可能超过 30 秒；别太早判“没有网络”
+        handler.postDelayed(new Runnable() { @Override public void run() {
+            if (scanning && !isFinishing()) { scanning = false; render(); }
+        } }, 75000);
+    }
 
-    private void buildBlocks(LinearLayout root) {
-        root.setPadding(0, Blocks.statusInset(this), 0, dp(10));
-        LinearLayout btns = new LinearLayout(this);
-        btns.addView(Blocks.button(this, "附近", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { scan(); }
-        }));
-        View gap = new View(this);
-        btns.addView(gap, new LinearLayout.LayoutParams(dp(8), 1));
-        btns.addView(Blocks.button(this, "刷新", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { status.setText(LOADING); HostLink.cmd("wifilist"); }
-        }));
-        root.addView(Blocks.activityHead(this, "Network / Wi-Fi", "Wi-Fi 网络", btns));
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), 0, dp(16), 0);
-        TextView hint = Ui.text(this, "下面是在 Kobo 上连过并保存的网络，点一个就切换过去。要连新的网络，点右上角“附近”，选一个输入密码。", 13, false);
-        body.addView(hint);
-        status = Ui.text(this, LOADING, 15, true);
-        status.setPadding(0, dp(8), 0, dp(8));
-        body.addView(status);
-        paged = new Blocks.PagedList(this, 64, new Blocks.PagedList.Rows() {
-            @Override public int count() { return names.size(); }
-            @Override public View row(int i) {
-                final String n = names.get(i);
-                boolean on = n.equals(current);
-                View right = on ? Blocks.chip(WifiActivity.this, "已连接") : Blocks.button(WifiActivity.this, "切换", false, new View.OnClickListener() {
-                    @Override public void onClick(View v) { connect(n); }
-                });
-                return Blocks.listRow(WifiActivity.this, Icons.Kind.WIFI, 22, n, on ? "当前网络" : null, right);
-            }
-        });
-        paged.setEmpty(Blocks.empty(this, Icons.Kind.WIFI, 20, "没有读到已保存的网络", "点右上角“附近”，选一个网络输入密码", false));
-        body.addView(paged, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        setContentView(root);
-        Ui.noOverlay(this);
-        startWatch();
+    private void rescan() {
+        if (pending != null || scanning) return;
+        scanning = true;
+        render();
+        HostLink.cmd("wifiscan");
+        handler.postDelayed(new Runnable() { @Override public void run() {
+            if (scanning && !isFinishing()) { scanning = false; render(); }
+        } }, 75000);
     }
 
     private void startWatch() {
         watch = new CtlWatch.Listener() {
-            @Override public void onCtl(final String path) {
-                if (!"wifi.list".equals(path) && !"wifi.result".equals(path) && !"wifi.scan".equals(path)) return;
-                handler.post(new Runnable() { @Override public void run() { changed(path); } });
+            @Override public void onCtl(String path) {
+                if (!"wifi.state".equals(path) && !"wifi.list".equals(path)
+                    && !"wifi.result".equals(path) && !"wifi.scan".equals(path)
+                    && !"wifi.scan.meta".equals(path)) return;
+                handler.post(new Runnable() { @Override public void run() {
+                    if ("wifi.result".equals(path)) { result(); return; }
+                    if ("wifi.state".equals(path)) st = HostLink.kv(HostLink.CTL + "wifi.state");
+                    if ("wifi.scan.meta".equals(path)) {
+                        meta = HostLink.kv(HostLink.CTL + "wifi.scan.meta");
+                        String ms = meta.get("state");
+                        if ("scanning".equals(ms)) scanning = true;
+                        else {
+                            scanning = false;
+                            if ("busy".equals(ms)) handler.postDelayed(new Runnable() { @Override public void run() {
+                                if (!isFinishing() && pending == null) rescan();
+                            } }, 1500);
+                        }
+                    }
+                    if ("wifi.list".equals(path)) current = readCurrent();
+                    if ("wifi.scan".equals(path)) {
+                        scanning = false;
+                        lastScanAt = System.currentTimeMillis();
+                        parseScan(read("wifi.scan"));
+                        String ip0 = st.get("ip");
+                        boolean online0 = ip0 != null && ip0.trim().length() > 0;
+                        if (nets.isEmpty() && !online0 && autoRetries < 3 && !isFinishing()) {
+                            // 刚唤醒时射频可能还没就绪，空结果自动再试几次，不用用户一直点
+                            autoRetries++;
+                            handler.postDelayed(new Runnable() { @Override public void run() {
+                                if (!isFinishing() && nets.isEmpty()) rescan();
+                            } }, 5000);
+                        } else if (!nets.isEmpty()) {
+                            autoRetries = 0;
+                        }
+                    }
+                    render();
+                } });
             }
         };
         CtlWatch.add(watch);
-        new java.io.File(HostLink.CTL + "wifi.result").delete();
-        HostLink.cmd("wifilist");
-        // 宿主没回（旧版宿主没有这条命令）：几秒后就按“没有列表”显示，不让人一直等
-        handler.postDelayed(new Runnable() { @Override public void run() { if (lastList == null) render(read("wifi.list")); } }, 5000);
+        current = readCurrent();
+        st = HostLink.kv(HostLink.CTL + "wifi.state");
+    }
+
+    @Override public boolean onKeyDown(int code, android.view.KeyEvent e) {
+        int dir = 0;
+        if (code == android.view.KeyEvent.KEYCODE_PAGE_DOWN || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+            || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) dir = 1;
+        else if (code == android.view.KeyEvent.KEYCODE_PAGE_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_UP
+            || code == android.view.KeyEvent.KEYCODE_DPAD_UP) dir = -1;
+        if (dir != 0 && scroll != null) {
+            if (e.getRepeatCount() == 0 && scroll.page(dir)) scroll.postInvalidate();
+            return true;
+        }
+        return super.onKeyDown(code, e);
     }
 
     @Override protected void onDestroy() {
@@ -160,36 +192,7 @@ public class WifiActivity extends Activity {
         super.onDestroy();
     }
 
-    private void changed(String file) {
-        if (isFinishing()) return;
-        if ("wifi.list".equals(file)) { render(read("wifi.list")); return; }
-        if ("wifi.scan".equals(file)) { showScan(read("wifi.scan")); return; }   // 慢一点的结果也要显示，别因为超时就丢掉
-        if (pending == null) return;   // 忽略进入页面前残留的旧 wifi.result
-        Map<String, String> m = HostLink.kv(HostLink.CTL + "wifi.result");
-        String name = unhex(m.get("essid"));
-        if (name == null) name = pending == null ? "" : pending;
-        if ("1".equals(m.get("ok"))) status.setText("已连接：" + name);
-        else {
-            String e = m.get("error");
-            boolean fresh = newNet != null && newNet.equals(name);
-            String why = "timeout".equals(e) ? (fresh ? "没有连上：密码可能不对，或者信号太弱" : "没有连上：可能不在信号范围内，或者路由器的密码改过（改过的话请在 Kobo 设置里重新连一次）")
-                : "auth".equals(e) ? "密码不对，路由器拒绝了连接，请重新输入"
-                : "noip".equals(e) ? "已经连上路由器，但没拿到地址（路由器的 DHCP 没回应）。等几秒再试一次"
-                : "busy".equals(e) ? "上一次操作还没结束，等几秒再试"
-                : "notfound".equals(e) ? "附近没有找到这个网络，靠近路由器后再试"
-                : "needpsk".equals(e) ? "这个网络需要密码"
-                : "badpsk".equals(e) ? "密码要 8–63 个字符，不能含有英文引号 \" 或反斜杠 \\"
-                : "nodev".equals(e) ? "Wi-Fi 模块没有就绪（休眠后可能卡住了）：重启机器（长按电源键）后再连"
-                : "create".equals(e) ? "Wi-Fi 服务没有接受这个网络，重启机器后再试"
-                : "wifioff".equals(e) ? "Wi-Fi 打不开（飞行模式是不是开着？）"
-                : "not saved".equals(e) ? "Kobo 里没有这个已保存的网络"
-                : "网络名里有特殊字符，请在 Kobo 设置里连接";
-            String back = unhex(m.get("restored")), kept = unhex(m.get("kept"));
-            status.setText("连接 " + name + " 失败：" + why + (back != null && back.length() > 0 ? "。已回到原来的网络 " + back + "。"
-                : kept != null && kept.length() > 0 ? "。仍连着原来的网络 " + kept + "。" : "。"));
-        }
-        pending = null; newNet = null;
-    }
+    // ------------------------------------------------------------------ 数据
 
     private String read(String name) {
         StringBuilder sb = new StringBuilder();
@@ -202,206 +205,226 @@ public class WifiActivity extends Activity {
         return sb.toString();
     }
 
-    private void render(String raw) {
-        // 只清掉“正在读取…”；切换结果（宿主先写结果、再重写列表）要留着给人看
-        if (LOADING.equals(status.getText().toString())) status.setText("");
-        if (raw.equals(lastList)) return;
-        lastList = raw;
-        if (blk) {
-            names.clear(); current = null;
-            for (String l : raw.split("\n")) {
-                if (l.length() < 2) continue;
-                String n = unescape(l.substring(1));
-                if (l.charAt(0) == '*') current = n;
-                if (!names.contains(n)) names.add(n);
-            }
-            paged.refresh();
-            return;
+    private String readCurrent() {
+        for (String l : read("wifi.list").split("\n")) {
+            if (l.length() > 1 && l.charAt(0) == '*') return unescape(l.substring(1));
         }
-        list.removeAllViews();
-        List<String> names = new ArrayList<String>();
-        current = null;
-        for (String l : raw.split("\n")) {
-            if (l.length() < 2) continue;
-            String n = unescape(l.substring(1));
-            if (l.charAt(0) == '*') current = n;
-            if (!names.contains(n)) names.add(n);
-        }
-        if (names.isEmpty()) {
-            TextView e = Ui.text(this, "没有读到已保存的网络。", 17, false);
-            e.setPadding(0, dp(16), 0, dp(16));
-            list.addView(e);
-            return;
-        }
-        for (final String n : names) {
-            final boolean on = n.equals(current);
-            LinearLayout r = new LinearLayout(this);
-            r.setOrientation(LinearLayout.HORIZONTAL);
-            r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setPadding(dp(4), dp(14), dp(4), dp(14));
-            r.addView(new Icons.IconView(this, Icons.Kind.WIFI), new LinearLayout.LayoutParams(dp(22), dp(22)));
-            TextView tn = Ui.text(this, n, 19, on);
-            tn.setPadding(dp(12), 0, dp(8), 0);
-            tn.setSingleLine(true);
-            tn.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            r.addView(tn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView st = Ui.text(this, on ? "已连接" : "切换", 16, on);
-            r.addView(st);
-            if (!on) r.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { connect(n); }
-            });
-            list.addView(r);
-            list.addView(Ui.rule(this, 1, Color.LTGRAY));
-        }
+        return null;
     }
 
-    // ------------------------------------------------------------------ 附近的网络
-
-    private boolean scanning;
-    private String newNet;   // 刚输入密码的新网络（连不上时提示可能是密码不对）
-
-    private void scan() {
-        if (pending != null) { status.setText("正在切换到 " + pending + "，请稍等…"); return; }
-        if (scanning) return;            // 已经在扫：宿主那边一次扫描要等 dwel，连点只会互相打断
-        scanning = true;
-        status.setText("正在搜索附近的网络…（最多 1 分钟）");
-        new java.io.File(HostLink.CTL + "wifi.scan").delete();
-        new java.io.File(HostLink.CTL + "wifi.scan.meta").delete();
-        HostLink.cmd("wifiscan");
-        handler.postDelayed(new Runnable() { @Override public void run() {
-            if (scanning && !isFinishing()) { scanning = false; status.setText("还在搜索：Wi-Fi 可能在恢复，稍等一下或再点一次「附近」"); }
-        } }, 90000);
-    }
-
-    /** wpa_supplicant 有时把非 ASCII 字符输出成 \xNN：还原成 UTF-8，中文网络名才能正常显示/连接 */
-    static String unescape(String s) {
-        if (s == null || s.indexOf("\\x") < 0) return s;
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        for (int i = 0; i < s.length(); ) {
-            char ch = s.charAt(i);
-            if (ch == '\\' && i + 3 < s.length() && s.charAt(i + 1) == 'x') {
-                int v = -1;
-                try { v = Integer.parseInt(s.substring(i + 2, i + 4), 16); } catch (Exception ignored) { }
-                if (v >= 0) { out.write(v); i += 4; continue; }
-            }
-            byte[] b = String.valueOf(ch).getBytes(java.nio.charset.Charset.forName("UTF-8"));
-            out.write(b, 0, b.length);
-            i++;
-        }
-        try { return new String(out.toByteArray(), "UTF-8"); } catch (Exception e) { return s; }
-    }
-
-    private void showScan(String raw) {
-        scanning = false;
-        final List<String[]> nets = new ArrayList<String[]>();
+    private void parseScan(String raw) {
+        nets.clear();
         for (String l : raw.split("\n")) {
             String[] f = l.split("\t", 5);
             if (f.length == 5) f[4] = unescape(f[4]);
             if (f.length == 5 && f[4].length() > 0) nets.add(f);
         }
+    }
+
+    // ------------------------------------------------------------------ 绘制
+
+    private void render() {
+        if (list == null) return;
+        if (refresh != null) {
+            refresh.setText(scanning ? "刷新中…" : "刷新");
+            refresh.setEnabled(!scanning);
+        }
+        list.removeAllViews();
         if (nets.isEmpty()) {
-            Map<String, String> meta = HostLink.kv(HostLink.CTL + "wifi.scan.meta");
-            String st = meta.get("state");
-            status.setText("busy".equals(st) ? "上一次操作还没结束，等几秒再点「附近」"
-                : "nosupp".equals(st) ? "Wi-Fi 还没就绪，正在恢复：再点一次「附近」"
-                : "附近没有搜到网络。走到窗边、或者再点一次「附近」重试。");
+            String state = st.get("state"), err = st.get("err");
+            String ms = meta.get("state");
+            String msg;
+            if (scanning || "scanning".equals(ms)) msg = "正在搜索附近的网络…";
+            else if ("busy".equals(ms)) msg = "正在处理上一个操作\n稍后自动重试…";
+            else if ("connecting".equals(state)) msg = "正在连接已保存的网络…";
+            else if ("nodev".equals(state)) msg = "Wi-Fi 模块没就绪\n需要重启机器";
+            else if ("nosupp".equals(state)) msg = "Wi-Fi 服务没起来\n点这里重试，或重启机器";
+            else if ("off".equals(state)) msg = "Wi-Fi 已关闭\n点这里重试";
+            else if (err != null && err.length() > 0) msg = connectError(err) + "\n点这里重新扫描";
+            else msg = "附近没有找到网络\n点这里重新扫描";
+            TextView e = Ui.text(this, msg, 16, false);
+            e.setGravity(Gravity.CENTER);
+            e.setPadding(dp(12), dp(36), dp(12), dp(36));
+            if (!scanning) e.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { rescan(); } });
+            list.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return;
         }
-        status.setText("");
-        showNearby(nets);
+        // 只有“真实在线”（宿主给了 IP）才认当前网络；断开时 supplicant 还会留着旧 ssid
+        String ip = st.get("ip");
+        String conn = st.get("ssid");
+        boolean online = ip != null && ip.trim().length() > 0;
+        final String connectedName = online && conn != null && conn.length() > 0 ? conn : null;
+
+        boolean haveCurrent = false;
+        if (connectedName != null) for (String[] f : nets) if (f[4].equals(connectedName)) { haveCurrent = true; break; }
+        if (connectedName != null && !haveCurrent) {
+            list.addView(row(new String[] { "y", "y", "5", "WPA2", connectedName }, true, false));
+            list.addView(Ui.rule(this, 1, Color.LTGRAY));
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            for (String[] f : nets) {
+                boolean on = connectedName != null && f[4].equals(connectedName);
+                if ((pass == 0) != on) continue;
+                list.addView(row(f, on, pending != null && pending.equals(f[4])));
+                list.addView(Ui.rule(this, 1, Color.LTGRAY));
+            }
+        }
     }
 
-    /** 附近的网络：每行 名字 + 状态 + 手机那种阶梯信号条（红/黄/绿），标题栏固定，中间整页滑动。 */
-    private void showNearby(final List<String[]> nets) {
-        final android.app.Dialog d = new android.app.Dialog(this);
-        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        d.setCanceledOnTouchOutside(true);
-        final int screenW = getResources().getDisplayMetrics().widthPixels;
-        final int screenH = getResources().getDisplayMetrics().heightPixels;
-        final int boxW = (int) (screenW * 0.90);
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(Ui.dialogBg(this));
-        box.setPadding(dp(18), dp(12), dp(18), dp(14));
-
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(Ui.text(this, "附近的网络", 22, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView close = Ui.text(this, "取消", 16, false);
-        close.setGravity(Gravity.CENTER);
-        close.setPadding(dp(14), dp(6), dp(6), dp(6));
-        close.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
-        head.addView(close);
-        box.addView(head);
-
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        TextView hint = Ui.text(this, "共 " + nets.size() + " 个网络 · 上下划动翻页", 12, false);
-        hint.setTextColor(Color.DKGRAY);
-        hint.setPadding(0, dp(2), 0, dp(6));
-        body.addView(hint);
-        for (int i = 0; i < nets.size(); i++) {
-            body.addView(nearbyRow(nets.get(i), d));
-            if (i + 1 < nets.size()) body.addView(Ui.rule(this, 1, Color.LTGRAY));
-        }
-
-        final int innerW = Math.max(1, boxW - dp(36));
-        body.measure(View.MeasureSpec.makeMeasureSpec(innerW, View.MeasureSpec.AT_MOST),
-                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int cap = Math.max(dp(180), (int) (screenH * 0.62f));
-        int bodyH = Math.max(1, Math.min(body.getMeasuredHeight(), cap));
-        PageScrollView sv = new PageScrollView(this);
-        sv.setBackgroundColor(Color.TRANSPARENT);
-        sv.addView(body, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bodyH));
-
-        d.setContentView(box);
-        Ui.scrim(this, d);
-        d.show();
-        Window w = d.getWindow();
-        if (w != null) {
-            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-            w.setWindowAnimations(0);
-            w.setLayout(boxW, ViewGroup.LayoutParams.WRAP_CONTENT);
-            w.setGravity(Gravity.CENTER);
-        }
-        Ui.pageKeys(d, sv);
-    }
-
-    private View nearbyRow(final String[] f, final android.app.Dialog d) {
+    private View row(final String[] f, boolean on, boolean connecting) {
         final String name = f[4];
-        boolean on = name.equals(current);
-        String kind = on ? "已连接" : "y".equals(f[0]) ? "已保存" : "y".equals(f[1]) ? "需要密码" : "开放网络";
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(2), dp(10), dp(2), dp(10));
-
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        TextView tn = Ui.text(this, name, 17, true);
-        tn.setSingleLine(true);
-        tn.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        col.addView(tn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView ts = Ui.text(this, kind, 12, false);
-        ts.setTextColor(Color.DKGRAY);
-        col.addView(ts, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        r.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        r.setPadding(dp(4), dp(14), dp(4), dp(14));
 
         int sig = 0;
         try { sig = Integer.parseInt(f[2]); } catch (NumberFormatException ignored) { }
-        r.addView(new SignalBars(this, Math.max(1, Math.min(5, sig))), new LinearLayout.LayoutParams(dp(18), dp(20)));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(18), dp(20));
+        bp.rightMargin = dp(8);
+        r.addView(new SignalBars(this, Math.max(1, Math.min(5, sig))), bp);
+
+        // 名字占满中间剩下的宽度（右边是「忽略」/ 状态/锁），只有真的放不下才省略
+        TextView tn = Ui.text(this, name, 17, true);
+        tn.setSingleLine(true);
+        tn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tp.leftMargin = dp(2);
+        r.addView(tn, tp);
+
+        if (!on && "y".equals(f[0])) {
+            TextView fg = Ui.text(this, "忽略", 15, true);
+            fg.setTextColor(Palette.TEAL);
+            fg.getPaint().setFlags(android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            fg.setPadding(dp(10), dp(6), dp(12), dp(6));
+            fg.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { forget(name); } });
+            r.addView(fg);
+        }
+
+        if (on || connecting) {
+            TextView stv = Ui.text(this, on ? "已连接" : "正在连接", 12, on || connecting);
+            stv.setTextColor(on ? Palette.GREEN : Color.DKGRAY);
+            r.addView(stv);
+        } else {
+            // 已保存 / 需要密码统一用锁图标；开放网络用开锁
+            boolean locked = "y".equals(f[0]) || "y".equals(f[1]);
+            Icons.IconView lock = new Icons.IconView(this, locked ? Icons.Kind.LOCK : Icons.Kind.UNLOCK);
+            lock.setColor(Color.GRAY);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(15), dp(15));
+            lp.leftMargin = dp(6);
+            r.addView(lock, lp);
+        }
 
         if (!on) {
             r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-                d.dismiss();
                 if ("y".equals(f[0]) || !"y".equals(f[1])) connect(name);
                 else askPassword(name, f[3]);
             } });
         }
         return r;
+    }
+
+    // ------------------------------------------------------------------ 连接
+
+    private void result() {
+        Map<String, String> m = HostLink.kv(HostLink.CTL + "wifi.result");
+        String name = unhex(m.get("essid"));
+        if (name == null) name = pending == null ? "" : pending;
+        pending = null;
+        newNet = null;
+        if ("1".equals(m.get("ok"))) {
+            handler.postDelayed(new Runnable() { @Override public void run() {
+                if (!isFinishing() && pending == null) { scanning = true; render(); HostLink.cmd("wifiscan"); }
+            } }, 800);
+        } else {
+            String e = m.get("error");
+            String why = connectError(e);
+            st.put("err", e == null ? "" : e);
+            VeraToast.show(this, name + " 连接失败：" + why);
+            st = HostLink.kv(HostLink.CTL + "wifi.state");
+        }
+        render();
+    }
+
+    private String connectError(String e) {
+        if ("auth".equals(e)) return "密码不对，路由器拒绝了连接";
+        if ("noip".equals(e)) return "已连上路由器，但没拿到地址（DHCP 没回应）";
+        if ("nogw".equals(e)) return "已连上路由器，但网关不通（可能这个网络没有外网，或需要网页认证）";
+        if ("notfound".equals(e)) return "附近没有找到这个网络";
+        if ("busy".equals(e)) return "上一次操作还没结束，等几秒再试";
+        if ("nodev".equals(e)) return "Wi-Fi 模块没就绪（需要重启机器）";
+        if ("create".equals(e)) return "Wi-Fi 服务没有接受这个网络";
+        if ("timeout".equals(e)) return "没有连上（信号弱或密码不对）";
+        if ("wifioff".equals(e)) return "Wi-Fi 已关闭";
+        return e == null || e.length() == 0 ? "连接失败" : e;
+    }
+
+    private void connect(String name) {
+        if (pending != null) return;
+        String hex = hex(name);
+        if (hex == null) { VeraToast.show(this, "这个网络名太长或含有特殊字符"); return; }
+        pending = name;
+        render();
+        sendConnect(name, hex);
+    }
+
+    private void sendConnect(String name, String hex) {
+        HostLink.cmd("wificonnect " + hex);
+        final String asked = name;
+        handler.postDelayed(new Runnable() { @Override public void run() {
+            if (isFinishing() || pending == null || !pending.equals(asked)) return;
+            pending = null;
+            render();
+        } }, 150000);
+    }
+
+    private void forget(final String name) {
+        new VeraDialog.Builder(this).title("忽略网络")
+            .message("删除「" + name + "」保存的密码？下次连接需要重新输入。")
+            .negative("取消", null)
+            .positive("忽略", new Runnable() { @Override public void run() {
+                String hn = hex(name);
+                if (hn == null) return;
+                HostLink.cmd("wififorget " + hn);
+                handler.postDelayed(new Runnable() { @Override public void run() { if (!isFinishing()) HostLink.cmd("wifiscan"); } }, 1200);
+            } })
+            .show();
+    }
+
+    private void askPassword(final String name, String mgmt) {
+        if (mgmt != null && mgmt.toUpperCase(java.util.Locale.US).contains("WEP")) {
+            VeraToast.show(this, name + " 用的是 WEP 加密，请在 Kobo 设置里连接");
+            return;
+        }
+        final android.widget.EditText in = new android.widget.EditText(this);
+        in.setSingleLine(true);
+        in.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        in.setHint("密码");
+        new VeraDialog.Builder(this).title("连接 " + name)
+            .message("输入这个网络的密码。连上以后 Kobo 会把它存为已保存的网络（密码不上传）。")
+            .view(in).negative("取消", null).positive("连接", new Runnable() { @Override public void run() {
+                final String pw = in.getText().toString();
+                if (pw.length() < 8 || pw.length() > 63) { VeraToast.show(WifiActivity.this, "密码要 8–63 个字符"); return; }
+                if (pw.indexOf('"') >= 0 || pw.indexOf('\\') >= 0) {
+                    VeraToast.show(WifiActivity.this, "密码里有英文引号或反斜杠，请在 Kobo 设置里连接");
+                    return;
+                }
+                final String hn = hex(name);
+                if (hn == null) { VeraToast.show(WifiActivity.this, "这个网络名无法连接"); return; }
+                pending = name;
+                newNet = name;
+                render();
+                new Thread(new Runnable() { @Override public void run() {
+                    String hp = hexAny(pw);
+                    byte[] r = HostReq.run(WifiActivity.this, "wifipsk", hn, hp, 8000);
+                    final boolean ok = r != null && new String(r).contains("ok=1");
+                    handler.post(new Runnable() { @Override public void run() {
+                        if (isFinishing()) return;
+                        if (!ok) { pending = null; newNet = null; render(); VeraToast.show(WifiActivity.this, "没能把密码交给系统，请再试一次"); return; }
+                        sendConnect(name, hn);
+                    } });
+                } }, "wifi-psk").start();
+            } }).show();
     }
 
     /** 手机那种四级阶梯信号条：弱=红、中=黄、强=绿。 */
@@ -426,63 +449,22 @@ public class WifiActivity extends Activity {
         }
     }
 
-    private void askPassword(final String name, String mgmt) {
-        if (mgmt != null && mgmt.toUpperCase(java.util.Locale.US).contains("WEP")) { status.setText(name + " 用的是 WEP 加密，请在 Kobo 设置里连接"); return; }
-        final android.widget.EditText in = new android.widget.EditText(this);
-        in.setSingleLine(true);
-        // 墨水屏上看不见输入的字很容易输错：密码直接显示（Kobo 自己的“显示密码”也是这样）
-        in.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        in.setHint("密码");
-        new VeraDialog.Builder(this).title("连接 " + name).message("输入这个网络的密码。连上以后 Kobo 会把它存为已保存的网络（密码不上传）。")
-            .view(in).negative("取消", null).positive("连接", new Runnable() { @Override public void run() {
-                final String pw = in.getText().toString();
-                if (pw.length() < 8 || pw.length() > 63) { status.setText("密码要 8–63 个字符"); return; }
-                if (pw.indexOf('"') >= 0 || pw.indexOf('\\') >= 0) { status.setText("密码里有英文引号 \" 或反斜杠 \\：这种密码请在 Kobo 设置里连接"); return; }
-                final String hn = hex(name);
-                if (hn == null) { status.setText("这个网络名太长或含有特殊字符，无法连接"); return; }
-                pending = name; newNet = name;
-                status.setText("正在连接 " + name + "…（最多 2 分钟）");
-                new Thread(new Runnable() { @Override public void run() {
-                    String hp = hexAny(pw);
-                    byte[] r = HostReq.run(WifiActivity.this, "wifipsk", hn, hp, 8000);
-                    final boolean ok = r != null && new String(r).contains("ok=1");
-                    handler.post(new Runnable() { @Override public void run() {
-                        if (isFinishing()) return;
-                        if (!ok) { pending = null; newNet = null; status.setText("没能把密码交给系统（宿主没有回应），请再试一次"); return; }
-                        sendConnect(name, hn);
-                    } });
-                } }, "wifi-psk").start();
-            } }).show();
-    }
-
-    private static String hexAny(String s) {
-        try {
-            StringBuilder sb = new StringBuilder();
-            for (byte x : s.getBytes("UTF-8")) { int v = x & 0xff; sb.append(Character.forDigit(v >> 4, 16)).append(Character.forDigit(v & 15, 16)); }
-            return sb.toString();
-        } catch (Exception e) { return ""; }
-    }
-
-    private void connect(String name) {
-        if (pending != null) { status.setText("正在切换到 " + pending + "，请稍等…"); return; }
-        String hex = hex(name);
-        if (hex == null) { status.setText("这个网络名太长或含有特殊字符，无法切换"); return; }
-        pending = name;
-        status.setText("正在切换到 " + name + "…（最多 2 分钟）");
-        sendConnect(name, hex);
-    }
-
-    private void sendConnect(String name, String hex) {
-        HostLink.cmd("wificonnect " + hex);
-        // 宿主没写回 wifi.result（老宿主、宿主出错）时别一直卡在“请稍等”：90 秒后放开
-        final String asked = name;
-        handler.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (isFinishing() || pending == null || !pending.equals(asked)) return;
-                pending = null;
-                status.setText("切换到 " + asked + " 没有回音，可以再试一次");
+    /** wpa_supplicant 有时把非 ASCII 字符输出成 \xNN：还原成 UTF-8，中文网络名才能正常显示/连接 */
+    static String unescape(String s) {
+        if (s == null || s.indexOf("\\x") < 0) return s;
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < s.length(); ) {
+            char ch = s.charAt(i);
+            if (ch == '\\' && i + 3 < s.length() && s.charAt(i + 1) == 'x') {
+                int v = -1;
+                try { v = Integer.parseInt(s.substring(i + 2, i + 4), 16); } catch (Exception ignored) { }
+                if (v >= 0) { out.write(v); i += 4; continue; }
             }
-        }, 150000);
+            byte[] b = String.valueOf(ch).getBytes(java.nio.charset.Charset.forName("UTF-8"));
+            out.write(b, 0, b.length);
+            i++;
+        }
+        try { return new String(out.toByteArray(), "UTF-8"); } catch (Exception e) { return s; }
     }
 
     /** UTF-8 字节的小写十六进制；宿主最多接受 32 字节（SSID 上限），控制字符不发。 */
@@ -507,6 +489,14 @@ public class WifiActivity extends Activity {
             for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(h.substring(2 * i, 2 * i + 2), 16);
             return new String(b, "UTF-8");
         } catch (Exception e) { return null; }
+    }
+
+    private static String hexAny(String s) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (byte x : s.getBytes("UTF-8")) { int v = x & 0xff; sb.append(Character.forDigit(v >> 4, 16)).append(Character.forDigit(v & 15, 16)); }
+            return sb.toString();
+        } catch (Exception e) { return ""; }
     }
 
     private int dp(int v) { return Ui.dp(this, v); }

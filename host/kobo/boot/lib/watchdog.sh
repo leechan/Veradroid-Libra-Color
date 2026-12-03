@@ -276,7 +276,8 @@ perf_snapshot() {
             echo "cpu${c##*cpu} cur=$(cat "$c/cpufreq/scaling_cur_freq" 2>/dev/null) max=$(cat "$c/cpufreq/scaling_max_freq" 2>/dev/null) gov=$(cat "$c/cpufreq/scaling_governor" 2>/dev/null)"
         done
         awk '/^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
-        [ -r /sys/block/zram0/mm_stat ] && echo "zram $(cat /sys/block/zram0/mm_stat)"
+        [ -r /sys/block/zram0/mm_stat ] && echo "zram algo=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null) $(cat /sys/block/zram0/mm_stat)"
+        awk '/^(Dirty|Writeback|SwapCached|Active\(file\)|Inactive\(file\)):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
         [ -f /proc/pressure/cpu ] && cat /proc/pressure/cpu 2>/dev/null
         _d=0; for _f in /proc/[0-9]*/stat; do
             _st=$(awk '{ sub(/^[^)]*\) /,""); print $1 }' "$_f" 2>/dev/null)
@@ -289,6 +290,134 @@ perf_snapshot() {
         [ -n "$od" ] && echo "weread odex=$(du -h "$od" 2>/dev/null | cut -f1) filter=$(dd if="$od" bs=4096 count=4 2>/dev/null | tr '\0' '\n' | sed -n '/^compiler-filter$/{n;p;q;}')"
         echo
     } >> "$pf" 2>/dev/null
+}
+
+# ---------------------------------------------------------------- 性能 / 微信读书日志
+# 每分钟一行：前台、可用内存、zram、load、iowait、微信读书的 RSS/swap/adj/CPU。
+# 微信读书进程消失或换了 pid（被杀 / 崩溃 / 重启）时，把当时的 LMK、ANR、内核 OOM 现场抄进 logs/weread.log。
+perf_minute() {
+    [ -f "$W/booted" ] || return 0
+    _now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+    _last=$(cat "$W/perf.min.ts" 2>/dev/null || echo 0)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -ge 60 ] || return 0
+    echo "$_now" > "$W/perf.min.ts"
+    _fg=$(cat "$X/fg" 2>/dev/null)
+    _av=$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
+    _sw=$(awk '/^SwapFree:/{f=$2} /^SwapTotal:/{t=$2} END{printf "%d/%d", (t-f)/1024, t/1024}' /proc/meminfo 2>/dev/null)
+    _zr=$(awk '{printf "%d/%d", $1/1048576, $2/1048576}' /sys/block/zram0/mm_stat 2>/dev/null)
+    _load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)
+    _io=$(awk '/^cpu /{print $6, $2+$3+$4+$5+$6+$7+$8+$9+$10+$11}' /proc/stat 2>/dev/null)
+    _iop=
+    if [ -n "$_io" ]; then
+        set -- $_io
+        _li=$(cat "$W/perf.io" 2>/dev/null | cut -d' ' -f1)
+        _lt=$(cat "$W/perf.io" 2>/dev/null | cut -d' ' -f2)
+        echo "$1 $2" > "$W/perf.io"
+        case "$_li" in ''|*[!0-9]*) ;; *)
+            _dt=$(( $2 - _lt )); _di=$(( $1 - _li ))
+            [ "$_dt" -gt 0 ] && _iop=$(( _di * 100 / _dt )) ;;
+        esac
+    fi
+    _wp=$(pidof com.tencent.weread.eink 2>/dev/null | awk '{print $1}')
+    _w=
+    if [ -n "$_wp" ] && [ -r "/proc/$_wp/status" ]; then
+        _rss=$(awk '/^VmRSS:/{print int($2/1024)}' "/proc/$_wp/status" 2>/dev/null)
+        _wsw=$(awk '/^VmSwap:/{print int($2/1024)}' "/proc/$_wp/status" 2>/dev/null)
+        _adj=$(cat "/proc/$_wp/oom_score_adj" 2>/dev/null)
+        _st=$(awk '{print $14+$15}' "/proc/$_wp/stat" 2>/dev/null)
+        _wc=$(cat "$W/weread.cpu" 2>/dev/null)
+        _wcpu=
+        case "$_wc" in ''|*[!0-9]*) ;; *)
+            _d=$(( _st - _wc ))
+            [ "$_d" -ge 0 ] && _wcpu=$(( _d * 100 / 100 / 60 )) ;;   # 60 秒窗口，HZ=100
+        esac
+        echo "${_st:-0}" > "$W/weread.cpu"
+        _w="weread pid=$_wp rss=${_rss:-?}M swap=${_wsw:-?}M adj=${_adj:-?}${_wcpu:+ cpu=$_wcpu%}"
+    fi
+    echo "$(date '+%F %T') fg=${_fg:-?} avail=${_av:-?}M swap=${_sw:-?}M zram=${_zr:-?} load=${_load:-?}${_iop:+ iowait=$_iop%} ${_w}" >> "$VD/logs/perf.log" 2>/dev/null
+}
+
+# ANR 现场：/data/anr/ 里的 traces 是判断“主线程卡在哪”的唯一直接证据（logcat 只有一行原因）。
+# 微信读书被 ANR 杀掉后、以及每次启动时各抄一次，避免下一次 ANR 把它覆盖掉。
+anr_collect() {
+    mkdir -p "$VD/logs" 2>/dev/null || return 0
+    _i=0
+    for _f in $(ls -t "$SYS"/data/anr/* 2>/dev/null | head -3); do
+        [ -f "$_f" ] || continue
+        _i=$((_i + 1))
+        _ts=$(stat -c %Y "$_f" 2>/dev/null || date +%s)
+        _out="$VD/logs/anr-$_ts-$_i.txt"
+        [ -f "$_out" ] && continue
+        head -c 3000000 "$_f" > "$_out" 2>/dev/null || true
+        t "anr: saved ${_f##*/} -> ${_out##*/} ($(wc -c < "$_out" 2>/dev/null) bytes)"
+    done
+    ls -t "$VD"/logs/anr-*.txt 2>/dev/null | tail -n +7 2>/dev/null | while read -r _o; do rm -f "$_o"; done
+}
+
+# 微信读书在前台时每 20 秒记一行：主进程 / :seg 的线程状态、wchan（在等什么）、adj、nice、可用内存、load。
+# 被 ANR 杀掉以后回看这几行，能区分“CPU 抢不到 / 等 binder / 等 IO / 等锁”。
+weread_health() {
+    [ "$(cat "$X/fg" 2>/dev/null)" = "com.tencent.weread.eink" ] || return 0
+    _f="$VD/logs/weread-health.log"
+    [ -f "$_f" ] && [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -gt 262144 ] && mv -f "$_f" "$_f.1" 2>/dev/null || true
+    _mp=$(pidof com.tencent.weread.eink 2>/dev/null | awk '{print $1}')
+    _sp=$(pidof 'com.tencent.weread.eink:seg' 2>/dev/null | awk '{print $1}')
+    if [ -z "$_mp" ] || [ -z "$_sp" ]; then   # 宿主 pidof 认不出带 : 的长名字时再扫一遍
+        for _d in /proc/[0-9]*; do
+            _cm=$(tr '\0' '\n' < "$_d/cmdline" 2>/dev/null | head -1)
+            case "$_cm" in
+                com.tencent.weread.eink) [ -n "$_mp" ] || _mp=${_d#/proc/} ;;
+                com.tencent.weread.eink:seg) [ -n "$_sp" ] || _sp=${_d#/proc/} ;;
+            esac
+            [ -n "$_mp" ] && [ -n "$_sp" ] && break
+        done
+    fi
+    _one() {
+        [ -n "$1" ] && [ -d "/proc/$1" ] || { echo "gone"; return; }
+        _st=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null)
+        _wc=$(cat "/proc/$1/wchan" 2>/dev/null)
+        _ad=$(cat "/proc/$1/oom_score_adj" 2>/dev/null)
+        _ni=$(awk '{print $19}' "/proc/$1/stat" 2>/dev/null)
+        echo "state=${_st:-?} wchan=${_wc:-?} adj=${_ad:-?} nice=${_ni:-?}"
+    }
+    echo "$(date '+%F %T') main=${_mp:-none} $(_one "$_mp") | seg=${_sp:-none} $(_one "$_sp") | avail=$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)M load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)" >> "$_f" 2>/dev/null
+}
+
+weread_events() { # $1 = old pid  $2 = new pid（空 = 没了）
+    f="$VD/logs/weread.log"
+    mkdir -p "$VD/logs" 2>/dev/null || true
+    [ -f "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -gt 524288 ] && mv -f "$f" "$f.1" 2>/dev/null || true
+    {
+        echo "=== $(date '+%F %T') weread ${1:-?} -> ${2:-gone} ==="
+        awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
+        [ -r /sys/block/zram0/mm_stat ] && echo "zram $(cat /sys/block/zram0/mm_stat)"
+        echo "--- events"
+        adb_sh 'logcat -b events -d -t 600' 2>/dev/null | tr -d '\r' \
+            | grep -a -E 'am_kill|am_proc_died|am_anr|am_crash|am_low_memory|am_pss' | tail -40
+        echo "--- kernel"
+        dmesg 2>/dev/null | grep -i -E 'lowmemorykiller|oom|killed process|out of memory' | tail -20
+        echo "--- crash buffer"
+        adb_sh 'logcat -d -b crash -t 300' 2>/dev/null | tr -d '\r' | tail -60
+        echo "--- anr trace"
+        anr_collect 2>/dev/null || true
+        _an=$(ls -t "$VD"/logs/anr-*.txt 2>/dev/null | head -1)
+        [ -n "$_an" ] && echo "latest=${_an##*/}"
+        echo "--- anr logcat (CPU usage block)"
+        adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' | grep -a -A 60 'ANR in com.tencent.weread' | tail -160
+        echo
+    } >> "$f" 2>/dev/null
+}
+
+weread_watch() {
+    _wp=$(pidof com.tencent.weread.eink 2>/dev/null | awk '{print $1}')
+    _old=$(cat "$W/weread.pid" 2>/dev/null)
+    case "$_old" in ''|*[!0-9]*) _old= ;; esac
+    if [ "$_wp" != "$_old" ]; then
+        # 只在之前确实跑过、或现在刚起来时记录（首次启动也记一条，便于对照）
+        [ -n "$_old" ] || [ -n "$_wp" ] && ( weread_events "$_old" "$_wp" ) </dev/null >>"$LOG" 2>&1 &
+        [ -n "$_wp" ] && echo "$_wp" > "$W/weread.pid" || rm -f "$W/weread.pid"
+    fi
 }
 
 dump_android_crash() {  # $1 = 旧 pid，$2 = 新 pid
@@ -343,6 +472,9 @@ watchdog() {
         if [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ]; then
             type wifi_ps_tick >/dev/null 2>&1 && wifi_ps_tick
             [ -f $W/booted ] && type bgnice_tick >/dev/null 2>&1 && bgnice_tick     # 后台应用降优先级（bgnice.sh）
+            type weread_health >/dev/null 2>&1 && weread_health
+            type weread_watch >/dev/null 2>&1 && weread_watch
+            type perf_minute >/dev/null 2>&1 && perf_minute
             [ -f $W/booted ] && type compile_watch >/dev/null 2>&1 && compile_watch
             cur_st_bat=$(kobo_battery 2>/dev/null)
             kobo_is_charging && cur_st_chg=1 || cur_st_chg=0

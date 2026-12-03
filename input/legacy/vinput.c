@@ -7,7 +7,8 @@
  * key events on a second virtual device ("veradroid-keys") or run as host actions.
  *
  *   edge gestures (single finger, never forwarded):
- *       start in the bottom edge and swipe up      -> BACK button (G_BACK_REVEAL); swipe again / tap it -> KEY_BACK
+ *       start in the bottom edge and swipe up      -> G_EDGE_HOME=1: action "home" (Kobo: always back to the desktop);
+ *                                                     otherwise BACK button (G_BACK_REVEAL), swipe again / tap it -> KEY_BACK
  *       start in the top edge and swipe down       -> action "panel"
  *   two fingers (second finger within --window ms of the first; never forwarded):
  *       tap                                         -> action "clear"   (full-screen refresh)
@@ -18,12 +19,13 @@
  *       towards Android first)
  *
  * Each gesture can be switched off on its own (--gconf FILE, KEY=0|1 lines, re-read on the next touch after it changes):
- *   G_EDGE_BACK (bottom edge up -> back)  G_BACK_REVEAL (two-stage: reveal, then confirm)  G_EDGE_PANEL (top edge down -> panel)
+ *   G_EDGE_BACK (bottom edge up -> back)  G_EDGE_HOME (bottom edge up -> home, overrides G_EDGE_BACK)
+ *   G_BACK_REVEAL (two-stage: reveal, then confirm)  G_EDGE_PANEL (top edge down -> panel)
+ *   G_BACK_EXCLUDE=pkg,pkg  -- no bottom-edge back while one of these apps is in front (--fg FILE holds the foreground
+ *   package, written by VeraHome). WeRead uses its own swipe-up for the reader toolbar. Ignored when G_EDGE_HOME=1.
  *   G_TWO_TAP (clear)  G_TWO_LONG (invert)
  *   G_TWO_BACK (two-finger horizontal -> back)  G_TWO_SLIDE (two-finger vertical -> light / warmth)
  *   G_CORNERS=tl,bl  -- only these corners take the long press (the ones with an action; "none" = no corner; key absent = all).
- *   G_BACK_EXCLUDE=pkg,pkg  -- no bottom-edge back while one of these apps is in front (--fg FILE holds the foreground
- *   package, written by VeraHome). WeRead uses its own swipe-up for the reader toolbar.
  *   With every two-finger gesture off, two-finger touches go to Android (pinch zoom).
  *
  * Actions run  sh <actdir>/action.sh <name> [arg]  (the host decides what they do), and are logged.
@@ -119,6 +121,9 @@ static int W = 1272, H = 1696, EDGE = 60, EDGE_TOP = -1, TOUCH_DEBUG = 0, WINDOW
 static const char *LOGF = "/dev/null", *ACT = "", *FLAGF = NULL, *INJECT = NULL, *GCONF = NULL, *FGF = NULL;
 /* per-gesture switches (--gconf) */
 static int G_EDGE_BACK = 1, G_EDGE_PANEL = 1, G_EDGE_LIGHT = 1, G_EDGE_LIGHT_SWAP = 0, G_TWO_TAP = 1, G_TWO_LONG = 1, G_TWO_BACK = 1, G_TWO_SLIDE = 1;
+/* 下边上滑回桌面（Kobo 的 settings 写 G_EDGE_HOME=1）：action("eb","home") 走宿主的 ctl/act.home，桌面由 VeraHome 拉起。
+   老机型不写这一项，保持原来的“返回 / 两段确认 / 排除应用”行为。 */
+static int G_EDGE_HOME = 0;
 static int G_TAP = 1, G_TAP_KEY = KEY_VOLUMEDOWN;   /* bezel double tap (gesture_tap) -> this key, see the header */
 static int tapfd = -1;
 static int BOOST_MS = 150, BOOST_KHZ = 0, SCROLL_PX = 20, PASS_PX = 12;   /* touch boost / scroll hints, see the header */
@@ -147,6 +152,7 @@ static const char *TAPDEV = NULL;
 static int G_EDGE_SENS = 1;            /* edge swipe sensitivity: 0 low, 1 standard, 2 high (scales the strip width and the swipe distance) */
 static int EDGE_SWIPE;                 /* defined with its default further down */
 static int EDGE_BASE = -1, EDGE_TOP_BASE = -1, EDGE_SWIPE_BASE = -1;   /* command-line values, captured at startup */
+
 static char G_BACK_EXCLUDE[512] = "";
 static char G_CORNERS[24] = "all";   /* corners whose long press is a gesture ("tl,bl", "" = none, "all"); others stay Android's */
 /* bottom edge in thirds (G_EDGE_THIRDS): G_EB[0..2] = left / middle / right swipe up, G_EB[3] = swipe up and hold */
@@ -212,7 +218,7 @@ static void gconf_load(void)
     long long sig = !ok ? -1 : (long long)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000 + (long long)st.st_size * 7919;
     if (sig == gconf_sig) return;
     gconf_sig = sig;
-    G_EDGE_BACK = G_EDGE_PANEL = G_EDGE_LIGHT = G_TWO_TAP = G_TWO_LONG = G_TWO_BACK = G_TWO_SLIDE = 1; G_EDGE_LIGHT_SWAP = 0; G_BACK_EXCLUDE[0] = 0; G_EDGE_SENS = 1;
+    G_EDGE_BACK = G_EDGE_PANEL = G_EDGE_LIGHT = G_TWO_TAP = G_TWO_LONG = G_TWO_BACK = G_TWO_SLIDE = 1; G_EDGE_LIGHT_SWAP = 0; G_EDGE_SENS = 1; G_EDGE_HOME = 0; G_BACK_EXCLUDE[0] = 0;
     G_TAP = 1; G_TAP_KEY = KEY_VOLUMEDOWN; snprintf(G_CORNERS, sizeof(G_CORNERS), "all");
     BOOST_MS = 150; BOOST_KHZ = 0; SCROLL_PX = 20; PASS_PX = 12; FAST_DRAG = 1; HELD_REPLAY = 0; TAP_PX = 28;
     IDLE_CAP_MS = 10000; IDLE_CAP_KHZ = 792000; FL_TIMEOUT = 0;
@@ -268,6 +274,7 @@ static void gconf_load(void)
             }
             else if (!strcmp(line, "G_EDGE_SENS")) { G_EDGE_SENS = atoi(v); if (G_EDGE_SENS < 0 || G_EDGE_SENS > 2) G_EDGE_SENS = 1; }
             else if (!strcmp(line, "G_CORNERS")) snprintf(G_CORNERS, sizeof(G_CORNERS), "%s", strcmp(v, "none") ? v : "");
+            else if (!strcmp(line, "G_EDGE_HOME")) G_EDGE_HOME = b;
             else if (!strcmp(line, "G_BACK_EXCLUDE")) { snprintf(G_BACK_EXCLUDE, sizeof(G_BACK_EXCLUDE), "%s", strcmp(v, "none") ? v : ""); }
             else if (!strcmp(line, "AUTO_ROTATE")) { G_AUTO_ROTATE = b; if (!G_AUTO_ROTATE) gyro_want = -1; }
             else if (!strcmp(line, "KEY_SWAP")) { KEY_SWAP = b; }
@@ -298,8 +305,9 @@ static void gconf_load(void)
     }
     logf_("gconf: edge_sens=%d (strip %d/%d px, swipe %d px) boost=%dms/%dkHz scroll_px=%d auto_rot=%d key_swap=%d",
           G_EDGE_SENS, EDGE, EDGE_TOP, EDGE_SWIPE, BOOST_MS, BOOST_KHZ, SCROLL_PX, G_AUTO_ROTATE, KEY_SWAP);
-    logf_("gconf: edge_back=%d edge_panel=%d edge_light=%d/%d two_tap=%d two_long=%d two_back=%d two_slide=%d exclude=%s",
-          G_EDGE_BACK, G_EDGE_PANEL, G_EDGE_LIGHT, G_EDGE_LIGHT_SWAP, G_TWO_TAP, G_TWO_LONG, G_TWO_BACK, G_TWO_SLIDE, G_BACK_EXCLUDE[0] ? G_BACK_EXCLUDE : "-");
+    logf_("gconf: edge_back=%d edge_home=%d edge_panel=%d edge_light=%d/%d two_tap=%d two_long=%d two_back=%d two_slide=%d exclude=%s",
+          G_EDGE_BACK, G_EDGE_HOME, G_EDGE_PANEL, G_EDGE_LIGHT, G_EDGE_LIGHT_SWAP, G_TWO_TAP, G_TWO_LONG, G_TWO_BACK, G_TWO_SLIDE,
+          G_BACK_EXCLUDE[0] ? G_BACK_EXCLUDE : "-");
     if (G_EDGE_THIRDS) logf_("gconf: bottom edge thirds: left=%s middle=%s right=%s hold=%s (%d ms)", G_EB[0], G_EB[1], G_EB[2], G_EB[3], G_EB_HOLD_MS);
 }
 /* is the foreground app (VeraHome writes it to --fg) in G_BACK_EXCLUDE? */
@@ -432,6 +440,14 @@ static void back_key(void)
     epd_dir(-1);
     key_tap(KEY_BACK);
     action("hint", "back");
+}
+
+/* 下边上滑回桌面：走宿主的 ctl/act.home（VeraHome 的 HostService 会 goHome），
+   这套 Android 里 KEY_HOME 不一定会拉起桌面；这个路径是验证过能用的。 */
+static void home_key(void)
+{
+    epd_dir(-1);
+    action("eb", "home");
 }
 
 /* ---- touch state ---- */
@@ -987,6 +1003,7 @@ static int back_button_hit(int x, int y)
 static void eb_swipe(int lifted)
 {
     if (eb_third < 0) {
+        if (G_EDGE_HOME) { logf_("edge swipe up -> home"); home_key(); return; }
         if (G_BACK_REVEAL) {
             if (back_armed_until && now_ms() < back_armed_until) { back_reveal_fire("second swipe"); return; }
             back_reveal_show();
@@ -1330,8 +1347,10 @@ static void handle_frame(struct input_event *fr, int n)
                 back_reveal_fire("tap");
                 break;
             }
-            /* bottom-edge back: its own switch, and off while an excluded app (WeRead: swipe-up = toolbar) is in front */
-            int eb = EDGE_BACK && G_EDGE_BACK && active == 1 && sy > H - EDGE && !back_excluded();
+            /* Kobo（G_EDGE_HOME=1）：下边上滑固定回桌面，不受 G_EDGE_BACK / 应用排除列表影响。
+               老机型（没有 G_EDGE_HOME）：保持原来的 G_EDGE_BACK + G_BACK_EXCLUDE 行为。 */
+            int eb = EDGE_BACK && active == 1 && sy > H - EDGE
+                     && (G_EDGE_HOME || G_EDGE_BACK) && (G_EDGE_HOME || !back_excluded());
             /* gestures off: everything goes to Android except a swipe that starts in the bottom edge (back stays) */
             if (!gest && !eb) { for (int i = 0; i < n; i++) forward(&fr[i]); break; }
             t_down = now_ms();

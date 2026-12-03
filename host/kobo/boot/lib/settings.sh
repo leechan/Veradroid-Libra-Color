@@ -39,6 +39,7 @@ settings_defaults() {
     KFB_GESTURES=1
     KFB_EDGE_BACK=1
     G_EDGE_BACK=1
+    G_EDGE_HOME=1
     G_EDGE_PANEL=1
     G_EDGE_LIGHT=1
     G_EDGE_LIGHT_SWAP=0
@@ -47,11 +48,10 @@ settings_defaults() {
     G_TWO_BACK=1
     G_TWO_SLIDE=1
     G_EDGE_SENS=1
-    G_EDGE_THIRDS=0
+    G_EDGE_THIRDS=1
     G_BACK_REVEAL=1; G_BACK_REVEAL_MS=4000
     G_EB_L=appopt; G_EB_M=home; G_EB_R=back
     G_EB_HOLD=switch; G_EB_HOLD_MS=500
-    G_BACK_EXCLUDE=com.tencent.weread.eink
     UPDATE_BACKUP=off
     DNS_MODE=auto
     G_WINDOW=60
@@ -179,8 +179,7 @@ settings_load() {
     # and do not clamp the idle ceiling below 1.5 GHz.
     if [ "$MODEL_ID" = libracolour ]; then
         case "$BOOST_MS" in ''|*[!0-9]*) BOOST_MS=400 ;; *) [ "$BOOST_MS" -lt 400 ] && BOOST_MS=400 ;; esac
-        G_BACK_EXCLUDE=
-        G_BACK_REVEAL=0      # 底边上滑直接返回，不再先弹“返回”按钮（旧 settings.conf 也盖掉）
+        G_BACK_REVEAL=0      # 底边上滑直接执行，不再先弹“返回”按钮（旧 settings.conf 也盖掉）
         case "$IDLE_CAP_KHZ" in ''|*[!0-9]*) IDLE_CAP_KHZ=1500000 ;; *) [ "$IDLE_CAP_KHZ" -lt 1500000 ] && IDLE_CAP_KHZ=1500000 ;; esac
     fi
     [ -f "$VD/settings.test" ] && . "$VD/settings.test"
@@ -205,7 +204,7 @@ settings_load() {
 }
 
 settings_publish() {
-    { for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_IMG KFB_SMOOTH KFB_REAGL_MIN KFB_SCROLLDU KFB_GCN KFB_NEWWIN KFB_ECLIPSE KFB_DARKCRUSH KFB_HEAVY_FLASH KFB_IMG_DITHER KFB_SKIA_OPT KFB_FONT_GAMMA IDLE_CAP_MS IDLE_CAP_KHZ FL_TIMEOUT KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE PAGE_KEYS_SWAP KEY_NEXT_LONG KEY_PREV_LONG KEY_LONG_MS RETURN_MODE LOWMEM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_EDGE_LIGHT G_EDGE_LIGHT_SWAP G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_BACK_REVEAL G_BACK_REVEAL_MS G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS G_BACK_EXCLUDE G_TWO_TAP_ACT G_TWO_LONG_ACT STORAGE_AUTO USB_ASK WIFI_PS APP_COMPILE TIME_12_24 GESTURE_HINT BOOST_MS BOOST_KHZ KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG; do
+    { for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_IMG KFB_SMOOTH KFB_REAGL_MIN KFB_SCROLLDU KFB_GCN KFB_NEWWIN KFB_ECLIPSE KFB_DARKCRUSH KFB_HEAVY_FLASH KFB_IMG_DITHER KFB_SKIA_OPT KFB_FONT_GAMMA IDLE_CAP_MS IDLE_CAP_KHZ FL_TIMEOUT KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE PAGE_KEYS_SWAP KEY_NEXT_LONG KEY_PREV_LONG KEY_LONG_MS RETURN_MODE LOWMEM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_EDGE_LIGHT G_EDGE_LIGHT_SWAP G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_BACK_REVEAL G_BACK_REVEAL_MS G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS G_TWO_TAP_ACT G_TWO_LONG_ACT STORAGE_AUTO USB_ASK WIFI_PS APP_COMPILE TIME_12_24 GESTURE_HINT BOOST_MS BOOST_KHZ KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG; do
           eval "echo $k=\${GLOB_$k:-\$$k}"
       done; } > "$X/settings.tmp" \
         && printf 'SYSTEM_FONT=%s\nSYSTEM_FONT_LIVE=%s\n' "$SYSTEM_FONT" "$(cat "$W/sysfont/android" 2>/dev/null)" >> "$X/settings.tmp" \
@@ -221,7 +220,7 @@ settings_apply() {
     tf_changed=0
     while IFS='=' read -r k v; do
         case "$k" in
-            KFB_CONTRAST|KFB_DITHER|KFB_FLASH|KFB_INVERT|KFB_LIGHTF|KFB_DARKEN|KFB_MODE|KFB_SETTLE|KFB_HOLD|KFB_ANIM_MODE|KFB_ANIM_DIR|KFB_ANIM_STEPS|KFB_ANIM_MIN|KFB_IMG|KFB_SMOOTH|KFB_REAGL_MIN|KFB_SCROLLDU|KFB_GCN|KFB_NEWWIN|KFB_ECLIPSE|KFB_DARKCRUSH|KFB_HEAVY_FLASH|KFB_IMG_DITHER|KFB_SKIA_OPT|KFB_FONT_GAMMA|IDLE_CAP_MS|IDLE_CAP_KHZ|FL_TIMEOUT|KFB_GESTURES|KFB_ROTATE|KFB_AUTO_ROTATE|PAGE_KEYS_SWAP|KEY_NEXT_LONG|KEY_PREV_LONG|KEY_LONG_MS|RETURN_MODE|LOWMEM|DNS_MODE|G_TL|G_TR|G_BL|G_BR|G_EDGE_BACK|G_EDGE_PANEL|G_EDGE_LIGHT|G_EDGE_LIGHT_SWAP|G_EDGE_THIRDS|G_EB_L|G_EB_M|G_EB_R|G_EB_HOLD|G_EB_HOLD_MS|G_BACK_REVEAL|G_BACK_REVEAL_MS|G_TWO_TAP|G_TWO_LONG|G_TWO_BACK|G_TWO_SLIDE|G_EDGE_SENS|G_BACK_EXCLUDE|G_TWO_TAP_ACT|G_TWO_LONG_ACT|STORAGE_AUTO|USB_ASK|WIFI_PS|APP_COMPILE|TIME_12_24|GESTURE_HINT|BOOST_MS|BOOST_KHZ|KFB_SCROLLDELAY|KFB_SCROLLSTYLE|KFB_SCROLLWFM|FAST_DRAG|SLEEP_TIMEOUT)
+            KFB_CONTRAST|KFB_DITHER|KFB_FLASH|KFB_INVERT|KFB_LIGHTF|KFB_DARKEN|KFB_MODE|KFB_SETTLE|KFB_HOLD|KFB_ANIM_MODE|KFB_ANIM_DIR|KFB_ANIM_STEPS|KFB_ANIM_MIN|KFB_IMG|KFB_SMOOTH|KFB_REAGL_MIN|KFB_SCROLLDU|KFB_GCN|KFB_NEWWIN|KFB_ECLIPSE|KFB_DARKCRUSH|KFB_HEAVY_FLASH|KFB_IMG_DITHER|KFB_SKIA_OPT|KFB_FONT_GAMMA|IDLE_CAP_MS|IDLE_CAP_KHZ|FL_TIMEOUT|KFB_GESTURES|KFB_ROTATE|KFB_AUTO_ROTATE|PAGE_KEYS_SWAP|KEY_NEXT_LONG|KEY_PREV_LONG|KEY_LONG_MS|RETURN_MODE|LOWMEM|DNS_MODE|G_TL|G_TR|G_BL|G_BR|G_EDGE_BACK|G_EDGE_PANEL|G_EDGE_LIGHT|G_EDGE_LIGHT_SWAP|G_EDGE_THIRDS|G_EB_L|G_EB_M|G_EB_R|G_EB_HOLD|G_EB_HOLD_MS|G_BACK_REVEAL|G_BACK_REVEAL_MS|G_TWO_TAP|G_TWO_LONG|G_TWO_BACK|G_TWO_SLIDE|G_EDGE_SENS|G_TWO_TAP_ACT|G_TWO_LONG_ACT|STORAGE_AUTO|USB_ASK|WIFI_PS|APP_COMPILE|TIME_12_24|GESTURE_HINT|BOOST_MS|BOOST_KHZ|KFB_SCROLLDELAY|KFB_SCROLLSTYLE|KFB_SCROLLWFM|FAST_DRAG|SLEEP_TIMEOUT)
                 case "$v" in ''|*[!0-9A-Za-z._,+-]*) continue ;; esac
                 grep -v "^$k=" "$SYS/settings.conf" > "$sfile.conf" 2>/dev/null || true
                 [ "$v" = default ] || echo "$k=$v" >> "$sfile.conf"
@@ -301,7 +300,7 @@ gestures_write() {
         case "$a" in ''|none) ;; *) gc="${gc:+$gc,}${c%%:*}" ;; esac
     done
     {
-        for k in G_EDGE_BACK G_EDGE_PANEL G_EDGE_LIGHT G_EDGE_LIGHT_SWAP G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_BACK_REVEAL G_BACK_REVEAL_MS G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS G_BACK_EXCLUDE BOOST_MS BOOST_KHZ FAST_DRAG; do
+        for k in G_EDGE_BACK G_EDGE_HOME G_EDGE_PANEL G_EDGE_LIGHT G_EDGE_LIGHT_SWAP G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_BACK_REVEAL G_BACK_REVEAL_MS G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS BOOST_MS BOOST_KHZ FAST_DRAG; do
             eval "echo $k=\$$k"
         done
         echo "G_CORNERS=${gc:-none}"
@@ -325,11 +324,24 @@ dns_apply() {
         aliyun)  ANDROID_DNS="223.5.5.5 223.6.6.6"; d1=223.5.5.5; d2=223.6.6.6 ;;
         tencent) ANDROID_DNS="119.29.29.29 182.254.116.116"; d1=119.29.29.29; d2=182.254.116.116 ;;
         google)  ANDROID_DNS="8.8.8.8 8.8.4.4"; d1=8.8.8.8; d2=8.8.4.4 ;;
-        *)       ANDROID_DNS="223.5.5.5 223.6.6.6"; d1=223.5.5.5; d2=223.6.6.6 ;;
+        *)
+            # auto：优先用 DHCP / 路由器给的 DNS。公司、校园网经常屏蔽 223.5.5.5 这类外部 DNS，
+            # 硬写它就会出现“已连接、IP 能通，但网页/应用全都解析不了 = 没有网”。外部 DNS 只做兜底。
+            _res=$(readlink -f /etc/resolv.conf 2>/dev/null || echo /etc/resolv.conf)
+            _ddns=$(awk '/^nameserver/{print $2}' "$_res" /var/run/dhcpcd/resolv.conf /var/lib/dhcpcd/resolv.conf 2>/dev/null \
+                    | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | awk '!seen[$0]++' | head -4 | tr '\n' ' ')
+            if [ -n "$_ddns" ]; then ANDROID_DNS="$_ddns 223.5.5.5"; else ANDROID_DNS="223.5.5.5 223.6.6.6"; fi
+            set -- $ANDROID_DNS; d1=$1; d2=${2:-$1} ;;
     esac
     hostnet_write 2>/dev/null || true
     pid=$(cat "$W/pid" 2>/dev/null)
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && type vd_in >/dev/null 2>&1; then
-        P=$pid; $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns 100 '' $d1 $d2" >/dev/null 2>&1 || true
+        P=$pid
+        # ndc 走 chroot 进 Android：容器忙时可能卡很久，限 4 秒，别把连接收尾一起拖住
+        if type vd_timeout >/dev/null 2>&1; then
+            vd_timeout 4 $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns 100 '' $d1 $d2" >/dev/null 2>&1 || true
+        else
+            $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns 100 '' $d1 $d2" >/dev/null 2>&1 || true
+        fi
     fi
 }

@@ -191,6 +191,10 @@ static long long last_big_ms = -100000;
    animation frame and the frames after it would be drawn over it without a flash again); the frame is held until the
    picture has been still for flash_quiet_ms (at most flash_max_ms after the flip began) and the settled picture flashes. */
 static int flash_quiet_ms = 180, flash_max_ms = 1200;
+/* 动画开启时：到全刷页先让这一轮翻页动画跑完，静止后再补一次整屏全刷。
+   过去直接在动画中间全刷，动画帧随后又重画（双闪），或者动画帧不断替换待刷页导致全刷永不发生（丢页）。 */
+static int pend_flash = 0;
+static long long pend_flash_at = 0, pend_flash_t0 = 0;
 static long long flash_t0 = 0;           /* when the flip that reached the count began */
 static unsigned long n_flash = 0;   /* GC16 full flashes sent, for the log */
 static long long last_draw_ms = 0;   /* when we last sent something to the panel */
@@ -250,6 +254,12 @@ static int rot_dir(int dir)
    waits up to hold_ms for a following frame; if one comes, only the newer picture is drawn. 0 = off (old behaviour). */
 static int hold_ms = 70;
 static int hold_pct = 3;
+/* Keyboard keys are small boxes in the bottom 45%. Holding the key's black "pressed" frame a bit longer lets the
+   release frame (white key + the character in the text field) replace it, so one character costs one panel
+   refresh instead of two (press + release), which is what made typing feel slow. A deliberate press longer than
+   this still shows the pressed state, and any change that is not a small bottom-area box keeps hold_ms. */
+static int hold_key_ms = 260;
+static int hold_used_ms = 0;
 /* KFB_FLASH counts page turns of the content, not every large change. 0.96 report (阅读 / Legado settings, a WebDav
    account dialog with VeraIME): the keyboard showing / hiding (the bottom ~45 % of the screen, and the app relayouting
    above it) and dialogs opening / closing were counted as pages, so with a reader profile (KFB_FLASH=6) every third
@@ -1710,7 +1720,9 @@ static void push_region(int x0, int y0, int x1, int y1, int mode)
                 memcpy(reg_rgba + (size_t)j * w * 4, cur_rgba + ((size_t)(y0 + j) * W + x0) * 4, (size_t)w * 4);
             cbuf = reg_rgba;
         }
-        if (push_color(cbuf, x0, y0, w, h, mode) >= 0) {
+        int _pc = push_color(cbuf, x0, y0, w, h, mode);
+        if (_pc < 0) fprintf(stderr, "[%lld] PUSHFAIL color mode=%d %dx%d+%d+%d ret=%d\n", now_ms(), mode, w, h, x0, y0, _pc);
+        if (_pc >= 0) {
             for (int j = 0; j < h; j++)
                 memcpy(prev_y8 + (size_t)(y0 + j) * W + x0, cur_y8 + (size_t)(y0 + j) * W + x0, (size_t)w);
             prev_valid = 1;
@@ -1731,7 +1743,9 @@ static void push_region(int x0, int y0, int x1, int y1, int mode)
             memcpy(reg_buf + (size_t)j * w, cur_y8 + (size_t)(y0 + j) * W + x0, (size_t)w);
         buf = reg_buf;
     }
-    if (push_y8(buf, x0, y0, w, h, mode) >= 0) {
+    int _pr = push_y8(buf, x0, y0, w, h, mode);
+    if (_pr < 0) fprintf(stderr, "[%lld] PUSHFAIL y8 mode=%d %dx%d+%d+%d ret=%d\n", now_ms(), mode, w, h, x0, y0, _pr);
+    if (_pr >= 0) {
         for (int j = 0; j < h; j++)
             memcpy(prev_y8 + (size_t)(y0 + j) * W + x0, buf + (size_t)j * w, (size_t)w);
         prev_valid = 1;
@@ -1795,9 +1809,34 @@ static int show_page(const uint8_t *shm, int page, int mode, int force_full, int
     if (r) { pend_y0 = fy0; pend_y1 = fy1; } else pend_y0 = -1;
     return r;
 }
+/* 到 KFB_FLASH 页数时，直接把这一页整屏闪刷出来，作为这次翻页本身（不做滑动动画）：
+   先把共享缓冲里的新页完整重建，避免只刷到上一帧或半屏；再推整屏 GC16。
+   这样全刷和翻页是同一时刻，不跟手的问题就不存在了。 */
+static void flash_page_now(const uint8_t *shm, int page)
+{
+#ifdef FBINK_FOR_KOBO
+    prev_has_heavy = cur_has_heavy;
+#endif
+    anim_next = 0; once_dir = -1;
+    const uint8_t *pg = page_at(shm, page, (size_t)(g_rot ? LW * LH * 4 : W * H * 4));
+    if (g_rot) {
+        rgba_to_y8_rot(pg, 0, 0, g_rot == 180 ? VW : LW, LH, cur_y8);
+        lightf_pass(cur_y8, W, W, H, 0, H);
+    } else {
+        rgba_to_y8_opaque(pg, W * 4, 0, 0, W, H, cur_y8);
+        lightf_pass(cur_y8, W, W, H, 0, H);
+        if (g_color && cur_rgba) rgba_copy_region(pg, W * 4, 0, 0, W, H, cur_rgba);
+    }
+    push_region(0, 0, W, H, M_FULL);
+}
 static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full, int may_hold, int may_pace, int fy0, int fy1)
 {
     long long tc0 = now_ms();
+    if (pend_flash) {
+        /* 有后续帧（例如右下角页码）就顺延一点，把它一起刷进去；但只等一小会儿，不让全刷明显滞后 */
+        long long d = tc0 + 120;
+        pend_flash_at = d < pend_flash_t0 + 2500 ? d : pend_flash_t0 + 2500;
+    }
     last_page = page;
     int color_panel = 0;
 #ifdef FBINK_FOR_KOBO
@@ -1887,6 +1926,8 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
     }
 #endif
     if (!prev_valid || force_full) {
+        /* 面板正忙时直接推全刷会被驱动丢掉（用户：该全刷那页白按）。可节流时先挂起，等空闲再发。 */
+        if (force_full && prev_valid && may_pace && busy_any(now_ms())) return 2;
         if (mode == M_FULL) { flip_count = 0; gc_count = 0; }
 #ifdef FBINK_FOR_KOBO
         prev_has_heavy = cur_has_heavy;
@@ -1997,7 +2038,17 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
     }
     /* a small change: let the caller wait a moment for the frame that usually follows (prev_y8 is untouched, so the next
        call diffs against what is really on the panel) */
-    if (may_hold && hold_ms > 0 && mode == M_AUTO && !g_scroll && total < (long)W * H * hold_pct / 100) return 1;
+    {
+        int hm = hold_ms;
+        if (hm > 0 && mode == M_AUTO && !g_scroll && nc == 1 &&
+            (cx1[0] - cx0[0]) <= 220 && (cy1[0] - cy0[0]) <= 220 &&
+            cy0[0] >= H * 55 / 100)
+            hm = hold_key_ms;                       /* a keyboard key: wait for the release frame */
+        if (may_hold && hm > 0 && mode == M_AUTO && !g_scroll && total < (long)W * H * hold_pct / 100) {
+            hold_used_ms = hm;
+            return 1;
+        }
+    }
 #ifdef FBINK_FOR_KOBO
     /* Coalesce status-bar-only micro-ticks (clock/battery within top/bottom 56px strip, <=360px wide) during active
        reading (<180s since last page turn): leaving prev_y8 untouched lets the next page turn flush the status bar
@@ -2063,7 +2114,20 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         int newflip = flip_gap_ms <= 0 || t - last_big_ms >= flip_gap_ms;
         last_big_ms = t;
         flipped = 1;
-        if (newflip && ++flip_count >= flash_every) { flip_count = 0; gc_count = 0; g_burst = 0; return 3; }   /* the caller flashes the settled picture */
+        if (newflip && ++flip_count >= flash_every) {
+            /* 到全刷页：滑页动画照常做，动画一结束立刻整屏闪一次（全刷跟着翻页走）。
+               这一帧继续往下走，由下面的动画分支在 push 完动画后补刷。 */
+            flip_count = 0; gc_count = 0; g_burst = 0;
+            if (anim_mode && g_reader_mode && page_like(vbx0, vby0, vbx1, vby1, vrows)) {
+                if (!pend_flash) pend_flash_t0 = now_ms();
+                pend_flash = 1;
+                pend_flash_at = now_ms() + 200;   /* 只在没走到动画时兜底 */
+                fprintf(stderr, "[%lld] FLASHANIM page=%d\n", now_ms(), page);
+            } else {
+                fprintf(stderr, "[%lld] FLASHDUE page=%d anim=%d mode=%d\n", now_ms(), page, anim_next, mode);
+                return 3;
+            }
+        }
         if (g_tlog)
             fprintf(stderr, "[%lld] epd: flip %s %d/%d\n", t, newflip ? "new" : "same", flip_count, flash_every);
     }
@@ -2083,7 +2147,15 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         flip_count = 0; gc_count = 0; g_burst = 0; n_heavy_flash++;
         fprintf(stderr, "[%lld] epd: leaving heavy image/dark page (cur_heavy=%d) -> flash when still\n",
                 last_heavy_flash, cur_has_heavy);
-        return 3;
+        if (anim_mode && g_reader_mode) {
+            if (!pend_flash) pend_flash_t0 = now_ms();
+            pend_flash = 1;
+            pend_flash_at = now_ms() + 200;
+            fprintf(stderr, "[%lld] FLASHANIM-heavy page=%d\n", now_ms(), page);
+        } else {
+            fprintf(stderr, "[%lld] FLASHDUE-heavy page=%d anim=%d\n", now_ms(), page, anim_next);
+            return 3;
+        }
     }
 #endif
     {
@@ -2116,6 +2188,13 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
             push_region(0, wy0, W, wy1, wm);
             prev_has_heavy = cur_has_heavy;
             frame_big = 0; g_burst = 0;
+            if (pend_flash) {
+                /* 滑页动画刚结束：立刻整屏闪一次，和这次翻页同一时刻，不再延后。
+                   面板还在收尾（busy）就交给主循环，空闲后马上补。 */
+                pend_flash = 0;
+                if (busy_any(now_ms())) { pend_flash = 1; pend_flash_at = now_ms() + 30; }
+                else { fprintf(stderr, "[%lld] FLASHNOW page=%d\n", now_ms(), page); flash_page_now(shm, page); }
+            }
             return 0;
         }
     }
@@ -2240,16 +2319,36 @@ static void bg_text(const struct bg_font *f, const char *s, int x, int y, int ma
         x += g->adv;
     }
 }
-static void bg_fill(int x0, int y0, int x1, int y1, uint8_t v)
+/* 圆角矩形填充：四个角都圆角（和系统里的圆角卡片一致）。用于手势提示，不再画那个斜向的模拟阴影。 */
+static void bg_fill_round(int x0, int y0, int x1, int y1, int r, uint8_t v)
 {
-    for (int y = y0; y < y1; y++) memset(bg_log + (size_t)y * bg_lw + x0, v, (size_t)(x1 - x0));
+    int w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 0) return;
+    if (r < 0) r = 0;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    for (int y = y0; y < y1; y++) {
+        int dy = 0;
+        if (r > 0) {
+            if (y < y0 + r) dy = (y0 + r) - y;
+            else if (y >= y1 - r) dy = y - (y1 - r) + 1;
+        }
+        int a = x0, b = x1;
+        if (dy > 0) {
+            int inside = r * r - dy * dy;
+            if (inside < 0) inside = 0;
+            int s = 0; while ((s + 1) * (s + 1) <= inside) s++;   /* floor(sqrt(inside)) */
+            a = x0 + (r - s); b = x1 - (r - s);
+        }
+        if (a < b) memset(bg_log + (size_t)y * bg_lw + a, v, (size_t)(b - a));
+    }
 }
 /* lay the badge out in the logical picture; text = "caps|label|line 2" */
 static void bg_build(const char *pos, const char *icon, char *text)
 {
     char *caps = text, *label = strchr(text, '|'), *sub = NULL;
     if (label) { *label++ = 0; sub = strchr(label, '|'); if (sub) *sub++ = 0; } else { label = caps; caps = ""; }
-    const int FR = 3, GAP = 4, IN = 2, PAD = 20, SH = 8, ICG = 18;   /* outer frame, gap, inner frame, padding, shadow, icon gap */
+    const int BORDER = 4, PAD = 18, ICG = 18;   /* thin black border + padding + icon gap (no shadow) */
     int vlw = g_rot % 180 ? H : VW, vlh = g_rot % 180 ? VW : H;      /* visible logical size */
     int tw = bg_text_w(&bg_label, label), cw = bg_text_w(&bg_cap, caps), sw = sub ? bg_text_w(&bg_sub, sub) : 0;
     int colw = tw > cw ? tw : cw;
@@ -2258,19 +2357,20 @@ static void bg_build(const char *pos, const char *icon, char *text)
     int innerw = BG_ICON + ICG + colw;
     if (sw > innerw) innerw = sw;
     int innerh = toph + (sub ? 10 + bg_sub.h : 0);
-    int edge = FR + GAP + IN + PAD;
+    int edge = BORDER + PAD;
     int bw = innerw + 2 * edge, bh = innerh + 2 * edge;
-    if (bw + SH > vlw - 32) bw = vlw - 32 - SH;
-    bg_lw = bw + SH; bg_lh = bh + SH;
+    if (bw > vlw - 32) bw = vlw - 32;
+    if (bh > vlh - 32) bh = vlh - 32;
+    bg_lw = bw; bg_lh = bh;
     free(bg_log);
     bg_log = malloc((size_t)bg_lw * bg_lh);
     if (!bg_log) { bg_on = 0; return; }
     memset(bg_log, BG_TRANSP, (size_t)bg_lw * bg_lh);
-    bg_fill(SH, SH, bg_lw, bg_lh, 0);                     /* shadow */
-    bg_fill(0, 0, bw, bh, 0);                             /* outer frame */
-    bg_fill(FR, FR, bw - FR, bh - FR, 255);
-    bg_fill(FR + GAP, FR + GAP, bw - FR - GAP, bh - FR - GAP, 0);   /* inner frame */
-    bg_fill(FR + GAP + IN, FR + GAP + IN, bw - FR - GAP - IN, bh - FR - GAP - IN, 255);
+    /* 和系统界面一致的圆角白卡片：2dp 左右的黑边、14dp 圆角、没有阴影 */
+    int R = bh / 2;                 /* 全圆角：左右两端是半圆（胶囊形） */
+    if (R * 2 > bw) R = bw / 2;
+    bg_fill_round(0, 0, bw, bh, R, 0);                                                          /* black border */
+    bg_fill_round(BORDER, BORDER, bw - BORDER, bh - BORDER, R > BORDER ? R - BORDER : 0, 255);  /* white paper */
     const uint8_t *ib = NULL;
     for (size_t k = 0; k < sizeof(bg_icons) / sizeof(bg_icons[0]); k++) if (!strcmp(bg_icons[k].name, icon)) ib = bg_icons[k].bits;
     int ix = edge, iy = edge + (toph - BG_ICON) / 2, rb = (BG_ICON + 7) / 8;
@@ -2548,6 +2648,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
         /* no timeout while idle: sleep until the Android side posts something, a refresh finishes or a signal arrives.
            A deadline only while a frame is held back or a clean-up is due. */
         long long deadline = -1, nowt = now_ms();
+        if (pend_flash && (deadline < 0 || pend_flash_at < deadline)) deadline = pend_flash_at;
         if (held_page >= 0) deadline = held_until;
         else if ((clean_ms > 0 || burst_dirty
 #ifdef FBINK_FOR_KOBO
@@ -2603,6 +2704,19 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 coll_dirty = 0;
 #endif
                 need_full = 1; pend_y0 = -1; qp_valid = 0; scroll_dirty = 0; scroll_frames = 0; scroll_on = 0; scroll_raw_y8 = 0; continue; }
+            if (pend_flash && nowt >= pend_flash_at) {
+                if (!busy_any(nowt)) {
+                    fprintf(stderr, "[%lld] FLASHNOW-fallback page=%d\n", nowt, last_page);
+                    flash_page_now(fbmem, last_page);
+                    pend_flash = 0;
+                    continue;
+                }
+                /* 面板忙：最多等 200ms 再看一次（或等新帧），避免空转把 CPU 打满 */
+                fd_set wf; FD_ZERO(&wf); FD_SET(ffd, &wf);
+                struct timeval tv = { 0, 200000 };
+                select(ffd + 1, &wf, NULL, NULL, &tv);
+                continue;
+            }
             if (held_page >= 0) {
                 int expired = nowt >= held_until;
                 if (held_why == 4) {   /* launch hold: the badge after 600 ms, then wait for content / the end of LAUNCH */
@@ -2621,7 +2735,15 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                     if (g_tlog)
                         fprintf(stderr, "[%lld] epd: page-count flash after %lld ms\n", nowt, nowt - flash_t0);
                     req_y0 = -1;
-                    show_page(fbmem, hp, M_FULL, 1, 0, 0);
+                    fprintf(stderr, "[%lld] FLASHGO page=%d busy=%d since=%lld\n", nowt, hp, busy_any(nowt) ? 1 : 0, nowt - flash_t0);
+                    int fr = show_page(fbmem, hp, M_FULL, 1, 0, 1);
+                    fprintf(stderr, "[%lld] FLASHRES page=%d ret=%d busy=%d\n", nowt, hp, fr, busy_any(nowt) ? 1 : 0);
+                    if (g_tlog) fprintf(stderr, "[%lld] epd: page-count flash result %d\n", nowt, fr);
+                    if (fr != 0) {
+                        /* 面板还忙着 / 这一帧没发出去：必须留着重试，否则这一次翻页就丢了（用户：第 7 页白按） */
+                        held_page = hp; held_mode = M_FULL; held_why = 2;
+                        held_until = nowt + 700;
+                    }
                     continue;
                 }
                 if (held_why == 6) {    /* SCROLLSTYLE 2: the drag is over and the frames stopped: the newest picture, once */
@@ -2636,7 +2758,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 /* held small change: nothing followed, draw it. Paced frame: the panel reported a refresh done, try again
                    (it stays back if another refresh still covers it); after the safety deadline draw it anyway. */
                 if (pend_y0 >= 0) { req_y0 = pend_y0; req_y1 = pend_y1; } else req_y0 = -1;
-                if (show_page(fbmem, hp, hm, 0, 0, held_why == 2 && !expired) == 2) {
+                if (show_page(fbmem, hp, hm, hm == M_FULL, 0, held_why == 2 && !expired) == 2) {
                     held_page = hp; held_mode = hm; held_why = 2;   /* keep the first deadline */
                 }
             } else if (scroll_dirty && !scroll_active(nowt) && !cl_valid) {
@@ -3068,6 +3190,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             if (held_page >= 0 && held_why == 3 && mode != M_FULL) {
                 /* a page-count flash is waiting for the picture to settle: this newer picture replaces it, the wait
                    starts again (up to flash_max_ms after the flip began); nothing is drawn in between */
+                fprintf(stderr, "[%lld] FLASHREPL held=%d new=%d anim=%d\n", nowt2, held_page, page, anim_next);
                 held_page = page;
                 held_until = nowt2 + flash_quiet_ms;
                 if (held_until > flash_t0 + flash_max_ms) held_until = flash_t0 + flash_max_ms;
@@ -3077,7 +3200,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             if (rall || ry1 <= ry0) req_y0 = -1; else { req_y0 = ry0; req_y1 = ry1; }
             int r = show_page(fbmem, page, mode, mode == M_FULL, !was_hold && !was_paced, !(was_paced && nowt2 >= held_until));
             if (r && !was_hold && !was_paced) held_t0 = nowt2;
-            if (r == 1) { held_page = page; held_mode = mode; held_why = 1; held_until = nowt2 + hold_ms; }
+            if (r == 1) { held_page = page; held_mode = mode; held_why = 1; held_until = nowt2 + (hold_used_ms > 0 ? hold_used_ms : hold_ms); hold_used_ms = 0; }
             if (r == 3) { held_page = page; held_mode = M_FULL; held_why = 3; flash_t0 = nowt2; held_until = nowt2 + flash_quiet_ms; }
             if (r && g_tlog)
                 fprintf(stderr, "[%lld] epd: kept back (%s)\n", now_ms(), r == 1 ? "small change" : r == 3 ? "page-count flash, waiting for the picture to settle" : "panel busy");

@@ -56,8 +56,9 @@ final class Cleaner {
     }
 
     static boolean keepAlive(Context c, String pkg) {
-        // 微信读书默认保留在后台：它有几百本书的书架，冷启动很慢；长按应用 →“保持后台”可以改回来
-        boolean def = "com.tencent.weread.eink".equals(pkg) || "com.tencent.weread".equals(pkg);
+        // 默认不保留：退出应用（回到桌面）就停掉，最省电、后台不占内存。
+        // 需要让某个应用常驻时，长按应用 →“保持后台”打开即可。
+        boolean def = false;
         try { return Store.prefs(c, "home").getBoolean("bgkeep_" + pkg, def); } catch (Throwable t) { return def; }
     }
 
@@ -96,7 +97,8 @@ final class Cleaner {
         // 回到桌面 / 切到别的应用也要清理：默认 0 个时，退出的应用会被停掉。
         // 切到另一个用户应用时多等 3 秒（不和它的冷启动抢），回桌面 1.2 秒就够。
         ui.removeCallbacks(enforce);
-        ui.postDelayed(enforce, toApp ? 3000 : 1200);
+        // 回桌面多等一会儿再清：刚退出时应用还是 perceptible/前台，太早清容易误杀（用户又马上切回去）
+        ui.postDelayed(enforce, toApp ? 3000 : 2500);
     }
 
     private static void enforceNow() {
@@ -206,7 +208,9 @@ final class Cleaner {
         try {
             List<ActivityManager.RunningAppProcessInfo> procs = ((ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getRunningAppProcesses();
             if (procs != null) for (ActivityManager.RunningAppProcessInfo p : procs) {
-                if (p.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE && p.pkgList != null) {
+                // 只保护前台 / 可见 / 有前台服务(<=200)的应用；刚退到桌面的“上一个应用”是 perceptible(230)，
+                // 以前把它也保护起来，所以退出后一直留在后台。现在不保护，退出即结束。
+                if (p.importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE && p.pkgList != null) {
                     for (String pkg : p.pkgList) protectedPkgs.add(pkg);
                 }
             }
@@ -241,6 +245,15 @@ final class Cleaner {
     private static void kill(ActivityManager am, String pkg) {
         // never the app in front, also when it came to the front after the list was made (user switched within the 3 s)
         if (pkg.equals(front)) { Log.i(TAG, "bgclean: " + pkg + " is in front now - left alone"); return; }
+        // 再看一眼真正的顶层 Activity：用户可能在清理开始后又切回了这个应用（日志里出现过 adj=100 还被杀）。
+        try {
+            List<ActivityManager.RunningTaskInfo> t = am.getRunningTasks(1);
+            if (t != null && !t.isEmpty() && t.get(0).topActivity != null
+                    && pkg.equals(t.get(0).topActivity.getPackageName())) {
+                Log.i(TAG, "bgclean: " + pkg + " is the top activity now - left alone");
+                return;
+            }
+        } catch (Throwable ignored) { }
         try { am.killBackgroundProcesses(pkg); } catch (Throwable t) { Log.w(TAG, "bgclean: " + pkg + ": " + t); }
         try { Thread.sleep(300); } catch (InterruptedException ignored) { }
         try {
@@ -251,11 +264,21 @@ final class Cleaner {
             for (ActivityManager.RunningAppProcessInfo p : procs) {
                 if (p.pkgList == null || !java.util.Arrays.asList(p.pkgList).contains(pkg)) continue;
                 uid = p.uid;
-                if (p.importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_BACKGROUND) onlyBackground = false;
+                // 以前只杀“缓存”(>=400)：刚退到桌面的应用还是 perceptible(230)，永远杀不掉，就一直留在后台。
+                // 现在把阈值放到 perceptible：只要不是前台/可见（别的应用在前面），退出去就结束进程。
+                if (p.importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE) onlyBackground = false;
             }
             if (uid < 0) return;   // 已经停了
-            if (!onlyBackground) { Log.i(TAG, "bgclean: " + pkg + " has a service / is visible - left alone"); return; }
+            if (!onlyBackground) { Log.i(TAG, "bgclean: " + pkg + " is visible / has a foreground service - left alone"); return; }
             if (pkg.equals(front)) { Log.i(TAG, "bgclean: " + pkg + " is in front now - left alone"); return; }
+            try {
+                List<ActivityManager.RunningTaskInfo> tt = am.getRunningTasks(1);
+                if (tt != null && !tt.isEmpty() && tt.get(0).topActivity != null
+                        && pkg.equals(tt.get(0).topActivity.getPackageName())) {
+                    Log.i(TAG, "bgclean: " + pkg + " became the top activity - left alone");
+                    return;
+                }
+            } catch (Throwable ignored) { }
             Object amn = Class.forName("android.app.ActivityManagerNative").getMethod("getDefault").invoke(null);
             amn.getClass().getMethod("killUid", int.class, int.class, String.class).invoke(amn, uid % 100000, uid / 100000, "VeraHome bgclean");
             Log.i(TAG, "bgclean: " + pkg + " process ended (killUid, background only)");

@@ -467,7 +467,7 @@ static int read_self_rss_kb(void)
     return -1;
 }
 
-static void lower_all_threads_nice8(void)
+static void set_all_threads_nice(int level)
 {
     void *d = opendir("/proc/self/task");
     if (!d) return;
@@ -476,10 +476,9 @@ static void lower_all_threads_nice8(void)
         if (ent->d_name[0] < '1' || ent->d_name[0] > '9')
             continue;
         unsigned int tid = (unsigned int)parse_uint(ent->d_name);
-        /* Match Koboweread SegDictRelease.java: keep :seg threads at nice 19 so background
-           21 MB IK dictionary loading and chapter segmentation only use leftover idle CPU
-           and never preempt main (0), TypeSetting (-6), or WRCommonPool (10). */
-        if (tid > 0) setpriority(PRIO_PROCESS, tid, 19);
+        /* Background (bookshelf, other apps): nice 19, the 21 MB IK dictionary load and chapter
+           segmentation only use leftover idle CPU. Foreground reading: nice 0 (see the loop). */
+        if (tid > 0) setpriority(PRIO_PROCESS, tid, level);
     }
     closedir(d);
 }
@@ -611,8 +610,15 @@ static void *weread_seg_opt_thread(void *unused)
 
     int ticks = 0;
     for (;;) {
-        lower_all_threads_nice8();
-        int step = (ticks < 20) ? 2 : 10;
+        /* 微信读书在前台时，主线程会同步等 :seg（触摸时 UrlTouch → getAllUrl，翻页时的分词也是）。
+           这时把 :seg 一直压在 nice 19 就是优先级反转：主线程在 binder 里等，:seg 抢不到 CPU
+           （系统一忙，nice 19 几乎分不到时间片），15 秒后就被判 ANR、进程被杀回书架。
+           前台阅读时 :seg 给回 nice 0（仍然低于主进程 -10、排版 -6），切走/回书架后再降回 19。 */
+        char fgb[64];
+        int n = read_small_file("/dev/kfb/fg", fgb, sizeof(fgb));
+        int level = (n > 0 && str_starts(fgb, "com.tencent.weread.eink")) ? 0 : 19;
+        set_all_threads_nice(level);
+        int step = (ticks < 20) ? 2 : 5;
         usleep((unsigned int)step * 1000000u);
         ticks += step;
     }

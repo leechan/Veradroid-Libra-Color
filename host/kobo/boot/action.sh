@@ -72,8 +72,8 @@ run_action() {
     case "$1" in
         ''|none) ;;
         back|home|panel|switch|appopt)
-            # 底边上滑返回：直接返回，不要再亮 "BACK|返回" 的小按钮（每个返回动作都会亮 800ms）
-            case "$1" in back) ;; home) hint home "HOME|桌面" ;; panel) ;; switch) hint switch "SWITCH APPS|切换" ;; esac
+            # 底边上滑：直接执行，不要再亮 "返回 / 桌面" 的小按钮（每个动作都会亮 800ms）
+            case "$1" in back|home) ;; panel) ;; switch) hint switch "SWITCH APPS|切换" ;; esac
             touch "$X/ctl/act.$1"; watch_ctl "act.$1" ;;
         kindle|return) hint kindle "KOBO|返回 Kobo"; send exit ;;
         clear|refresh) hint clear "REFRESH|清残影"; [ -p "$X/epd.fifo" ] && kill -0 "$(cat "$W/epd.pid" 2>/dev/null)" 2>/dev/null && fifo_put FULL ;;

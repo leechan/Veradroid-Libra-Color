@@ -632,6 +632,13 @@ compile_worker() {
             compile_status state=waiting reason=你在用机器，等空闲时再优化 code=busy "index=$idx" "total=$tot" "last=$last" "msg=你在用机器，等空闲时再优化"; compile_nap 30 || break; continue
         fi
         if alive $W/aot.pid; then compile_status state=waiting reason=正在优化桌面，稍后继续 code=busy "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last" "msg=正在优化桌面，稍后继续"; compile_nap 5 || break; continue; fi
+        # 用户正开着别的应用（读书 / 漫画 / 网页）时不开始新的 AOT：dex2oat 再 nice 19 也会占一个核和 eMMC，
+        # 微信读书的 :seg 分词被拖慢就会连带主线程 ANR（ANR 线程栈：main 卡在 getAllUrl 的 binder 里）。
+        # 回到桌面 / 空闲后再编，应用的 AOT 晚一点不影响使用。
+        case "$(compile_fg)" in
+            ''|com.veradroid.home) ;;
+            *) compile_status state=waiting reason=你在用应用，回桌面后再优化 code=busy "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last" "msg=你在用应用，回桌面后再优化"; compile_nap 30 || break; continue ;;
+        esac
         fg=$(compile_fg); line=; crun=
         while read -r cl_p cl_f; do
             [ -n "$cl_p" ] || continue

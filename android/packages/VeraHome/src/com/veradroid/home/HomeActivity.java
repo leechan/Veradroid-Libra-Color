@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -61,7 +62,7 @@ public class HomeActivity extends Activity {
         "KFB_ECLIPSE", "KFB_DARKCRUSH", "KFB_HEAVY_FLASH", "KFB_GCN", "KFB_NEWWIN", "KFB_SKIA_OPT", "KFB_FONT_GAMMA", "KFB_IMG_DITHER", "KFB_SCROLLDU", "KFB_IMG",
         "KFB_AUTO_ROTATE", "PAGE_KEYS_SWAP", "KEY_NEXT_LONG", "KEY_PREV_LONG", "KEY_LONG_MS", "IDLE_CAP_MS", "FL_TIMEOUT",
         "RETURN_MODE", "KFB_ANIM_MODE", "KFB_ANIM_STEPS", "KFB_ANIM_DIR", "KFB_ANIM_MIN", "KFB_SMOOTH", "KFB_PACE", "KFB_HOLD", "KFB_CLEAN", "KFB_REAGL_MIN",
-        "G_TL", "G_TR", "G_BL", "G_BR", "G_EDGE_BACK", "G_EDGE_PANEL", "G_EDGE_LIGHT", "G_EDGE_LIGHT_SWAP", "G_EDGE_SENS", "GESTURE_HINT", "G_TWO_TAP", "G_TWO_LONG", "G_TWO_BACK", "G_TWO_SLIDE", "G_BACK_EXCLUDE",
+        "G_TL", "G_TR", "G_BL", "G_BR", "G_EDGE_BACK", "G_EDGE_PANEL", "G_EDGE_LIGHT", "G_EDGE_LIGHT_SWAP", "G_EDGE_SENS", "GESTURE_HINT", "G_TWO_TAP", "G_TWO_LONG", "G_TWO_BACK", "G_TWO_SLIDE",
         "G_EDGE_THIRDS", "G_EB_L", "G_EB_M", "G_EB_R", "G_EB_HOLD", "G_EB_HOLD_MS" };
 
     private final Handler handler = new Handler();
@@ -69,6 +70,11 @@ public class HomeActivity extends Activity {
     private final Map<String, Long> installed = new HashMap<String, Long>();
     private final Map<String, String> appLabels = new HashMap<String, String>();
     private final Map<String, Drawable> iconCache = new HashMap<String, Drawable>();
+    // 启动时先用上一次的应用列表把首页画出来（PackageManager 查询在后台跑完再刷新）
+    private boolean appsFromCache;
+    private long startedAt;
+    private boolean wifiLatched;
+    private static final String APP_CACHE = "apps-cache.json";
     // 应用图标改成后台加载：格子先显示首字母占位，图标好了再补上（启动时不再等几十个图标都画完才出内容）
     private final Map<String, java.util.List<ImageView>> iconWaiters = new HashMap<String, java.util.List<ImageView>>();
     private final java.util.Set<String> iconReadyBatch = new java.util.HashSet<String>();
@@ -131,8 +137,7 @@ public class HomeActivity extends Activity {
     private static final String[] HOLD_MS_L = { "0.3 秒", "0.5 秒", "0.8 秒", "1.2 秒" };
     private static final String[] HOLD_MS_V = { "300", "500", "800", "1200" };
     // 哪些应用在前台时不做“底边上划返回”（这些应用自己用上划，例如微信读书的阅读工具栏）
-    private static final String[] EXCL_L = { "不排除", "微信读书", "微信读书、番茄、晋江" };
-    private static final String[] EXCL_V = { "none", "com.tencent.weread.eink", "com.tencent.weread.eink,com.dragon.read,com.jjwxc.reader" };
+
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -143,6 +148,35 @@ public class HomeActivity extends Activity {
             handler.postDelayed(this, 60000 - System.currentTimeMillis() % 60000 + 200);
         }
     };
+
+    /**
+     * 后台换了应用图标（传书网页上传 icon-包名.png，或者拷贝进 VeraDroid/icons）：前台每 1.5 秒看一眼主题版本，
+     * 变了就立即清图标缓存并重画首页。以前只在从应用返回（onResume）时才检查，网页上传后桌面一直不更新。
+     */
+    private final Runnable themeCheck = new Runnable() {
+        @Override public void run() {
+            if (!resumed || isFinishing()) return;
+            long tv = Theme.version();
+            if (tv != themeVer) { themeVer = tv; wallApplied = ""; themeChanged(); }
+            handler.postDelayed(this, 1500);
+        }
+    };
+
+    /** 回到桌面后补一次重画（不闪）：桌面内容可能没变，系统不会推新帧，墨水屏会停在上一个应用。 */
+    private final Runnable homeRedraw = new Runnable() {
+        @Override public void run() { HostLink.epd("REDRAW"); }
+    };
+
+    /** 主题/图标在后台变了：丢掉图标缓存并立即重画当前首页。 */
+    private void themeChanged() {
+        iconCache.clear();
+        iconCacheKey = iconKey();
+        SwitcherActivity.ICONS.clear();
+        appsGen++; appsIconKey = iconCacheKey;
+        if (blocks != null) blocks.appsChanged();
+        if (!inSettings && mainTab == TAB_HOME) renderGrid(); else gridRenderedAt = 0;
+        changed();
+    }
 
     /**
      * 系统的分钟广播 / 改时间 / 改时区：马上跑一次 tick。tick 自己按 uptime 排下一次，Kobo 真睡下去时 uptime 不走，
@@ -226,6 +260,8 @@ public class HomeActivity extends Activity {
         standalone = getClass() != HomeActivity.class;
         pm = getPackageManager();
         prefs = Store.prefs(this, "home");
+        startedAt = android.os.SystemClock.elapsedRealtime();
+        loadAppCache();          // 先用上次的列表画首页，查询在后台完成后再刷新
         Store.savedName(this);   // prefs 被写坏时用 name.txt 恢复设备名
         // 一次性把“后台保留应用”改成 0：退出应用就停掉（之后用户仍可在设置里改回去）
         if (!prefs.getBoolean("bg_keep_v2", false)) {
@@ -405,6 +441,10 @@ public class HomeActivity extends Activity {
         HostLink.cmd("status");
         long tv = Theme.version();
         if (tv != themeVer) { themeVer = tv; wallApplied = ""; }   // 在传书网页换了壁纸 / 图标
+        handler.removeCallbacks(themeCheck);
+        handler.postDelayed(themeCheck, 1500);                      // 前台时也盯着：网页上传后立即生效
+        handler.removeCallbacks(homeRedraw);
+        handler.postDelayed(homeRedraw, 300);                       // 回桌面补一次重画，避免屏幕停在上一个应用
         if (!standalone && shownStyle != null && !shownStyle.equals(Blocks.style(this))) applyStyle(Blocks.style(this));
         if (standalone) { if (appsLoadedAt == 0) reload(); refreshStatus(); }
         else if (!inSettings) {
@@ -464,6 +504,8 @@ public class HomeActivity extends Activity {
         if (Blocks.on(this) && !ownStart && !standalone) { leftForApp = true; BlocksCards.onLeaveHome(this); }
         ownStart = false;
         handler.removeCallbacks(tick);
+        handler.removeCallbacks(themeCheck);
+        handler.removeCallbacks(homeRedraw);
         if (statusWatch != null) { CtlWatch.remove(statusWatch); statusWatch = null; }
         if (timeReceiverOn) { try { unregisterReceiver(timeReceiver); } catch (Throwable ignored) { } timeReceiverOn = false; }
         if (!ReaderActivity.opening) {   // 打开自带阅读器时由阅读器在第一页画出来时放出状态栏
@@ -549,7 +591,7 @@ public class HomeActivity extends Activity {
     View perfRoot() { return page; }
     Handler handler() { return handler; }
     List<ResolveInfo> appList() { return apps; }
-    boolean appsReady() { return appsLoadedAt > 0; }
+    boolean appsReady() { return appsLoadedAt > 0 || appsFromCache; }
     /** 应用列表的版本：只在列表、顺序、名字或图标设置真变了时加一（见 reload）。 */
     long appsVersion() { return appsGen; }
     private long appsGen;
@@ -1290,6 +1332,55 @@ public class HomeActivity extends Activity {
      * 重新读已装应用：查询、取名称 / 安装时间、排序、解码图标都在后台线程做，完了回主线程一次换掉列表再画网格。
      * 以前全在主线程：装了几十个应用时，回到主页 / 装卸应用都要卡一下。连着来几次时只用最后一次的结果。
      */
+    private void loadAppCache() {
+        try {
+            File f = new File(getFilesDir(), APP_CACHE);
+            if (!f.isFile() || f.length() <= 0 || f.length() > 256 * 1024) return;
+            byte[] b = new byte[(int) f.length()];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            try { in.read(b); } finally { in.close(); }
+            org.json.JSONArray arr = new org.json.JSONArray(new String(b, "UTF-8"));
+            List<ResolveInfo> list = new ArrayList<ResolveInfo>();
+            for (int i = 0; i < arr.length() && i < 500; i++) {
+                org.json.JSONObject o = arr.getJSONObject(i);
+                String p = o.optString("p"), c = o.optString("c"), l = o.optString("l");
+                if (p.length() == 0 || c.length() == 0) continue;
+                ResolveInfo ri = new ResolveInfo();
+                ActivityInfo ai = new ActivityInfo();
+                ai.packageName = p;
+                ai.name = c;
+                ApplicationInfo app = new ApplicationInfo();
+                app.packageName = p;
+                ai.applicationInfo = app;
+                ri.activityInfo = ai;
+                list.add(ri);
+                appLabels.put(p, l.length() == 0 ? p : l);
+            }
+            if (!list.isEmpty()) {
+                apps.addAll(list);
+                appsFromCache = true;
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void saveAppCache(List<ResolveInfo> list, Map<String, String> labels) {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (ResolveInfo ri : list) {
+                String p = ri.activityInfo.packageName;
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("p", p);
+                o.put("c", ri.activityInfo.name);
+                o.put("l", labels.get(p));
+                arr.put(o);
+            }
+            File f = new File(getFilesDir(), APP_CACHE), tmp = new File(f.getPath() + ".tmp");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(tmp);
+            try { out.write(arr.toString().getBytes("UTF-8")); } finally { out.close(); }
+            if (!tmp.renameTo(f)) tmp.delete();
+        } catch (Throwable ignored) { }
+    }
+
     private void reload() {
         final int gen = ++reloadGen;
         final int mode = prefs.getInt("sort", 0);
@@ -1348,6 +1439,7 @@ public class HomeActivity extends Activity {
                         private long get(String p) { Long v = inst.get(p); return v == null ? 0 : v; }
                     });
                 } catch (Throwable t) { android.util.Log.w("VeraHome", "reload: " + t); }
+                saveAppCache(list, labels);
                 handler.post(new Runnable() {
                     @Override public void run() {
                         if (gen != reloadGen || isDestroyed()) return;
@@ -1366,6 +1458,7 @@ public class HomeActivity extends Activity {
                             iconCacheKey = ik;
                         }
                         appsLoadedAt = System.currentTimeMillis();
+                        appsFromCache = false;
                         loadedSort = mode;
                         if (same) gridRenderedAt = appsLoadedAt; else renderGrid();
                         if (blocks != null) blocks.appsChanged();
@@ -1419,6 +1512,13 @@ public class HomeActivity extends Activity {
         boolean chg = live != null ? (live[1] == 1) : "1".equals(st.get("charging"));
         String lanip = st.get("lanip");
         boolean wifiConnected = "1".equals(st.get("wifi")) && lanip != null && lanip.trim().length() > 0;
+        // 刚进 Android 时 wifi_resume 会把接口 down/up 一次，状态会在 0/1 之间跳：
+        // 启动 12 秒内只要连上过就一直显示，不从“有”闪回“没有”。
+        long up = android.os.SystemClock.elapsedRealtime() - startedAt;
+        if (up < 12000) {
+            if (wifiConnected) wifiLatched = true;
+            else if (wifiLatched) wifiConnected = true;
+        }
         StringBuilder batSb = new StringBuilder();
         if (batStr != null) {
             if (chg) batSb.append("充电中 ");
@@ -1626,14 +1726,19 @@ public class HomeActivity extends Activity {
         }
         box.addView(row);
         final int boxW = (int) (getResources().getDisplayMetrics().widthPixels * 0.82);
-        d.setContentView(box);
-        Ui.scrim(this, d);
+        FrameLayout root = new FrameLayout(this);
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x40000000);
+        scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
+        root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(box, new FrameLayout.LayoutParams(boxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        d.setContentView(root);
         d.show();
         Window w = d.getWindow();
         if (w != null) {
             w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.setLayout(boxW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             w.setWindowAnimations(0);
         }
     }
@@ -2173,10 +2278,9 @@ public class HomeActivity extends Activity {
                 hostChoice(list, host, "翻页键长按时长", "按住翻页键超过此时长即触发长按功能。", "KEY_LONG_MS", BlocksSettings.KEYLONG_MS_L, BlocksSettings.KEYLONG_MS_V, "500");
             }
             section(list, "单个手势（每个都能单独关，立即生效）");
-            hostChoice(list, host, "从最下边往上划：返回", "从屏幕最下边一小条往上划，相当于返回键。和应用自己的上划冲突时可以关掉，或者用下一项只在某些应用里关掉。", "G_EDGE_BACK", ONOFF_L, ONOFF_V, "1");
-            hostChoice(list, host, "这些应用里不用上划返回", "微信读书在阅读页上划会呼出底部工具栏。这些应用在前台时，上划直接交给应用；要返回可以用两根手指左右滑。", "G_BACK_EXCLUDE", EXCL_L, EXCL_V, "com.tencent.weread.eink");
-            hostChoice(list, host, "底边分三段", "开：从最下边的左、中、右三分之一往上划分别做下面三项，往上划后停住不动做“上划停住”。关：整条底边上划都是返回。要上面的“从最下边往上划”开着。",
-                "G_EDGE_THIRDS", ONOFF_L, ONOFF_V, "0");
+            // 下边上滑现在是固定“回桌面”（vinput 里写死，走 ctl/act.home），不再提供开关 / 动作选择。
+            hostChoice(list, host, "底边分三段", "开：从最下边的左、中、右三分之一往上划分别做下面三项，往上划后停住不动做“上划停住”。关：整条底边上划都是回桌面。",
+                "G_EDGE_THIRDS", ONOFF_L, ONOFF_V, "1");
             hostChoice(list, host, "　左段上划", "默认：当前应用的显示设置（应用优化；在桌面上打开面板）。", "G_EB_L", ACT_L, ACT_V, "appopt");
             hostChoice(list, host, "　中段上划", "默认：回到桌面。", "G_EB_M", ACT_L, ACT_V, "home");
             hostChoice(list, host, "　右段上划", "默认：返回。", "G_EB_R", ACT_L, ACT_V, "back");

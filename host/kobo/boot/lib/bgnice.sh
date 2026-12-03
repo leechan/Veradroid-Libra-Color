@@ -13,6 +13,12 @@ bgnice_tick() {
     case "$ba" in ''|*[!0-9]*) ba=500 ;; esac
     [ "$bn" -gt 19 ] && bn=19
     [ "$bn" -gt 0 ] && BG_NICE_SET=$bn
+    fg_now=$(cat "$X/fg" 2>/dev/null)
+    # 前台应用自己的全部进程（主进程 + :seg 之类的辅助进程）都不降优先级：辅助进程被误判成后台后
+    # 降到 nice 10，前台等它干活就会超时 ANR（微信读书的 :seg 就是这么被判 ANR 的）。
+    # 这里按 uid 判断，对任何应用都成立，不是微信读书特例。
+    fg_uid=
+    [ -n "$fg_now" ] && fg_uid=$(awk -v p="$fg_now" '$1 == p { print $2; exit }' "$SYS/data/system/packages.list" 2>/dev/null)
     mkdir -p $W/bgnice 2>/dev/null || return 0
     zy=; for zp in $(pidof zygote 2>/dev/null) $(pidof zygote64 2>/dev/null); do zy="$zy $zp"; done
     # 记过的进程：没了就删记录；adj 变小了（或关掉了）就放回
@@ -20,6 +26,14 @@ bgnice_tick() {
         [ -f "$f" ] || continue
         bp=${f##*/}
         [ -d /proc/$bp ] || { rm -f "$f"; continue; }
+        # 这个进程属于当前前台应用（下面被降过级，比如刚从辅助进程升上来）：恢复原优先级
+        if [ -n "$fg_uid" ]; then
+            _bcu=$(awk '/^Uid:/{print $2}' /proc/$bp/status 2>/dev/null)
+            if [ "$_bcu" = "$fg_uid" ]; then
+                while read -r bt bo; do [ -d /proc/$bp/task/$bt ] && renice "$bo" -p "$bt" >/dev/null 2>&1; done < "$f"
+                rm -f "$f"; continue
+            fi
+        fi
         badj=$(cat /proc/$bp/oom_score_adj 2>/dev/null)
         if [ "$bn" = 0 ] || [ -z "$badj" ] || [ "$badj" -lt "$ba" ] 2>/dev/null; then
             while read -r bt bo; do [ -d /proc/$bp/task/$bt ] && renice "$bo" -p "$bt" >/dev/null 2>&1; done < "$f"
@@ -42,6 +56,12 @@ bgnice_tick() {
         case " $zy " in *" $bpp "*) ;; *) continue ;; esac
         badj=$(cat $d/oom_score_adj 2>/dev/null)
         [ -n "$badj" ] && [ "$badj" -ge "$ba" ] 2>/dev/null || continue
+        # 前台应用的任何进程（主进程 + :seg 之类的辅助进程）都不降优先级；对任何应用都成立。
+        # 放在 adj 判断之后：只对“本来要降级”的极少数进程查 uid，避免每次 tick 为上百个进程 fork awk。
+        if [ -n "$fg_uid" ]; then
+            _cu=$(awk '/^Uid:/{print $2}' $d/status 2>/dev/null)
+            [ "$_cu" = "$fg_uid" ] && continue
+        fi
         : > $W/bgnice/$bp.tmp
         for tt in $d/task/[0-9]*; do
             bt=${tt##*/}
@@ -53,27 +73,36 @@ bgnice_tick() {
         done
         mv -f $W/bgnice/$bp.tmp $W/bgnice/$bp
     done
-    # Reclaim idle IME caches & cached helper processes while reading in WeRead
+    # Reclaim idle IME caches & cached helper processes while reading in WeRead.
+    # 这一块以前每 20 秒对每个 /proc/<pid>/cmdline 起一次 tr + awk（~150 个进程 = 300 次 fork），
+    # 正好在看书时跑，是阅读中偶发卡顿的一个来源。改成 shell 内建 read（不再 fork），并且 60 秒最多做一次。
     if [ "$(cat "$X/fg" 2>/dev/null)" = "com.tencent.weread.eink" ]; then
-        for d in /proc/[0-9]*; do
-            cm=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null | awk '{print $1}')
-            case "$cm" in
-                com.veradroid.ime)
-                    ip=${d#/proc/}
-                    iadj=$(cat "$d/oom_score_adj" 2>/dev/null || echo 0)
-                    irss=$(awk '/^VmRSS:/{print $2}' "$d/status" 2>/dev/null || echo 0)
-                    if [ "${iadj:-0}" -ge 200 ] 2>/dev/null && [ "${irss:-0}" -gt 8192 ] 2>/dev/null \
-                        && [ "$(cat "$W/ime.trimmed" 2>/dev/null)" != "$ip" ]; then
-                        echo "$ip" > "$W/ime.trimmed"
-                        ( adb_sh "am send-trim-memory com.veradroid.ime COMPLETE" >/dev/null 2>&1 || true ) &
-                    fi ;;
-                com.android.defcontainer|com.android.statementservice|com.android.externalstorage)
-                    hadj=$(cat "$d/oom_score_adj" 2>/dev/null || echo 0)
-                    [ "${hadj:-0}" -ge 700 ] 2>/dev/null && kill "${d#/proc/}" 2>/dev/null || true ;;
-            esac
-        done
+        _bw_now=$(date +%s 2>/dev/null || echo 0)
+        _bw_last=$(cat "$W/bgnice.weread.ts" 2>/dev/null || echo 0)
+        case "$_bw_last" in ''|*[!0-9]*) _bw_last=0 ;; esac
+        if [ $((_bw_now - _bw_last)) -ge 60 ]; then
+            echo "$_bw_now" > "$W/bgnice.weread.ts" 2>/dev/null || true
+            for d in /proc/[0-9]*; do
+                cm=
+                { read -r cm < "$d/cmdline"; } 2>/dev/null || true
+                case "$cm" in
+                    com.veradroid.ime*)
+                        ip=${d#/proc/}
+                        iadj=$(cat "$d/oom_score_adj" 2>/dev/null || echo 0)
+                        irss=$(awk '/^VmRSS:/{print $2}' "$d/status" 2>/dev/null || echo 0)
+                        if [ "${iadj:-0}" -ge 200 ] 2>/dev/null && [ "${irss:-0}" -gt 8192 ] 2>/dev/null \
+                            && [ "$(cat "$W/ime.trimmed" 2>/dev/null)" != "$ip" ]; then
+                            echo "$ip" > "$W/ime.trimmed"
+                            ( adb_sh "am send-trim-memory com.veradroid.ime COMPLETE" >/dev/null 2>&1 || true ) &
+                        fi ;;
+                    com.android.defcontainer*|com.android.statementservice*|com.android.externalstorage*)
+                        hadj=$(cat "$d/oom_score_adj" 2>/dev/null || echo 0)
+                        [ "${hadj:-0}" -ge 700 ] 2>/dev/null && kill "${d#/proc/}" 2>/dev/null || true ;;
+                esac
+            done
+        fi
     else
-        rm -f "$W/ime.trimmed" 2>/dev/null || true
+        rm -f "$W/ime.trimmed" "$W/bgnice.weread.ts" 2>/dev/null || true
     fi
     return 0
 }

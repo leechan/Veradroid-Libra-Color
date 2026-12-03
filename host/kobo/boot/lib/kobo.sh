@@ -215,18 +215,24 @@ kobo_warmth_set() {
 # Wi-Fi helpers (wlan0 + wpa_cli)
 kobo_wifi_if() { echo "${WIFI_IF:-wlan0}"; }
 
+# wpa_cli 有上限：supplicant 卡住时它会一直等，把 status/list_networks 和连接收尾一起拖死几分钟
+kobo_wpa() {
+    if type vd_timeout >/dev/null 2>&1; then vd_timeout 2 wpa_cli "$@"; else wpa_cli "$@"; fi
+}
+
 kobo_wifi_ip() {
     ifconfig "$(kobo_wifi_if)" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -1
 }
 
 kobo_wifi_enabled() {
     dev=$(kobo_wifi_if)
+    # 用户在面板里关掉 Wi-Fi 时写的是 wifi.off；接口/驱动可能还留着 up，必须以此为准，
+    # 否则状态下发回 1，面板开关会自己弹回“开”。
+    [ -n "${SYS:-}" ] && [ -f "$SYS/wifi.off" ] && { echo 0; return 0; }
     [ -d "/sys/class/net/$dev" ] || { echo 0; return 0; }
-    st=$(cat "/sys/class/net/$dev/operstate" 2>/dev/null)
-    case "$st" in
-        down) echo 0 ;;
-        *)    [ -n "$(kobo_wifi_ip)" ] || [ "$st" = up ] && echo 1 || echo 0 ;;
-    esac
+    # “开/关”是用户意图，不是“有没有连上”：接口在、且没被用户关掉就算开。
+    # 以前这里按 operstate/IP 判断，正在连接时会返回 0，面板开关就自己弹回“关”。
+    echo 1
 }
 
 # Report active SSH server listening port (e.g. 2222 for KOReader dropbear, 22 for sshd), or 0 if not running.
@@ -288,19 +294,20 @@ kobo_wifi_set() { # $1 = 0|1
         if ! kobo_wpa_ensure >/dev/null 2>&1; then t "wifi: wpa_supplicant could not start"; fi
         command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" reconnect >/dev/null 2>&1 || true
         # Wait for the supplicant to associate before asking for a lease.
-        # A sleepy AP can stay in SCANNING for a while: nudge it twice before giving up.
+        # A sleepy AP can stay in SCANNING for a while: nudge it twice, but don't burn 40 seconds here
+        # (this whole function runs on boot and wake; a long wait makes the UI feel dead).
         i=0
-        while [ $i -lt 40 ]; do
-            st=$(wpa_cli -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p')
+        while [ $i -lt 15 ]; do
+            st=$(kobo_wpa -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p')
             case "$st" in COMPLETED|ASSOCIATED) break ;; esac
-            if [ $i -eq 12 ] || [ $i -eq 26 ]; then
+            if [ $i -eq 5 ] || [ $i -eq 10 ]; then
                 wpa_cli -i "$dev" reassociate >/dev/null 2>&1 || true
             fi
             sleep 1; i=$((i + 1))
         done
         t "wifi: state=${st:-?} after ${i}s"
         if [ -x /sbin/dhcpcd ]; then
-            /sbin/dhcpcd -d -t 20 -w "$dev" >/dev/null 2>&1 || true
+            /sbin/dhcpcd -t 15 "$dev" >/dev/null 2>&1 || true
         else
             udhcpc -S -i "$dev" -s /etc/udhcpc.d/default.script -b -q >/dev/null 2>&1 || true
         fi
@@ -315,10 +322,10 @@ kobo_wifi_set() { # $1 = 0|1
             sleep 3
             if [ -x /sbin/dhcpcd ]; then
                 /sbin/dhcpcd -k "$dev" >/dev/null 2>&1 || true
-                /sbin/dhcpcd -d -t 20 -w "$dev" >/dev/null 2>&1 || true
+                /sbin/dhcpcd -t 15 "$dev" >/dev/null 2>&1 || true
             fi
             i=0
-            while [ $i -lt 15 ]; do
+            while [ $i -lt 12 ]; do
                 [ -n "$(kobo_wifi_ip)" ] && break
                 sleep 1; i=$((i + 1))
             done
@@ -328,6 +335,26 @@ kobo_wifi_set() { # $1 = 0|1
 }
 
 kobo_wpa_conf() {
+    # Kobo 的 /etc 在只读 rootfs 上：wpa_cli save_config 写不进去，新输入的密码只在内存里，
+    # supplicant 一重启（唤醒 / 射频循环 / 重启）就没了，表现为“连过一次，之后不记住也不自动重连”。
+    # 改用 VeraDroid 自己可写的配置（/mnt/onboard 可写）；第一次运行时从系统/Nickel 的配置复制，保留已有网络。
+    own=$VD/state/wpa_supplicant.conf
+    if [ ! -s "$own" ]; then
+        mkdir -p "$VD/state" 2>/dev/null || true
+        for c in /etc/wpa_supplicant/wpa_supplicant.conf /etc/wpa_supplicant.conf /mnt/onboard/.kobo/wpa_supplicant.conf; do
+            if [ -f "$c" ]; then
+                cp -f "$c" "$own" 2>/dev/null || true
+                [ -s "$own" ] && break
+            fi
+        done
+        # 没有任何旧配置：建一个最小可写的配置，supplicant 才能 save_config
+        [ -s "$own" ] || printf 'ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\n' > "$own" 2>/dev/null || true
+    fi
+    # save_config 需要 update_config=1；旧配置里没有就补上，否则新密码还是存不进去
+    if [ -f "$own" ] && ! grep -q '^[[:space:]]*update_config=1' "$own" 2>/dev/null; then
+        echo 'update_config=1' >> "$own" 2>/dev/null || true
+    fi
+    [ -f "$own" ] && { echo "$own"; return 0; }
     for c in /etc/wpa_supplicant/wpa_supplicant.conf /etc/wpa_supplicant.conf /mnt/onboard/.kobo/wpa_supplicant.conf; do
         [ -f "$c" ] && { echo "$c"; return 0; }
     done
@@ -381,7 +408,7 @@ wifi_diag() {
         echo "--- scan"
         wpa_cli -i "$dev" scan >/dev/null 2>&1
         sleep 3
-        wpa_cli -i "$dev" scan_results 2>&1 | head -25
+        kobo_wpa -i "$dev" scan_results 2>&1 | head -25
         echo "--- addr / route"
         ip -4 addr show dev "$dev" 2>&1 | head -5
         ip route 2>&1 | head -5
@@ -390,13 +417,13 @@ wifi_diag() {
         [ -n "$gw" ] && ping -c 1 -W 2 "$gw" >/dev/null 2>&1 && echo "gw $gw ok" || echo "gw ${gw:-?} unreachable"
         ping -c 1 -W 2 223.5.5.5 >/dev/null 2>&1 && echo "dns 223.5.5.5 ok" || echo "dns 223.5.5.5 unreachable"
         echo "--- scan bands"
-        wpa_cli -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { if ($2 < 3000) a++; else b++ } END { print "2.4G=" a+0 " 5G=" b+0 }'
+        kobo_wpa -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { if ($2 < 3000) a++; else b++ } END { print "2.4G=" a+0 " 5G=" b+0 }'
         echo "--- reg"
         iw reg get 2>&1 | head -6
         echo "--- networks"
         wpa_cli -i "$dev" list_networks 2>&1 | head -15
         echo "--- supplicant"
-        wpa_cli -i "$dev" status 2>&1 | head -20
+        kobo_wpa -i "$dev" status 2>&1 | head -20
         echo "--- iface"
         ifconfig "$dev" 2>&1 | head -5
         echo
@@ -475,7 +502,7 @@ wifi_try_saved_5g() {
     [ -n "$nid" ] || return 1
     wpa_cli -i "$dev" scan >/dev/null 2>&1
     sleep 3
-    wpa_cli -i "$dev" scan_results 2>/dev/null | grep -q "	$cur-5G$" || return 1
+    kobo_wpa -i "$dev" scan_results 2>/dev/null | grep -q "	$cur-5G$" || return 1
     t "wifi: 2.4G not visible, switching to saved $cur-5G"
     wpa_cli -i "$dev" select_network "$nid" >/dev/null 2>&1
 }
@@ -548,7 +575,7 @@ wifi_scan_ok() {
     command -v wpa_cli >/dev/null 2>&1 || return 1
     wpa_cli -i "$dev" scan >/dev/null 2>&1
     sleep 3
-    n=$(wpa_cli -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { c++ } END { print c + 0 }')
+    n=$(kobo_wpa -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { c++ } END { print c + 0 }')
     [ "${n:-0}" -gt 0 ]
 }
 
@@ -572,7 +599,13 @@ kobo_ssid_unescape() {
 kobo_wifi_current() {
     dev=$(kobo_wifi_if); cur=
     if [ -S "/var/run/wpa_supplicant/$dev" ] && command -v wpa_cli >/dev/null 2>&1; then
-        cur=$(wpa_cli -i "$dev" status 2>/dev/null | sed -n 's/^ssid=//p' | head -1)
+        _wst=$(kobo_wpa -i "$dev" status 2>/dev/null)
+        # 断开时 supplicant 仍会留着上一个 ssid=：只有 COMPLETED 才算“当前网络”
+        case "$_wst" in
+            *"wpa_state=COMPLETED"*) ;;
+            *) return 0 ;;
+        esac
+        cur=$(printf '%s\n' "$_wst" | sed -n 's/^ssid=//p' | head -1)
         case "$cur" in *'\x'*) cur=$(kobo_ssid_unescape "$cur") ;; esac
     fi
     if [ -z "$cur" ] && command -v iwconfig >/dev/null 2>&1; then
@@ -584,7 +617,7 @@ kobo_wifi_current() {
 kobo_wifi_saved() {
     dev=$(kobo_wifi_if); out=
     if [ -S "/var/run/wpa_supplicant/$dev" ] && command -v wpa_cli >/dev/null 2>&1; then
-        out=$(wpa_cli -i "$dev" list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $2 != "" { print $2 }' | head -50)
+        out=$(kobo_wpa -i "$dev" list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $2 != "" { print $2 }' | head -50)
     fi
     if [ -z "$out" ]; then
         conf=$(kobo_wpa_conf)
@@ -599,8 +632,18 @@ kobo_wifi_select() { # $1 = ssid
     kobo_wpa_ensure || return 1
     nid=$(kobo_wifi_find_network "$1")
     [ -n "$nid" ] || return 1
-    wpa_cli -i "$dev" enable_network "$nid" >/dev/null 2>&1
-    wpa_cli -i "$dev" select_network "$nid" >/dev/null 2>&1
+    kobo_wpa -i "$dev" set_network "$nid" priority 10 >/dev/null 2>&1 || true
+    kobo_wpa -i "$dev" enable_network "$nid" >/dev/null 2>&1
+    kobo_wpa -i "$dev" select_network "$nid" >/dev/null 2>&1
+    kobo_wifi_enable_others "$dev" "$nid"
+}
+
+# select_network 会把其它已保存网络全部 disable（disabled=1），换到公司/家另一个网络时 supplicant 就再也
+# 不会自己连它，表现是“回到家连不上、还要重新输密码”。连上选中的那个后，把其它保存的网络重新 enable。
+kobo_wifi_enable_others() { # $1 = dev, $2 = 保持选中的 nid
+    for _n in $(kobo_wpa -i "$1" list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $1 ~ /^[0-9]+$/ { print $1 }'); do
+        [ "$_n" = "$2" ] || kobo_wpa -i "$1" enable_network "$_n" >/dev/null 2>&1 || true
+    done
 }
 
 # ------------------------------------------------------------------ Wi-Fi：串行化 / 扫描 / 连接（宿主）
@@ -626,10 +669,11 @@ wifi_lock() { # $1 = owner  $2 = 最多等几秒
 }
 wifi_unlock() { rm -rf "$WIFI_LOCK" 2>/dev/null; }
 
-# 唤醒后 wifi_resume 在后台修网络：等它跑完再扫，避免在 supplicant 重启中途操作
+# 唤醒后 wifi_resume 在后台修网络：等它把 supplicant 弄稳再扫，但最多等 8 秒。
+# 它后半段还要等 DHCP / 自动连接，可能拖几十秒；扫描不需要等那些。
 wifi_wait_resume() {
     _i=0
-    while [ -f "$W/wifi.resuming" ] && [ "$_i" -lt 240 ]; do
+    while [ -f "$W/wifi.resuming" ] && [ "$_i" -lt 32 ]; do
         _ts=$(cat "$W/wifi.resuming" 2>/dev/null)
         case "$_ts" in
             ''|*[!0-9]*) : ;;
@@ -689,24 +733,26 @@ kobo_wifi_scan_wait() { # $1 = 最多等几秒
     _lm=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
     _k=0
     while [ "$_k" -lt 3 ]; do
-        _o=$(wpa_cli -i "$dev" scan 2>&1)
+        _o=$(kobo_wpa -i "$dev" scan 2>&1)
         case "$_o" in
             *FAIL-BUSY*) sleep 1; _k=$((_k + 1)); continue ;;
         esac
         break
     done
-    _i=0; _lim=$((${1:-15} * 4)); _last=-1; _stable=0; _n=0
+    _i=0; _lim=$((${1:-12} * 4)); _last=-1; _stable=0; _n=0
     while [ "$_i" -lt "$_lim" ]; do
-        _n=$(wpa_cli -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { c++ } END { print c + 0 }')
-        if tail -n +"$((_lm + 1))" /var/log/messages 2>/dev/null | grep -q 'CTRL-EVENT-SCAN-RESULTS'; then
+        _n=$(kobo_wpa -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { c++ } END { print c + 0 }')
+        # 事件每秒看一次（少起两个进程）；有结果就立刻返回
+        if [ "$_i" -gt 0 ] && [ $((_i % 4)) -eq 0 ] && [ "${_n:-0}" -gt 0 ] \
+            && tail -n +"$((_lm + 1))" /var/log/messages 2>/dev/null | grep -q 'CTRL-EVENT-SCAN-RESULTS'; then
             t "wifi: scan complete (event) $_n BSS"
-            [ "${_n:-0}" -gt 0 ] && return 0
+            return 0
         fi
         if [ "${_n:-0}" -gt 0 ]; then
             if [ "$_n" = "$_last" ]; then _stable=$((_stable + 1)); else _last=$_n; _stable=0; fi
-            # 至少扫满 5 秒、且数量稳定 2.5 秒才认为扫完（否则容易只拿到先扫完的 5G 频段）
-            if [ "$_stable" -ge 10 ] && [ "$_i" -ge 20 ]; then
-                t "wifi: scan settled at $_n BSS"
+            # 至少扫 1.5 秒、结果稳定 1.5 秒就返回（以前是 5 秒 + 2.5 秒稳定，附近列表明显慢）
+            if [ "$_stable" -ge 6 ] && [ "$_i" -ge 6 ]; then
+                t "wifi: scan settled at $_n BSS after $((_i / 4))s"
                 return 0
             fi
         fi
@@ -716,8 +762,161 @@ kobo_wifi_scan_wait() { # $1 = 最多等几秒
         t "wifi: scan timeout with $_n BSS"
         return 0
     fi
-    t "wifi: scan still empty after ${1:-12}s (wpa_state=$(wpa_cli -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p'))"
+    t "wifi: scan still empty after ${1:-12}s (wpa_state=$(kobo_wpa -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p'))"
     return 1
+}
+
+# ---------------------------------------------------------------- Wi-Fi 状态机
+# supplicant 是否真的可用（socket + 进程 + 能 ping 通控制口）
+wifi_supplicant_ok() {
+    dev=$(kobo_wifi_if)
+    [ -S "/var/run/wpa_supplicant/$dev" ] || return 1
+    pidof wpa_supplicant >/dev/null 2>&1 || return 1
+    kobo_wpa -i "$dev" ping 2>/dev/null | grep -q PONG
+}
+
+wifi_state_write() { # key=value...（内容没变就不写，避免界面无谓重绘）
+    _new=$(printf '%s\n' "$@")
+    [ -f "$X/ctl/wifi.state" ] && [ "$_new" = "$(cat "$X/ctl/wifi.state" 2>/dev/null)" ] && return 0
+    _tp="$X/ctl/wifi.state.tmp.$$"
+    printf '%s\n' "$@" > "$_tp" 2>/dev/null || return 0
+    chmod 644 "$_tp" 2>/dev/null
+    mv -f "$_tp" "$X/ctl/wifi.state" 2>/dev/null
+}
+
+# 自动连一个“当前可见的已保存网络”：优先信号最强的；都不可见就 reconnect 最后选中的
+wifi_autoconnect() {
+    dev=$(kobo_wifi_if)
+    # 已关联并且有地址：不要因为网关 ping 一时不通就重新选网，否则会把正在用的连接打断
+    if [ -n "$(kobo_wifi_ip)" ] && { [ -n "$(kobo_wifi_current)" ] || wifi_net_ok; }; then return 0; fi
+    if ! kobo_wifi_scan_wait 8 >/dev/null 2>&1; then
+        t "wifi: autoconnect: no APs, radio cycle then rescan"
+        wifi_radio_cycle
+        kobo_wifi_scan_wait 12 >/dev/null 2>&1 || return 3
+    fi
+    kobo_wpa -i "$dev" scan_results 2>/dev/null | awk -F'\t' 'NR > 1 && $5 != "" { print $5 "\t" $3 }' > "$W/wifi.scanmap" 2>/dev/null
+    kobo_wpa -i "$dev" list_networks 2>/dev/null | tail -n +2 > "$W/wifi.saved" 2>/dev/null
+    _pick=$(awk -F'\t' 'NR == FNR { sig[$1] = $2; next }
+                        $2 != "" && ($2 in sig) { print sig[$2] "\t" $1 "\t" $2 }' \
+            "$W/wifi.scanmap" "$W/wifi.saved" 2>/dev/null | sort -rn | head -1)
+    if [ -n "$_pick" ]; then
+        _sig=${_pick%%"$(printf '\t')"*}; _rest=${_pick#*"$(printf '\t')"}
+        _nid=${_rest%%"$(printf '\t')"*}; _ssid=${_rest#*"$(printf '\t')"}
+        t "wifi: autoconnect: selecting saved network (signal $_sig)"
+        kobo_wpa -i "$dev" enable_network "$_nid" >/dev/null 2>&1 || true
+        kobo_wpa -i "$dev" select_network "$_nid" >/dev/null 2>&1 || true
+    else
+        t "wifi: autoconnect: no saved network in range, reconnect"
+        kobo_wpa -i "$dev" reconnect >/dev/null 2>&1 || true
+    fi
+    WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+    r=$(kobo_wifi_wait_assoc 18)
+    [ "$r" = completed ] || { t "wifi: autoconnect: assoc=$r"; return 1; }
+    dh=$(kobo_wifi_dhcp)
+    [ "$dh" = ok ] || { t "wifi: autoconnect: no ip"; return 1; }
+    return 0
+}
+
+# 忽略一个已保存网络：删掉它的密码/配置（和系统设置里“忘记网络”一样）
+wifi_forget() { # $1 = SSID 的十六进制
+    hex=$1
+    case "$hex" in ''|*[!0-9a-f]*) wifi_result ok=0 "error=bad name"; return 1 ;; esac
+    dev=$(kobo_wifi_if)
+    want=$(wifi_hex2str "$hex")
+    kobo_wifi_up >/dev/null 2>&1 || true
+    nid=$(kobo_wifi_find_network "$want")
+    if [ -z "$nid" ]; then
+        wifi_result ok=0 "error=notfound" "essid=$hex"
+        return 1
+    fi
+    wpa_cli -i "$dev" remove_network "$nid" >/dev/null 2>&1
+    wpa_cli -i "$dev" save_config >/dev/null 2>&1 || true
+    t "wifi: forgot saved network (id $nid)"
+    wifi_result ok=1 "essid=$hex"
+    wifi_list; status_write   # status_write 会按当前真实连接重算 wifi.state，不能在这里硬写 offline
+    return 0
+}
+
+# 统一入口：确保接口 + supplicant 可用，再自动连接；失败时写 wifi.state 供界面显示原因
+wifi_prepare() {
+    dev=$(kobo_wifi_if)
+    if [ -f "$SYS/wifi.off" ]; then wifi_state_write state=off; return 2; fi
+    if [ ! -d "/sys/class/net/$dev" ]; then
+        t "wifi: prepare: $dev missing"
+        wifi_state_write state=nodev
+        return 1
+    fi
+    ifconfig "$dev" up 2>/dev/null || true
+    command -v rfkill >/dev/null 2>&1 && rfkill unblock wifi 2>/dev/null || true
+    if ! wifi_supplicant_ok; then
+        t "wifi: prepare: supplicant down, starting"
+        kobo_wpa_ensure >/dev/null 2>&1 || true
+        i=0; while [ "$i" -lt 8 ] && ! wifi_supplicant_ok; do sleep 1; i=$((i + 1)); done
+    fi
+    if ! wifi_supplicant_ok; then
+        t "wifi: prepare: supplicant still down, radio cycle"
+        wifi_radio_cycle
+        i=0; while [ "$i" -lt 8 ] && ! wifi_supplicant_ok; do sleep 1; i=$((i + 1)); done
+    fi
+    if ! wifi_supplicant_ok; then
+        t "wifi: prepare: no supplicant after recovery"
+        wifi_state_write state=nosupp
+        return 1
+    fi
+    if [ -n "$(kobo_wifi_ip)" ] && wifi_net_ok; then
+        wifi_state_write state=online ssid="$(kobo_wifi_current)" ip="$(kobo_wifi_ip)"
+        return 0
+    fi
+    wifi_state_write state=connecting
+    wifi_autoconnect
+    rc=$?
+    if [ "$rc" = 0 ]; then
+        hostnet_write 2>/dev/null || true
+        type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
+        wifi_state_write state=online ssid="$(kobo_wifi_current)" ip="$(kobo_wifi_ip)"
+        return 0
+    fi
+    if [ "$rc" = 3 ]; then wifi_state_write state=noap; else wifi_state_write state=offline; fi
+    return 1
+}
+
+# 只保证接口 + supplicant 可用（给“附近网络”快扫用），不做自动连接。
+# wifi_prepare 会先自动连一个已保存网络，扫描前可能要多花几十秒；打开 Wi-Fi 页时不能等它。
+wifi_prepare_scan() {
+    dev=$(kobo_wifi_if)
+    if [ -f "$SYS/wifi.off" ]; then wifi_state_write state=off; return 2; fi
+    if [ ! -d "/sys/class/net/$dev" ]; then
+        t "wifi: prepare-scan: $dev missing"
+        wifi_state_write state=nodev
+        return 1
+    fi
+    ifconfig "$dev" up 2>/dev/null || true
+    command -v rfkill >/dev/null 2>&1 && rfkill unblock wifi 2>/dev/null || true
+    if ! wifi_supplicant_ok; then
+        kobo_wpa_ensure >/dev/null 2>&1 || true
+        i=0; while [ "$i" -lt 4 ] && ! wifi_supplicant_ok; do sleep 1; i=$((i + 1)); done
+    fi
+    if ! wifi_supplicant_ok; then
+        t "wifi: prepare-scan: supplicant down, radio cycle"
+        wifi_radio_cycle
+        i=0; while [ "$i" -lt 6 ] && ! wifi_supplicant_ok; do sleep 1; i=$((i + 1)); done
+    fi
+    if ! wifi_supplicant_ok; then
+        wifi_state_write state=nosupp
+        return 1
+    fi
+    # 未连接时才把已保存网络全部 enable（换公司/家时自动连）；已经连着就不要动，避免重新选网把连接打断
+    if [ -z "$(kobo_wifi_ip)" ]; then
+        for _n in $(kobo_wpa -i "$dev" list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $1 ~ /^[0-9]+$/ { print $1 }'); do
+            kobo_wpa -i "$dev" enable_network "$_n" >/dev/null 2>&1 || true
+        done
+    fi
+    if [ -n "$(kobo_wifi_ip)" ] && wifi_net_ok; then
+        wifi_state_write state=online ssid="$(kobo_wifi_current)" ip="$(kobo_wifi_ip)"
+    else
+        wifi_state_write state=connecting
+    fi
+    return 0
 }
 
 # Scan nearby Wi-Fi APs and print TAB-separated lines for WifiActivity:
@@ -729,32 +928,38 @@ kobo_wifi_scan() {
 
     _wpa=0
     if command -v wpa_cli >/dev/null 2>&1 && [ -d "/sys/class/net/$dev" ]; then
+        # supplicant 不可用先救一次（射频循环，不动模块），再扫
+        if ! kobo_wifi_up; then
+            t "wifi: scan: supplicant not ready, radio cycle then retry"
+            type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
+        fi
         if kobo_wifi_up; then
-            if kobo_wifi_scan_wait 15; then
+            if kobo_wifi_scan_wait 10; then
                 _wpa=1
+            elif [ -n "$(kobo_wifi_ip)" ]; then
+                # 已经连着：不重启 supplicant（会断网），让驱动重新关联一次再扫
+                # 已连接：扫描失败也别 reassociate（会短暂断开，慢的 AP 可能就回不来）
+                t "wifi: scan: no results while connected, retry scan (keep connection)"
+                kobo_wifi_scan_wait 8 && _wpa=1
             else
-                # 扫不到：没连网的时候做一次硬恢复（重启 supplicant / wext 回退）再扫；
-                # 已经连着网就不动它，免得把现有连接弄断。
-                if [ -z "$(kobo_wifi_ip)" ]; then
-                    type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
-                    kobo_wifi_scan_wait 20 && _wpa=1
-                else
-                    kobo_wifi_scan_wait 5 && _wpa=1
-                fi
+                t "wifi: scan: no results, hard recover + rescan"
+                type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
+                kobo_wifi_scan_wait 15 && _wpa=1
             fi
         else
-            t "wifi: scan: supplicant not ready (iface=$([ -d /sys/class/net/$dev ] && echo yes || echo no) socket=$([ -S /var/run/wpa_supplicant/$dev ] && echo yes || echo no) pid=$(pidof wpa_supplicant 2>/dev/null) oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null))"
+            t "wifi: scan: still no supplicant (iface=$([ -d /sys/class/net/$dev ] && echo yes || echo no) socket=$([ -S /var/run/wpa_supplicant/$dev ] && echo yes || echo no) pid=$(pidof wpa_supplicant 2>/dev/null) oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null))"
         fi
     fi
 
     if [ "$_wpa" = 1 ]; then
-        _has24=$(wpa_cli -i "$dev" scan_results 2>/dev/null | awk -F'\t' 'NR > 1 && $2 + 0 > 0 && $2 + 0 < 2500 { f = 1 } END { print f + 0 }')
+        _has24=$(kobo_wpa -i "$dev" scan_results 2>/dev/null | awk -F'\t' 'NR > 1 && $2 + 0 > 0 && $2 + 0 < 2500 { f = 1 } END { print f + 0 }')
         if [ "$_has24" = 0 ] && [ -z "$(kobo_wifi_ip)" ]; then
-            t "wifi: scan has no 2.4G and not connected, hard recover + rescan"
-            type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
-            kobo_wifi_scan_wait 20 || true
+            # 只扫到 5G：先把结果等全（再扫一轮）；不再直接 hard recover —— 重启 supplicant + 20 秒重扫
+            # 是“附近网络非常慢”的主要来源。仍有 5G 结果就照常显示。
+            t "wifi: scan has no 2.4G yet, rescan once (no hard recover)"
+            kobo_wifi_scan_wait 8 || true
         fi
-        res=$(wpa_cli -i "$dev" scan_results 2>/dev/null | awk -F'\t' -v saved="$saved" '
+        res=$(kobo_wpa -i "$dev" scan_results 2>/dev/null | awk -F'\t' -v saved="$saved" '
             BEGIN {
                 n = split(saved, sv, "\n")
                 for (i = 1; i <= n; i++) if (sv[i] != "") is_saved[sv[i]] = 1
@@ -811,7 +1016,7 @@ kobo_wifi_scan() {
 kobo_wifi_scan_has_ssid() { # $1 = ssid（原始字节）；输出 yes/no
     dev=$(kobo_wifi_if)
     _want=$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n')
-    wpa_cli -i "$dev" scan_results 2>/dev/null | tail -n +2 | cut -f5- | while IFS= read -r _s; do
+    kobo_wpa -i "$dev" scan_results 2>/dev/null | tail -n +2 | cut -f5- | while IFS= read -r _s; do
         [ -n "$_s" ] || continue
         [ "$(kobo_ssid_hex "$_s")" = "$_want" ] && { echo yes; exit 0; }
     done
@@ -827,7 +1032,7 @@ kobo_wifi_ssid_near() { # $1 = ssid（原始字节）
 kobo_wifi_wait_assoc() { # $1 = 最多等几秒
     dev=$(kobo_wifi_if); _i=0; _st=
     while [ "$_i" -lt "${1:-20}" ]; do
-        _st=$(wpa_cli -i "$dev" status 2>/dev/null)
+        _st=$(kobo_wpa -i "$dev" status 2>/dev/null)
         case "$_st" in
             *"wpa_state=COMPLETED"*) echo completed; return 0 ;;
         esac
@@ -844,19 +1049,26 @@ kobo_wifi_wait_assoc() { # $1 = 最多等几秒
 # 切网后必须重新拿地址：旧租约属于上一个网络，不清掉新网络永远没有 IP
 kobo_wifi_dhcp() { # 输出 ok / noip
     dev=$(kobo_wifi_if)
+    _old=$(kobo_wifi_ip)
+    # 切网必须把上一个网络的租约/地址/路由彻底清掉再要地址。
+    # 以前只 dhcpcd -k，旧 IP 没清干净时这里会立刻把旧地址当成新地址返回，
+    # 界面显示“已连上”，但那个 IP 属于上一个网络，电脑当然打不开。
+    if [ -x /sbin/dhcpcd ]; then /sbin/dhcpcd -k "$dev" >/dev/null 2>&1 || true; fi
+    killall -q -TERM udhcpc 2>/dev/null || true
+    usleep 300000
+    ip addr flush dev "$dev" 2>/dev/null || ifconfig "$dev" 0.0.0.0 2>/dev/null || true
+    ip route flush dev "$dev" 2>/dev/null || true
+    usleep 200000
     if [ -x /sbin/dhcpcd ]; then
-        /sbin/dhcpcd -k "$dev" >/dev/null 2>&1 || true
-        usleep 300000
-        /sbin/dhcpcd -t 20 -w "$dev" >/dev/null 2>&1 || true
+        # 不加 -w：dhcpcd 自己转后台，下面轮询地址。加 -w 时它偶尔会卡死好几分钟，把连接锁一直占着。
+        /sbin/dhcpcd -t 15 "$dev" >/dev/null 2>&1 || true
     else
-        killall -q -TERM udhcpc 2>/dev/null || true
-        usleep 300000
         udhcpc -S -i "$dev" -s /etc/udhcpc.d/default.script -b -q >/dev/null 2>&1 || true
     fi
     _i=0
-    while [ "$_i" -lt 20 ]; do
+    while [ "$_i" -lt 15 ]; do
         if [ -n "$(kobo_wifi_ip)" ]; then
-            t "wifi: dhcp ip=$(kobo_wifi_ip)" >&2
+            t "wifi: dhcp ip=$(kobo_wifi_ip) (old=${_old:-none})" >&2
             echo ok; return 0
         fi
         sleep 1; _i=$((_i + 1))
@@ -877,7 +1089,9 @@ kobo_wifi_find_network() { # $1 = ssid（原始字节）
 }
 
 wifi_route_ok() {
-    ip route 2>/dev/null | awk '$1 == "default" { f = 1 } END { exit !f }'
+    # 默认路由必须真的走 wlan0：不然可能还挂着上一个网络/别的接口的旧路由
+    dev=$(kobo_wifi_if)
+    ip route 2>/dev/null | awk -v d="$dev" '$1 == "default" && $0 ~ ("dev " d) { f = 1 } END { exit !f }'
 }
 
 # Add & connect to a new Wi-Fi network (open if $2 empty, WPA-PSK if $2 non-empty).
@@ -901,9 +1115,12 @@ kobo_wifi_connect_new() { # $1 = ssid  $2 = psk (optional)
         wpa_cli -i "$dev" set_network "$nid" key_mgmt NONE >/dev/null 2>&1 || return 1
         wpa_cli -i "$dev" set_network "$nid" psk "" >/dev/null 2>&1 || true
     fi
-    wpa_cli -i "$dev" enable_network "$nid" >/dev/null 2>&1 || return 1
-    wpa_cli -i "$dev" select_network "$nid" >/dev/null 2>&1 || return 1
-    wpa_cli -i "$dev" save_config >/dev/null 2>&1 || t "wifi: save_config failed (network kept in memory only)"
+    kobo_wpa -i "$dev" set_network "$nid" priority 10 >/dev/null 2>&1 || true
+    kobo_wpa -i "$dev" enable_network "$nid" >/dev/null 2>&1 || return 1
+    kobo_wpa -i "$dev" select_network "$nid" >/dev/null 2>&1 || return 1
+    # 其它已保存网络重新 enable：公司/家之间切换时能自己连上，不用重新输密码
+    kobo_wifi_enable_others "$dev" "$nid"
+    kobo_wpa -i "$dev" save_config >/dev/null 2>&1 || t "wifi: save_config failed (network kept in memory only)"
     return 0
 }
 

@@ -38,6 +38,7 @@ display_prepare() {
         *)      echo "${viewWidth} ${viewHeight} ${deviceName}" > "$X/info" ;;
     esac
     echo "${MODEL_ID:-$(kobo_model)}" > "$X/model"
+    echo "${FB_COLOR:-0}" > "$X/color"   # 桌面据此决定屏保缓存用彩色还是灰度（Libra Colour = 1）
     hwc_prepare
     chmod -R 777 "$X"
     t "display: prepared ${viewWidth}x${viewHeight} (${deviceName}), model=${MODEL_ID:-?} fb_mtk=${FB_MTK:-0} color=${FB_COLOR:-0} rot=$(rot_deg)"

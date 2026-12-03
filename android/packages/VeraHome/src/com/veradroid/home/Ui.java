@@ -158,25 +158,6 @@ final class Ui {
         return bg;
     }
 
-    /** 弹窗遮罩：加在 Activity 的内容层上（弹窗窗口本身保持小块，只刷弹窗那块），关掉时再移除。 */
-    static void scrim(android.app.Activity a, final android.app.Dialog d) {
-        try {
-            final android.view.ViewGroup root = (android.view.ViewGroup) a.findViewById(android.R.id.content);
-            if (root == null) return;
-            final View scrim = new View(a);
-            scrim.setBackgroundColor(0x40000000);   // 黑色 25%
-            scrim.setClickable(true);
-            scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } });
-            root.addView(scrim, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
-                @Override public void onDismiss(android.content.DialogInterface di) {
-                    root.removeView(scrim);
-                    a.getWindow().getDecorView().postInvalidate();
-                }
-            });
-        } catch (Throwable ignored) { }
-    }
-
     /** 弹窗后面的遮罩：整页压一层浅灰，弹窗区域更突出（墨水屏只多刷一次，不会一直闪）。 */
     static void dimBehind(android.app.Dialog d) {
         Window w = d.getWindow();

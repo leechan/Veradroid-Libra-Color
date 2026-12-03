@@ -155,6 +155,13 @@ stage_common() {
     cp "$TOP/host/kobo/VERSION" "$vd/VERSION"
     cp "$TOP/host/kobo/install.sh" "$vd/install.sh"
     cp -a "$TOP/host/kobo/boot/." "$vd/boot/"
+    # 随包的默认屏保图：装到 screensaver/（新装立即可见），同时放一份到 seed/screensaver/
+    # （localupdate 会更新 seed/，所以升级用户也能补上这些默认图）。
+    if [ -d "$TOP/host/kobo/screensaver" ]; then
+        mkdir -p "$vd/seed/screensaver"
+        cp -a "$TOP/host/kobo/screensaver/." "$vd/screensaver/"
+        cp -a "$TOP/host/kobo/screensaver/." "$vd/seed/screensaver/"
+    fi
     cp "$TOP/tools/kobo/weread-speed-profile.sh" "$vd/boot/weread-speed-profile.sh"
     cp "$TOP/tools/kobo/compile-boot-nodebug.sh" "$vd/boot/compile-boot-nodebug.sh"
     [ -d "$TOP/diagnostics/kobo" ] && cp -a "$TOP/diagnostics/kobo" "$vd/diagnostics"

@@ -183,7 +183,12 @@ public class HostService extends Service {
         if (pkg.length() > 0 && !pkg.equals(getPackageName())) {
             StatusBarService.setAppSuppressed(this, "com.tencent.weread.eink".equals(pkg));
         }
-        Cleaner.onForeground(this, pkg);   // 后台保留应用：用户应用到了前台，3 秒后按设置清掉多出来的
+        // 后台保留应用：用户应用到了前台，3 秒后按设置清掉多出来的。
+        // 但我们自己盖在应用上面的页面（应用优化 / 设置 / 面板 / 切换应用）不算“回到桌面”：
+        // 否则“后台保留应用=0”时，打开应用优化页会把底下正在看的应用当成后台进程杀掉，关掉页面就重新加载。
+        if (!(pkg.equals(getPackageName()) && AppFont.overlay(cls))) {
+            Cleaner.onForeground(this, pkg);
+        }
         try {
             File tmp = new File(HostLink.KFB + "fg.tmp");
             FileWriter w = new FileWriter(tmp);
@@ -456,8 +461,14 @@ public class HostService extends Service {
     private void goHome(boolean settings) {
         if (settings) { SettingsActivity.open(this); return; }   // 设置盖在当前应用上面，返回回到它（不切到桌面）
         HostLink.cmd("appdisp home");
+        // 取消可能还在等待的“新应用首帧”挂起；否则回桌面时这一帧会被按住，屏幕停在上一个应用
+        HostLink.epd("LAUNCH 0");
         Intent i = HomeActivity.homeIntent(this);
         startActivity(i);
+        // 桌面画出来要一点时间：分几次兜底刷新，避免“已经回桌面但屏幕还停在原应用”
+        handler.postDelayed(new Runnable() { @Override public void run() { HostLink.epd("REDRAW"); } }, 350);
+        handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("clear"); } }, 900);
+        handler.postDelayed(new Runnable() { @Override public void run() { HostLink.epd("REDRAW"); } }, 1800);
     }
 
     private void key(int code) {

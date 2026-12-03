@@ -127,7 +127,10 @@ final class BlocksPanel {
         }
         private void paint() {
             setBackground(new Blocks.Frame(ctx, true, false, on));
+            // 明确指定图标颜色，不只看 inverted：状态切换后偶发和底色同色，看起来像“图标不见了”
             icon.setInverted(on);
+            icon.setColor(on ? Color.WHITE : Color.BLACK);
+            icon.invalidate();
             name.setTextColor(on ? Color.WHITE : Color.BLACK);
         }
         void set(boolean v) { if (v != on) { on = v; paint(); } }

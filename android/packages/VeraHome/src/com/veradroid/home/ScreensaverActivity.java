@@ -133,11 +133,23 @@ public class ScreensaverActivity extends Activity {
     private void load() {
         items.clear();
         items.add(new Item("random", null, "随机"));
-        // 随包自带的默认屏保（小熊脸那张）：宿主 saver list 时把预览图拷到 ctl/saver/.default-preview.png
-        items.add(new Item("default", new File(VD_DIR, ".default-preview.png"), "默认屏保"));
         nSd = 0; nVd = 0;
         for (File f : images(SD_DIR)) { items.add(new Item("sd/" + f.getName(), f, f.getName())); nSd++; }
-        for (File f : images(VD_DIR)) { items.add(new Item("vd/" + f.getName(), f, f.getName() + "（USB）")); nVd++; }
+        // 随包的三张默认图也单独列出（和用户图一样，可以直接指定其中一张）
+        for (File f : images(VD_DIR)) {
+            String nm = f.getName();
+            String label;
+            if (nm.startsWith("default-")) {
+                String n = nm.substring(8);
+                int dot = n.lastIndexOf('.');
+                if (dot > 0) n = n.substring(0, dot);
+                label = "默认壁纸 " + n;
+            } else {
+                label = nm + "（USB）";
+            }
+            items.add(new Item("vd/" + nm, f, label));
+            nVd++;
+        }
         // 宿主没拷过来的（太大）：也列出来，说为什么用不了
         for (String[] l : tsv(new File(VD_DIR, ".skipped"))) {
             if (l.length < 2 || !isImage(l[0])) continue;
@@ -147,8 +159,15 @@ public class ScreensaverActivity extends Activity {
             items.add(it); nVd++;
         }
         elsewhere = elsewhere();
-        // 没选过：有导入的图片就轮换，没有就用随包的默认屏保
-        if (mode == null) mode = (nSd + nVd > 0) ? "rotate" : "default";
+        // 选的那张已经不在了（删了 / 改名了）：回到随机，否则页面会一张都没选中
+        if ("one".equals(mode) && file != null
+                && (!file.startsWith("vd/") || new File(HostLink.CTL + "saver.listed").exists())) {
+            boolean here = false;
+            for (Item it : items) if (it.key.equals(file)) { here = true; break; }
+            if (!here) { mode = "rotate"; file = null; saveChoice("rotate", null); }
+        }
+        // 没选过：默认随机轮换（随包默认图也在轮换里），不再落到单张默认图
+        if (mode == null) { mode = "rotate"; saveChoice("rotate", null); }
         foundText.setText(found(nSd, nVd));
         pageNo = 0;
         showMode();
@@ -179,8 +198,8 @@ public class ScreensaverActivity extends Activity {
     }
 
     /**
-     * 后台：先快速查一遍每张能不能用（文件头、尺寸），再显示第一页；然后逐张转成灰度 PNG（SaverImage.convert，没变的跳过）。
-     * 转换失败的标上原因；在当前页上的话重画这一页。
+     * 后台：先快速查一遍每张能不能用（文件头、尺寸），再显示第一页；灰屏再逐张转成灰度 PNG（SaverImage.convert，没变的跳过），
+     * 彩屏不转换、休眠时直接画原图。转换失败的标上原因；在当前页上的话重画这一页。
      */
     private volatile int prepGen;   // 重读时作废上一轮的检查 / 转换线程
 
@@ -232,7 +251,7 @@ public class ScreensaverActivity extends Activity {
     /** “找到 N 张你的图片”：分开说两个文件夹各几张，一张都没有时说下一步做什么。 */
     static String found(int nSd, int nVd) {
         if (nSd + nVd == 0) return "还没有导入图片，先点下面的“导入图片”。";
-        return "找到 " + (nSd + nVd) + " 张你的图片（Android 的 Screensaver " + nSd + " 张，USB 的 veradroid/screensaver " + nVd + " 张）。";
+        return "找到 " + (nSd + nVd) + " 张图片（Android 的 Screensaver " + nSd + " 张，USB 的 veradroid/screensaver " + nVd + " 张）。";
     }
 
     private void readChoice() {
@@ -240,6 +259,28 @@ public class ScreensaverActivity extends Activity {
         java.util.Map<String, String> m = HostLink.kv(SEL);
         String md = m.get("mode");
         if ("default".equals(md) || "kindle".equals(md) || "rotate".equals(md) || "one".equals(md) || "wall".equals(md)) { mode = md; file = m.get("file"); }
+        // 页面上现在只有「随机」和「每张图」；旧的 default / kindle / wall 没有入口了。
+        // 不把它们转成随机的话，进来会一张都没选中（这次用户看到的就是这种情况）。顺手写回去，宿主也按随机走。
+        if (mode == null || "default".equals(mode) || "kindle".equals(mode) || "wall".equals(mode)) {
+            mode = "rotate"; file = null;
+            saveChoice("rotate", null);
+        }
+    }
+
+    /** 写选择文件；失败返回 false（choose 用它提示用户，readChoice 的自动纠正可以忽略）。 */
+    private boolean saveChoice(String m, String f) {
+        try {
+            new File(SD_DIR).mkdirs();
+            File tmp = new File(SD_DIR, ".vd-saver.tmp");
+            FileWriter w = new FileWriter(tmp);
+            w.write("mode=" + m + "\n" + (f != null ? "file=" + f + "\n" : ""));
+            w.close();
+            if (!tmp.renameTo(new File(SEL))) throw new java.io.IOException("rename");
+            new File(SEL).setReadable(true, false);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void showMode() {
@@ -253,20 +294,12 @@ public class ScreensaverActivity extends Activity {
     }
 
     private void choose(String m, String f) {
-        try {
-            new File(SD_DIR).mkdirs();
-            File tmp = new File(SD_DIR, ".vd-saver.tmp");
-            FileWriter w = new FileWriter(tmp);
-            w.write("mode=" + m + "\n" + (f != null ? "file=" + f + "\n" : ""));
-            w.close();
-            if (!tmp.renameTo(new File(SEL))) throw new java.io.IOException("rename");
-            new File(SEL).setReadable(true, false);
-            mode = m; file = f;
-            if (f != null) urgent = f;   // 宿主画不了原图（webp 之类）时要靠转好的那张：先转它
-        } catch (Exception e) {
-            VeraToast.show(this, "没能保存选择：" + e.getMessage());
+        if (!saveChoice(m, f)) {
+            VeraToast.show(this, "没能保存选择：请检查内部存储空间");
             return;
         }
+        mode = m; file = f;
+        if (f != null) urgent = f;   // 宿主画不了原图（webp 之类）时要靠转好的那张：先转它
         showMode();
         renderPage();
     }

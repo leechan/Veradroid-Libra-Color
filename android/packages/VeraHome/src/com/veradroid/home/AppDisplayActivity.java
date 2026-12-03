@@ -5,9 +5,11 @@ import android.app.Activity;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -125,6 +127,7 @@ public class AppDisplayActivity extends Activity {
     private boolean newHost, hasScroll, hostKeep;
     private java.util.Map<String, String[]> table;
     private TextView status;
+    private PageScrollView scroll;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -137,75 +140,96 @@ public class AppDisplayActivity extends Activity {
         w.setWindowAnimations(0);
         w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
-        root.setPadding(dp(18), dp(12), dp(18), dp(16));
-        LinearLayout hd = new LinearLayout(this);
-        hd.setOrientation(LinearLayout.HORIZONTAL); hd.setGravity(Gravity.CENTER_VERTICAL);
-        hd.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
-            @Override public void onClick(View v) { finish(); }
-        }));
-        TextView t = Ui.text(this, label + " · 应用优化", 23, true); t.setPadding(dp(10), 0, 0, 0);
-        hd.addView(t); root.addView(hd);
-        View hdRule = Ui.rule(this, 2, Color.BLACK);
-        root.addView(hdRule);
-        Blocks.restyleTop(this, root, hd, hdRule, "Optimise / per app", label + " · 应用优化", null);
         newHost = AppProf.host();
         // 老机型（legacy）的显示桥没有快速滑动 / 图片灰度：宿主发布的设置里没有这两个键就不显示
         hasScroll = HostLink.kv(HostLink.KFB + "settings").containsKey("KFB_SCROLLDU");
         if (newHost) table = AppProf.table();
         knobs = knobs(hasScroll, newHost ? readLines(KNOBS) : null);
         for (Knob k : knobs) if (KEEP_KEY.equals(k.key)) hostKeep = true;
-        String src = newHost ? AppProf.lookup(table, pkg)[0] : "";
-        TextView hint = Ui.text(this, (newHost
-            ? (src.startsWith("u") ? "已为这个应用单独设置。" : src.equals("b") ? "现在用的是内置推荐（" + AppProf.summary(AppProf.lookup(table, pkg)[1]) + "）。" : "现在跟随全局设置。")
-              + "“跟随”用全局设置；保存后马上生效，切到这个应用时自动换上。“恢复默认”回到内置推荐。"
-            : "“跟随”用全局设置；改完下次打开这个应用时生效。") + "字号只在这个应用在前台时用，回到桌面恢复全局字号。", 14, false);
-        hint.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY); hint.setPadding(0, dp(8), 0, dp(8)); root.addView(hint);
-        // 按钮放在最上面：项目多了以后放在底下会被挤出屏幕（小屏机型更是）
-        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.RIGHT);
-        row.addView(Ui.button(this, newHost ? "恢复默认" : "恢复跟随", 16, false, new View.OnClickListener() {
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.WHITE);
+
+        // 固定头部：返回 + 标题 + 恢复默认 / 完成（按钮不再跟着列表滚走）
+        LinearLayout hd = new LinearLayout(this);
+        hd.setOrientation(LinearLayout.HORIZONTAL);
+        hd.setGravity(Gravity.CENTER_VERTICAL);
+        hd.setPadding(dp(16), dp(10), dp(16), dp(8));
+        hd.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
+            @Override public void onClick(View v) { finish(); }
+        }));
+        TextView t = Ui.text(this, label + " · 应用优化", 21, true);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setPadding(dp(10), 0, dp(8), 0);
+        hd.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button restore = Ui.button(this, newHost ? "恢复默认" : "恢复跟随", 14, false, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Store.prefs(AppDisplayActivity.this, "home").edit().remove("appdisp_" + pkg).commit();
                 AppFont.set(AppDisplayActivity.this, pkg, 0f);
                 if (newHost) AppProf.save(pkg, ""); else HostLink.cmd("appdisp home");
                 finish();
             }
-        }));
-        row.addView(Ui.button(this, "完成", 16, true, new View.OnClickListener() {
+        });
+        restore.setMinWidth(0); restore.setMinimumWidth(0);
+        restore.setPadding(dp(12), dp(4), dp(12), dp(4));
+        hd.addView(restore);
+        Button done = Ui.button(this, "完成", 14, true, new View.OnClickListener() {
             @Override public void onClick(View v) { save(); finish(); }
-        }));
-        root.addView(row);
+        });
+        done.setMinWidth(0); done.setMinimumWidth(0);
+        done.setPadding(dp(16), dp(4), dp(16), dp(4));
+        hd.addView(done);
+        root.addView(hd);
+        root.addView(Ui.rule(this, 2, Color.BLACK));
+
+        // 只有列表区滚
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(4), dp(18), dp(16));
+        String src = newHost ? AppProf.lookup(table, pkg)[0] : "";
+        TextView hint = Ui.text(this, (newHost
+            ? (src.startsWith("u") ? "已为这个应用单独设置。" : src.equals("b") ? "现在用的是内置推荐（" + AppProf.summary(AppProf.lookup(table, pkg)[1]) + "）。" : "现在跟随全局设置。")
+              + "“跟随”用全局设置；保存后马上生效，切到这个应用时自动换上。“恢复默认”回到内置推荐。"
+            : "“跟随”用全局设置；改完下次打开这个应用时生效。") + "字号只在这个应用在前台时用，回到桌面恢复全局字号。", 14, false);
+        hint.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY);
+        hint.setPadding(0, dp(8), 0, dp(8));
+        content.addView(hint);
 
         for (Knob k : knobs) {
             if (!newHost && !k.key.startsWith("KFB_")) continue;   // 老宿主只认 appdisp 的 KFB_* 键
-            k.seg = seg(root, k.title, k.labels);
+            k.seg = seg(content, k.title, k.labels);
         }
-        font = seg(root, "字号（小 0.85 倍 · 标准 · 大 1.4 倍 · 特大 2 倍）", AppFont.LABELS);
+        font = seg(content, "字号（小 0.85 倍 · 标准 · 大 1.4 倍 · 特大 2 倍）", AppFont.LABELS);
         if (!hostKeep && Cleaner.userApp(this, pkg))
-            keep = seg(root, "保持后台（不被自动清理和“全部关闭”关掉；切换应用里的锁是同一个开关）", new String[] { "关", "开" });
+            keep = seg(content, "保持后台（不被自动清理和“全部关闭”关掉；切换应用里的锁是同一个开关）", new String[] { "关", "开" });
 
         status = Ui.text(this, "", 13, false); status.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY);
-        status.setPadding(0, dp(10), 0, dp(6)); root.addView(status);
+        status.setPadding(0, dp(10), 0, dp(6)); content.addView(status);
 
-        if (Blocks.on(this)) {
-            View sh = Blocks.sheet(this, root, false);
-            root.setPadding(root.getPaddingLeft(), Ui.dp(this, 14), root.getPaddingRight(), root.getPaddingBottom());
-            setContentView(pageScroll(sh));
-        } else
-        setContentView(pageScroll(root));
-        // 方块风格：整屏白底（不透明的窗口下面不画，留着上下的空会是黑的），单子在上面
-        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, Blocks.on(this) ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT);
+        scroll = new PageScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        setContentView(root);
+        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         load();
+        // 偶尔第一帧没被显示桥刷新，界面“已经出来了但屏幕上看不到”：打开后强制整屏重画一次（不闪）
+        getWindow().getDecorView().postDelayed(new Runnable() { @Override public void run() { HostLink.epd("REDRAW"); } }, 450);
     }
 
-    /** 一屏放不下时整页翻（墨水屏上不拖动、不惯性）。 */
-    private View pageScroll(View v) {
-        PageScrollView sv = new PageScrollView(this);
-        sv.setFillViewport(true);
-        sv.addView(v, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return sv;
+    /** 实体翻页键：翻列表（和其它页一致）。 */
+    @Override public boolean onKeyDown(int code, KeyEvent e) {
+        int dir = 0;
+        if (code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_DPAD_DOWN) dir = 1;
+        else if (code == KeyEvent.KEYCODE_PAGE_UP || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_DPAD_UP) dir = -1;
+        if (dir != 0 && scroll != null) {
+            if (e.getRepeatCount() == 0 && scroll.page(dir)) scroll.postInvalidate();
+            return true;
+        }
+        return super.onKeyDown(code, e);
     }
 
     private Seg seg(LinearLayout root, String title, String[] labels) {

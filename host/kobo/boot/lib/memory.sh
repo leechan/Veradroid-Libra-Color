@@ -40,9 +40,10 @@ heap_fix() {
     _prop ro.config.low_ram true
     _prop ro.config.max_starting_bg "${MAX_STARTING_BG:-2}"
     _prop ro.sys.fw.bg_apps_limit "${PROC_LIMIT:-2}"
-    # 慢 CPU 机型：把 ANR 判定时间放大（默认 2 倍）。微信读书排版/分词偶尔超过 5 秒只是“慢”，
-    # 不是真死；以前会被判 ANR 直接杀掉再重启，看起来就是“卡死后回到首页”。
-    _prop ro.hw_timeout_multiplier "${HW_TIMEOUT_MULTIPLIER:-3}"
+    # 慢 CPU 机型：把 ANR 判定时间放大（默认 4 倍：输入 20 秒、前台广播 40 秒、前台服务 80 秒）。
+    # 微信读书排版/分词、多看墨水屏渲染偶尔超过 15 秒只是“慢”，不是真死；以前会被判 ANR 直接杀掉再重启，
+    # 看起来就是“卡死后回到首页 / 闪退”。倍数只影响“等多久才判死”，不改变速度。
+    _prop ro.hw_timeout_multiplier "${HW_TIMEOUT_MULTIPLIER:-4}"
     _prop persist.sys.strictmode.disable true
     # 省电 / 省 IO 的 AOSP 开关（都不改界面和功能）：
     _prop ro.config.nocheckin 1                 # 不跑 checkin 上报

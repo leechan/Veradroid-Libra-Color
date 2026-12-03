@@ -1292,7 +1292,7 @@ final class BlocksHome {
         // 常用功能：传输 / 屏保
         content.addView(section("常用"), Blocks.gap(a, 12));
         LinearLayout common = Blocks.group(a, null);
-        addMeRow(common, Icons.Kind.UPLOAD, Palette.GREEN, "传输", "网页传输 · 上传书籍、壁纸、应用", new View.OnClickListener() {
+        addMeRow(common, Icons.Kind.UPLOAD, Palette.GREEN, "传输", "网络传输 · 应用、壁纸、字体", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); a.overridePendingTransition(0, 0); }
         });
         addMeRow(common, Icons.Kind.IMAGE, Palette.PLUM, "屏保", "休眠时显示的壁纸", new View.OnClickListener() {
@@ -1307,11 +1307,11 @@ final class BlocksHome {
         content.addView(section("设置"), Blocks.gap(a, 12));
         LinearLayout list = Blocks.group(a, null);
         String[][] rows = {
-            { "显示与刷新", "前光 · 刷新档位 · 对比度 · 字体" },
-            { "手势与按键", "翻页键 · 底边上滑 · 边缘调光 · 旋转" },
-            { "电源与睡眠", "休眠时间 · 前光超时 · 屏保 · 电量" },
+            { "显示与刷新", "刷新 · 对比度 · 系统字体" },
+            { "手势与按键", "翻页键 · 底边上滑 · 边缘调光" },
+            { "电源与睡眠", "自动休眠 · 前光超时 · 后台应用 · 时间日期" },
             { "网络与存储", BluetoothActivity.supported() ? "Wi-Fi · 蓝牙 · DNS · 传书 · 存储空间" : "Wi-Fi · DNS · 传书 · 存储空间" },
-            { "系统与关于", "更新 · 维护 · 编译 · 日志 · 关于" } };
+            { "系统与关于", "微信读书维护 · 系统与性能 · 使用统计 · 版本" } };
         final int[] keys = { S_DISPLAY, S_CONTROLS, S_POWER, S_STORAGE, S_ABOUT };
         final Icons.Kind[] icons = { Icons.Kind.SUN_L, Icons.Kind.SWIPE, Icons.Kind.POWER, Icons.Kind.WIFI, Icons.Kind.INFO };
         final int[] inks = { Palette.AMBER, Palette.TEAL, Palette.GREEN, Palette.SKY, Palette.MUTED };

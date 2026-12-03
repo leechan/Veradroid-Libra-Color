@@ -362,7 +362,7 @@ final class BlocksSettings {
             add(g, Blocks.row(a, "回到 Kobo", "Return mode", new Blocks.Stepper(a, RETURN_L, idx(RETURN_V, cfg.get("RETURN_MODE"), 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("RETURN_MODE=" + RETURN_V[i]); } })));
         }
-        LinearLayout bg = group(c, "后台与安全");
+        LinearLayout bg = group(c, "后台应用");
         LinearLayout tools = new LinearLayout(a);
         tools.setPadding(dp(10), dp(10), dp(10), dp(10));
         tools.addView(Blocks.button(a, "切换应用", false, new View.OnClickListener() { @Override public void onClick(View v) {
@@ -383,8 +383,6 @@ final class BlocksSettings {
         bkHint.setPadding(dp(12), 0, dp(12), dp(10));
         bk.addView(bkHint);
         add(bg, bk);
-        add(bg, Blocks.navRow(a, "锁屏密码", "开机 / 唤醒时输入 PIN", new View.OnClickListener() {
-            @Override public void onClick(View v) { a.startActivity(new Intent(a, LockSettingsActivity.class)); } }));
         LinearLayout t = group(c, "时间与日期");
         add(t, Blocks.row(a, "制式", "Format", new Blocks.Stepper(a, TIME_L, idx(TIME_V, cfg.get("TIME_12_24"), 0), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) {

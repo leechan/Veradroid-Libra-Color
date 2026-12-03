@@ -348,7 +348,6 @@ kobo_enter_sleep() {
     [ -f "$W/saver_frozen" ] || [ -f "$W/sleeping" ] && return 0
     touch "$W/sleeping" "$X/ctl/sleep"
     kobo_wifi_enabled > "$W/wifi.was" 2>/dev/null || true
-    type lock_request >/dev/null 2>&1 && lock_request
     usleep 250000
     cur_fl=$(kobo_light_get)
     if [ "${cur_fl:-0}" -eq 0 ] && [ -f "$W/fl.dimmed" ]; then

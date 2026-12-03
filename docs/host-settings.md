@@ -389,16 +389,10 @@ PW5 / KT5 / KT6 / Scribe（`host/k49`）。PW6（`host/pw6`）没有镜像，And
 
 `LAN_PORTS` 已删除（从来没有实现）。
 
-## 9. 锁屏密码（`LockScreen.java`、`LockSettingsActivity.java`、宿主 `boot/lib/lock.sh`）
+## 9. 锁屏密码（已移除）
 
-- 设置 → 设备与更新 → 锁屏密码：4–6 位数字，默认关。存在 VeraHome 私有目录（设备加密区 `shared_prefs/lock.xml`）：16 字节随机盐 + PBKDF2-HMAC-SHA1 20000 轮，不存密码。
-- 什么时候问：桌面进程起来（开机）一次；每次 Kindle 屏保：`sleep.sh` 进屏保时在冻结前写 `ctl/act.lock`（显示桥已经被 `ctl/sleep` 挡住，锁屏画好但不上屏），醒来解冻后再写一次（已经盖着就什么都不做）。
-  从 Kindle 书库重新打开冻结的 Android 不问（那时已经过了 Kindle 自己的锁屏）。
-- 锁屏是 `TYPE_SYSTEM_ERROR` 全屏悬浮窗，盖住状态栏、面板、导航条；返回键无效；锁着时宿主手势 `panel` / `switch` / `home` / `back` 被 HostService 忽略。
-  不挡回 Kindle：锁屏上有“回到 Kindle”按钮（`exit`），宿主的四角长按 `kindle` 和电源键本来就不经过 Android。
-- 输错：连续 5 次 → 30 秒不让输（存盘，重启 Android 不清零；时钟往回拨最多也只等 30 秒）；之后每再错 5 次再等 30 秒。等待时不倒计时，到点改一次字。
-- 忘了密码：USB 连电脑，在 Kindle 存储的 `veradroid/` 里放 `reset-pin.txt`（也认 `reset-pin`、`RESET-PIN.txt`），拔线后打开 VeraDroid 或从屏保醒来：
-  宿主 `lock_reset_check`（冷启动的 `after_boot`、书库解冻、屏保醒来）删掉文件并写 `ctl/lock.reset`，HostService 清掉密码并提示“锁屏密码已清除”。
+这个功能已经去掉：设置里没有入口，开机 / 屏保醒来也不再上锁；升级时旧版本设过的 PIN 会在启动时自动清掉。
+`LockScreen.java`、`LockSettingsActivity.java`、宿主 `boot/lib/lock.sh` 一并删除。
 
 ## 10. 屏保挑选（`ScreensaverActivity.java`、宿主 `boot/lib/saver.sh`）
 

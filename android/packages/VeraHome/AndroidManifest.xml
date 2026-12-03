@@ -240,12 +240,6 @@
             </intent-filter>
         </activity>
         <activity
-            android:name=".LockSettingsActivity"
-            android:theme="@android:style/Theme.Holo.Light.NoActionBar"
-            android:excludeFromRecents="true"
-            android:screenOrientation="nosensor"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />
-        <activity
             android:name=".ScreensaverActivity"
             android:theme="@android:style/Theme.Holo.Light.NoActionBar"
             android:excludeFromRecents="true"

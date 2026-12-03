@@ -1995,8 +1995,8 @@ public class HomeActivity extends Activity {
 
     /** 分类。tab = -1 是分类列表，0..N-1 是各个子页面。 */
     private static final String[] CATS = { "Wi-Fi 与蓝牙", "显示与刷新", "手势", "应用与桌面", "传书", "设备与更新", "关于" };
-    private static final String[] CAT_HINT = { "联网、已保存的网络、蓝牙设备、DNS", "字体、刷新方式、翻页动画、残影、对比度", "边缘滑动、双指手势、四角长按、导航键",
-        "应用网格、壁纸、图标、面板、状态栏、输入法", "用手机或电脑把书和应用传进来", "账号、系统更新、存储空间、日志、重启、卸载", "版本、内存、诊断日志" };
+    private static final String[] CAT_HINT = { "联网、已保存的网络、蓝牙设备、DNS", "字体、刷新方式、翻页动画、残影、对比度", "导航方式、边缘滑动、双指手势、四角长按、翻页键",
+        "应用网格、壁纸、图标、面板、状态栏、输入法", "传书、应用、壁纸和字体", "屏保、存储空间、系统日志、重启、恢复默认", "版本、内存、致谢" };
     private static final Icons.Kind[] CAT_ICON = { Icons.Kind.WIFI, Icons.Kind.EYE, Icons.Kind.SWIPE, Icons.Kind.GRID, Icons.Kind.UPLOAD, Icons.Kind.SLIDERS, Icons.Kind.INFO };
     private static final int CAT_XFER = 4, CAT_ABOUT = 6;
 
@@ -2267,7 +2267,7 @@ public class HomeActivity extends Activity {
             navModeChoice(list);
             hostChoice(list, host, "手势提示", "识别到手势时在屏幕边上闪一下提示；应用卡住、2 秒没反应时提示怎么回到 Kobo。", "GESTURE_HINT",
                 new String[] { "全部", "只在没响应时", "关" }, new String[] { "all", "stuck", "off" }, "all");
-            hostChoice(list, host, "启用手势", "下面所有手势的总开关。关掉后它们都不起作用，单指点按的反应也会快一点；“从最下边往上划：返回”只看它自己的开关。", "KFB_GESTURES", ONOFF_L, ONOFF_V, "1");
+            hostChoice(list, host, "启用手势", "下面所有手势的总开关。关掉后它们都不起作用，单指点按的反应也会快一点；底边上滑回桌面始终生效。", "KFB_GESTURES", ONOFF_L, ONOFF_V, "1");
             if (HostLink.isKobo() && !bs) {
                 section(list, "实体翻页键与方向");
                 hostChoice(list, host, "屏幕方向", "0° / 180° 立即生效；90° / 270° 横屏需自动重启 Android。", "KFB_ROTATE", BlocksSettings.ROTATE_L, BlocksSettings.ROTATE_V, "0");
@@ -2294,7 +2294,7 @@ public class HomeActivity extends Activity {
             hostChoice(list, host, "两根手指轻点：清除残影", "整屏刷新一次。", "G_TWO_TAP", ONOFF_L, ONOFF_V, "1");
             hostChoice(list, host, "两根手指长按 2 秒：反色", "白字黑底 / 黑字白底切换。", "G_TWO_LONG", ONOFF_L, ONOFF_V, "1");
             hostChoice(list, host, "两根手指左右滑：返回", "相当于返回键。", "G_TWO_BACK", ONOFF_L, ONOFF_V, "1");
-            hostChoice(list, host, "边缘滑动灵敏度", "从屏幕底边上划返回、顶边下划开面板。高：靠近边缘一点、滑一小段就算；低：必须贴着边、滑得更长，不容易误触。", "G_EDGE_SENS",
+            hostChoice(list, host, "边缘滑动灵敏度", "从屏幕底边上划（回桌面）、顶边下划（开面板）。高：靠近边缘一点、滑一小段就算；低：必须贴着边、滑得更长，不容易误触。", "G_EDGE_SENS",
                 new String[] { "低", "标准", "高" }, new String[] { "0", "1", "2" }, "1");
             hostChoice(list, host, "两根手指上下滑：亮度 / 色温", "左半屏调亮度，右半屏调色温。", "G_TWO_SLIDE", ONOFF_L, ONOFF_V, "1");
             section(list, "四角长按");
@@ -2394,10 +2394,7 @@ public class HomeActivity extends Activity {
                         : "Wi-Fi 省电、小内存模式、Kobo 界面怎么处置、应用预编译（进度和“全部优化”）。", "打开", new View.OnClickListener() {
                     @Override public void onClick(View v) { HostSettingsActivity.open(HomeActivity.this, "system"); }
                 });
-                action(list, "锁屏密码", "开机和从 Kobo 屏保醒来时要输入 4–6 位数字密码。忘了可以用 USB 重置。", "设置", new View.OnClickListener() {
-                    @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, LockSettingsActivity.class)); }
-                });
-                action(list, "屏保", "休眠时显示什么：Kobo 自带的、轮换你的图片，或者只用一张。", "选择", new View.OnClickListener() {
+                action(list, "屏保", "休眠时显示哪张图：随机轮换，或固定其中一张。", "选择", new View.OnClickListener() {
                     @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, ScreensaverActivity.class)); }
                 });
                 action(list, "存储空间", "Android 用的空间有多大、用了多少；可以调大调小，快满时自动扩大。", "查看", new View.OnClickListener() {

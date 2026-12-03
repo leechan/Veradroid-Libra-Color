@@ -150,7 +150,6 @@ for f in "$VD/fonts/LXGWWenKai-Regular.ttf" /mnt/onboard/fonts/LXGWWenKai-Regula
 done
 
 [ -f "$VD/boot/lib/progress.sh" ] && . "$VD/boot/lib/progress.sh"
-[ -f "$VD/boot/lib/lock.sh" ] && . "$VD/boot/lib/lock.sh"
 [ -f "$VD/boot/lib/saver.sh" ] && . "$VD/boot/lib/saver.sh"
 
 t() { echo "[$(date +%H:%M:%S) up=$(cut -d' ' -f1 /proc/uptime)] $*"; }

@@ -336,6 +336,9 @@ perf_minute() {
         _w="weread pid=$_wp rss=${_rss:-?}M swap=${_wsw:-?}M adj=${_adj:-?}${_wcpu:+ cpu=$_wcpu%}"
     fi
     echo "$(date '+%F %T') fg=${_fg:-?} avail=${_av:-?}M swap=${_sw:-?}M zram=${_zr:-?} load=${_load:-?}${_iop:+ iowait=$_iop%} ${_w}" >> "$VD/logs/perf.log" 2>/dev/null
+    _l1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)
+    case "$_l1" in ''|*[!0-9.]*) _l1=0 ;; esac
+    awk -v v="$_l1" 'BEGIN { exit !(v >= 8) }' 2>/dev/null && type cpu_snapshot >/dev/null 2>&1 && cpu_snapshot
 }
 
 # ANR 现场：/data/anr/ 里的 traces 是判断“主线程卡在哪”的唯一直接证据（logcat 只有一行原因）。
@@ -365,7 +368,7 @@ weread_health() {
     _sp=$(pidof 'com.tencent.weread.eink:seg' 2>/dev/null | awk '{print $1}')
     if [ -z "$_mp" ] || [ -z "$_sp" ]; then   # 宿主 pidof 认不出带 : 的长名字时再扫一遍
         for _d in /proc/[0-9]*; do
-            _cm=$(tr '\0' '\n' < "$_d/cmdline" 2>/dev/null | head -1)
+            { read -r _cm < "$_d/cmdline"; } 2>/dev/null || continue
             case "$_cm" in
                 com.tencent.weread.eink) [ -n "$_mp" ] || _mp=${_d#/proc/} ;;
                 com.tencent.weread.eink:seg) [ -n "$_sp" ] || _sp=${_d#/proc/} ;;
@@ -382,6 +385,64 @@ weread_health() {
         echo "state=${_st:-?} wchan=${_wc:-?} adj=${_ad:-?} nice=${_ni:-?}"
     }
     echo "$(date '+%F %T') main=${_mp:-none} $(_one "$_mp") | seg=${_sp:-none} $(_one "$_sp") | avail=$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)M load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)" >> "$_f" 2>/dev/null
+}
+
+# 任何应用的 ANR：/data/anr 出现新 trace 就抄一份，并抓 logcat 里 ANR 的 CPU 占用块
+# （哪个进程、多少 CPU、谁在抢；微信读书以外的应用也能定位，例如多看 :eink）。
+anr_watch() {
+    [ -d "$SYS/data/anr" ] || return 0
+    _new=$(ls -t "$SYS"/data/anr/* 2>/dev/null | head -1)
+    [ -n "$_new" ] || return 0
+    _sig=$(stat -c '%Y %s' "$_new" 2>/dev/null)
+    [ -n "$_sig" ] || return 0
+    [ "$_sig" = "$(cat "$W/anr.sig" 2>/dev/null)" ] && return 0
+    echo "$_sig" > "$W/anr.sig"
+    anr_collect 2>/dev/null || true
+    _f="$VD/logs/app-anr.log"
+    [ -f "$_f" ] && [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -gt 524288 ] && mv -f "$_f" "$_f.1" 2>/dev/null || true
+    {
+        echo "=== $(date '+%F %T') ANR trace ${_new##*/} ($_sig)"
+        adb_sh 'logcat -b events -d -t 400' 2>/dev/null | tr -d '\r' | grep -a -E 'am_anr|am_kill|am_proc_died' | tail -24
+        echo "--- CPU usage block"
+        adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' | grep -a -A 60 'ANR in ' | tail -240
+    } >> "$_f" 2>/dev/null
+    t "anr: new trace ${_new##*/} captured"
+}
+
+# load 高时（>8）用 /proc 差一次各进程 CPU（2 秒窗口），并列出 D 状态（卡 IO）的进程和 wchan。
+# 只在 perf_minute（60 秒一次）里调用；不依赖 top，2 核机型上也能看出谁在抢 CPU / 谁卡在 IO。
+cpu_snapshot() {
+    _cs1="$W/cpu1.$$"; _cs2="$W/cpu2.$$"
+    awk '{
+        line=$0
+        comm=line; sub(/^.*\(/,"",comm); sub(/\).*$/,"",comm); gsub(/[ \t]/,"_",comm)
+        rest=line; sub(/^.*\) /,"",rest); split(rest,f," ")
+        print $1 "\t" comm "\t" f[1] "\t" f[12] "\t" f[13]
+    }' /proc/[0-9]*/stat 2>/dev/null > "$_cs1"
+    sleep 2
+    awk '{
+        line=$0
+        comm=line; sub(/^.*\(/,"",comm); sub(/\).*$/,"",comm); gsub(/[ \t]/,"_",comm)
+        rest=line; sub(/^.*\) /,"",rest); split(rest,f," ")
+        print $1 "\t" comm "\t" f[1] "\t" f[12] "\t" f[13]
+    }' /proc/[0-9]*/stat 2>/dev/null > "$_cs2"
+    _f="$VD/logs/load.log"
+    [ -f "$_f" ] && [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -gt 262144 ] && mv -f "$_f" "$_f.1" 2>/dev/null || true
+    {
+        echo "=== $(date '+%F %T') load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null) avail=$(awk '/^MemAvailable:/{printf "%d",$2/1024}' /proc/meminfo 2>/dev/null)M"
+        awk -F'\t' 'NR==FNR { u[$1]=$4; s[$1]=$5; next }
+            { d=($4-u[$1])+($5-s[$1]); if (d > 0) printf "%s %s %s %.1f\n", $1, $2, $3, d/2 }' "$_cs1" "$_cs2"             | sort -k4 -nr | head -12 | while read -r _p _c _st _pc; do
+                printf "  cpu=%5s%% pid=%-6s state=%s %s\n" "$_pc" "$_p" "$_st" "$_c"
+            done
+        _d=0
+        for _p in $(awk -F'\t' '$3=="D" { print $1 }' "$_cs2" 2>/dev/null | head -12); do
+            _c=$(awk -F'\t' -v p="$_p" '$1==p {print $2; exit}' "$_cs2" 2>/dev/null)
+            printf "  D pid=%-6s %-20s wchan=%s\n" "$_p" "$_c" "$(cat /proc/$_p/wchan 2>/dev/null)"
+            _d=$((_d + 1))
+        done
+        echo "  D-state=$_d"
+    } >> "$_f" 2>/dev/null
+    rm -f "$_cs1" "$_cs2"
 }
 
 weread_events() { # $1 = old pid  $2 = new pid（空 = 没了）
@@ -404,7 +465,7 @@ weread_events() { # $1 = old pid  $2 = new pid（空 = 没了）
         _an=$(ls -t "$VD"/logs/anr-*.txt 2>/dev/null | head -1)
         [ -n "$_an" ] && echo "latest=${_an##*/}"
         echo "--- anr logcat (CPU usage block)"
-        adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' | grep -a -A 60 'ANR in com.tencent.weread' | tail -160
+        adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' | grep -a -A 60 'ANR in ' | tail -240
         echo
     } >> "$f" 2>/dev/null
 }
@@ -472,6 +533,7 @@ watchdog() {
         if [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ]; then
             type wifi_ps_tick >/dev/null 2>&1 && wifi_ps_tick
             [ -f $W/booted ] && type bgnice_tick >/dev/null 2>&1 && bgnice_tick     # 后台应用降优先级（bgnice.sh）
+            type anr_watch >/dev/null 2>&1 && anr_watch
             type weread_health >/dev/null 2>&1 && weread_health
             type weread_watch >/dev/null 2>&1 && weread_watch
             type perf_minute >/dev/null 2>&1 && perf_minute

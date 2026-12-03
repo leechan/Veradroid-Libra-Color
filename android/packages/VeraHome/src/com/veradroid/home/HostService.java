@@ -49,8 +49,13 @@ public class HostService extends Service {
             String[] l = new File(HostLink.CTL).list();
             if (l != null) for (String n : l) if (n.startsWith("notice.")) handle(n);
         } });
-        // 锁屏密码（LockScreen）：USB 上放了重置文件就先清掉，再按需盖上锁屏（开机这一次）
-        handler.post(new Runnable() { @Override public void run() { handle("lock.reset"); LockScreen.show(HostService.this); } });
+        // 锁屏密码功能已移除：清掉旧版本设过的 PIN，避免升级后仍被旧密码挡住
+        handler.post(new Runnable() { @Override public void run() {
+            try {
+                getSharedPreferences("lock", MODE_PRIVATE).edit().clear().apply();
+                createDeviceProtectedStorageContext().getSharedPreferences("lock", MODE_PRIVATE).edit().clear().apply();
+            } catch (Throwable ignored) { }
+        } });
         watchForeground();
         AppProf.migrate(this);
         keepAnimationsOff();
@@ -278,15 +283,10 @@ public class HostService extends Service {
             // 线拔了：还开着的插线提示收起来
             f.delete();
             if (usbDialog != null) { try { usbDialog.dismiss(); } catch (Throwable ignored) { } usbDialog = null; }
-        } else if (name.equals("lock.reset")) {
-            f.delete();
-            if (LockScreen.enabled(this)) { LockScreen.clear(this); VeraToast.show(this, "锁屏密码已清除"); }
         } else if (name.startsWith("act.")) {
             f.delete();
             Perf.begin();   // 宿主手势到达：从这里算面板 / 切换器打开用了多久
             String act = name.substring(4);
-            if (act.equals("lock")) { LockScreen.show(this); return; }
-            if (LockScreen.showing()) return;   // 锁着时不让手势打开面板 / 切换应用 / 回桌面（回 Kobo 由宿主自己做，不经过这里）
             if (act.equals("panel")) { if (Panel.isOpen()) Panel.close(); else Panel.open(this); }
             else if (Panel.isOpen() && act.equals("back")) Panel.close();
             else if (act.equals("switch")) { Panel.close(); start(SwitcherActivity.class); }
@@ -327,7 +327,6 @@ public class HostService extends Service {
      * 拔线后在书库点“VeraDroid 启动”回来。充电器也会触发（分不出来），所以有“不用”和“不再询问”。锁屏时不问。
      */
     private void usbAsk() {
-        if (LockScreen.showing()) return;
         if (usbDialog != null && usbDialog.isShowing()) return;
         try {
             Context c = new android.view.ContextThemeWrapper(this, android.R.style.Theme_Holo_Light_NoActionBar);

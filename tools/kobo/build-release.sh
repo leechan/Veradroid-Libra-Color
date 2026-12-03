@@ -163,8 +163,8 @@ stage_common() {
         cp -a "$TOP/host/kobo/screensaver/." "$vd/seed/screensaver/"
     fi
     cp "$TOP/tools/kobo/weread-speed-profile.sh" "$vd/boot/weread-speed-profile.sh"
-    cp "$TOP/tools/kobo/compile-boot-nodebug.sh" "$vd/boot/compile-boot-nodebug.sh"
-    [ -d "$TOP/diagnostics/kobo" ] && cp -a "$TOP/diagnostics/kobo" "$vd/diagnostics"
+    # 诊断探针是开发工具，不进发布包（SHIP_DIAGNOSTICS=1 时才带）
+    [ "${SHIP_DIAGNOSTICS:-0}" = 1 ] && [ -d "$TOP/diagnostics/kobo" ] && cp -a "$TOP/diagnostics/kobo" "$vd/diagnostics"
     # Ship only this model's profile: installing the wrong package then fails
     # loudly in install.sh instead of silently booting with wrong hardware paths.
     cp "$TOP/host/kobo/models/$KOBO_MODEL.conf" "$vd/models/"

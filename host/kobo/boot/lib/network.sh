@@ -224,11 +224,10 @@ wifi_boot_ensure() {
         return 0
     fi
     if [ ! -d "/sys/class/net/$dev" ]; then
-        t "wifi: boot ensure: $dev missing, doing safe module restart (radio off first)"
-        type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart
-    fi
-    if [ ! -d "/sys/class/net/$dev" ]; then
-        t "wifi: boot ensure: $dev still missing"
+        # Kobo 系统里关掉 Wi-Fi 时 wlan0 本来就不存在。这里不能重载 MTK 模块：
+        # 用户实测在“Wi-Fi 关闭”状态下重载会 insmod 失败并导致整机重启/闪退。
+        # 保持关闭；用户从 Kobo 或 VeraDroid 打开 Wi-Fi 后再恢复。
+        t "wifi: boot ensure: $dev missing (Kobo Wi-Fi off?), leaving it off"
         return 1
     fi
     kobo_wifi_set 1

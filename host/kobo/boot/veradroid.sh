@@ -134,7 +134,9 @@ if [ -f "$VD/rootfs.tar.gz" ]; then
         storage_mount 2>/dev/null || true
         want_sha=$(sha256sum "$VD/rootfs.tar.gz" 2>/dev/null | awk '{print $1}')
         have_sha=$(cat "$SYS/rootfs.sha256" 2>/dev/null | tr -cd '0-9a-f')
-        if [ -n "$want_sha" ] && [ "$want_sha" = "$have_sha" ]; then
+        # 只有镜像完整（hash 对得上，而且 model/version 已写）才跳过初始化；
+        # 上次初始化中途失败时 hash 可能已经写了，但 model/version 缺失，必须重做。
+        if [ -n "$want_sha" ] && [ "$want_sha" = "$have_sha" ] && [ -f "$SYS/model" ] && [ -f "$SYS/version" ]; then
             t "init: rootfs.tar.gz matches installed image ($want_sha), removing duplicate tarball"
             rm -f "$VD/rootfs.tar.gz"
         elif [ -d "$R" ] && [ -e "$R/init" ] && [ -z "$have_sha" ]; then

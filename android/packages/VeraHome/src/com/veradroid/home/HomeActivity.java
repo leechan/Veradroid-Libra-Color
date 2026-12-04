@@ -1762,7 +1762,8 @@ public class HomeActivity extends Activity {
                 @Override public void onPick(int which) {
                     Books.Font f = fonts.get(which);
                     prefs.edit().putString("system_font_path", f.path).putString("system_font_name", f.name)
-                        .putString("reader_font_path", f.path).putString("reader_font_name", f.name).commit();
+                        .putString("reader_font_path", f.path).putString("reader_font_name", f.name)
+                        .putBoolean("font_choice_made", true).commit();
                     say("系统字体已设为 " + f.name);
                     showSettings();
                     if (prefs.getBoolean("system_font_all", true)) systemFontAll(f.path);

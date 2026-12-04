@@ -55,7 +55,9 @@ fi
 
 echo "[init-sysimg] mounting $IMG -> $MP ..."
 mount -t ext4 -o loop,rw,noatime "$IMG" "$MP"
-trap 'sync; umount "$MP" 2>/dev/null || umount -l "$MP" 2>/dev/null || true' EXIT
+INIT_OK=0
+# 失败时不要留下 rootfs.sha256：否则下次启动会把半成品镜像当成“已安装”，跳过初始化
+trap 'if [ "${INIT_OK:-0}" != 1 ]; then rm -f "$MP/rootfs.sha256" 2>/dev/null || true; fi; sync; umount "$MP" 2>/dev/null || umount -l "$MP" 2>/dev/null || true' EXIT
 
 echo "[init-sysimg] extracting $ROOTFS_TAR ..."
 rm -rf "$MP/rootfs.new"
@@ -104,13 +106,14 @@ if [ -f "$VD/bin/hwcomposer.kindle.so" ] && [ -d "$MP/rootfs/system/lib/hw" ]; t
     chmod 644 "$MP/rootfs/system/lib/hw/hwcomposer.kindle.so"
 fi
 
-# Record rootfs SHA-256 so future boots know whether rootfs.tar.gz is already installed
+MODEL=$( [ -f "$VD/boot/lib/kobo.sh" ] && { set +u; . "$VD/boot/lib/kobo.sh"; kobo_model; } || echo libra2 )
+echo "$MODEL" > "$MP/model"
+[ -f "$VD/VERSION" ] && cp "$VD/VERSION" "$MP/version" 2>/dev/null || true
+
+# 全部步骤成功后才记录 rootfs SHA-256：中途失败（缺文件、权限、脚本错误）下次启动会重新初始化
 if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$ROOTFS_TAR" | awk '{print $1}' > "$MP/rootfs.sha256" 2>/dev/null || true
 fi
-
-MODEL=$( [ -f "$VD/boot/lib/kobo.sh" ] && { . "$VD/boot/lib/kobo.sh"; kobo_model; } || echo libra2 )
-echo "$MODEL" > "$MP/model"
-[ -f "$VD/VERSION" ] && cp "$VD/VERSION" "$MP/version" 2>/dev/null || true
+INIT_OK=1
 echo "[init-sysimg] done! $(df -h "$MP" | tail -1)"
 sync

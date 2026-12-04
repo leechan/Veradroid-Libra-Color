@@ -49,12 +49,32 @@ final class Fonts {
         String p = "";
         boolean blocks = false;
         int w = 0;
+        android.content.SharedPreferences sp = null;
         try {
-            p = Store.prefs(c, "home").getString("system_font_path", "");
+            sp = Store.prefs(c, "home");
+            p = sp.getString("system_font_path", "");
             blocks = Blocks.on(c);
             w = weight(c);
         } catch (Throwable ignored) { }
         if (p == null) p = "";
+        // 新装默认用随包的霞鹜文楷（以前只有手动选过才用）。用户自己选过字体 / 选过“系统默认”后
+        // font_choice_made=true，不再覆盖。字体文件由宿主 bind 到 /data/media/0/Fonts。
+        String fn = "";
+        try { fn = sp == null ? "" : sp.getString("system_font_name", ""); } catch (Throwable ignored) { }
+        // system_font_name 为空 = 从没选过；选过“系统默认”时名字是“系统默认”，不要覆盖用户的选择
+        if (p.length() == 0 && fn.length() == 0 && sp != null && !sp.getBoolean("font_choice_made", false)) {
+            File wf = new File("/data/media/0/Fonts/LXGWWenKai-Regular.ttf");
+            if (wf.isFile()) {
+                p = wf.getPath();
+                try {
+                    sp.edit().putString("system_font_path", p)
+                        .putString("system_font_name", "霞鹜文楷")
+                        .putString("reader_font_path", p)
+                        .putString("reader_font_name", "霞鹜文楷")
+                        .putBoolean("font_choice_made", true).apply();
+                } catch (Throwable ignored) { }
+            }
+        }
         String key = p + "|" + blocks + "|" + w;
         if (key.equals(cachedKey) && cached != null) return;
         cachedKey = key;
@@ -115,7 +135,8 @@ final class Fonts {
     static void setSystem(final android.app.Activity a, String path, String name) {
         android.content.SharedPreferences prefs = Store.prefs(a, "home");
         prefs.edit().putString("system_font_path", path).putString("system_font_name", name)
-            .putString("reader_font_path", path).putString("reader_font_name", name).commit();
+            .putString("reader_font_path", path).putString("reader_font_name", name)
+            .putBoolean("font_choice_made", true).commit();
         if (!prefs.getBoolean("system_font_all", true)) return;
         HostLink.settings("SYSTEM_FONT=" + (path == null ? "default" : path) + "\n");
         String live = HostLink.kv(HostLink.KFB + "settings").get("SYSTEM_FONT_LIVE");

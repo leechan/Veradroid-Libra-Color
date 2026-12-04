@@ -649,7 +649,7 @@ kobo_wifi_enable_others() { # $1 = dev, $2 = 保持选中的 nid
 # ------------------------------------------------------------------ Wi-Fi：串行化 / 扫描 / 连接（宿主）
 
 # 扫描和连接互斥：连点“附近 / 切换”时不会两个 wpa_cli 抢 supplicant（抢不到就 FAIL-BUSY / 空结果）。
-WIFI_LOCK=$W/wifi.lock
+WIFI_LOCK=${W:-/tmp/veradroid}/wifi.lock
 wifi_lock() { # $1 = owner  $2 = 最多等几秒
     _i=0
     while ! mkdir "$WIFI_LOCK" 2>/dev/null; do

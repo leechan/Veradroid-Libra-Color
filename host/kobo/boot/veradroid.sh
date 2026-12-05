@@ -185,6 +185,15 @@ rm -f "$SYS/settings.app" "$W/appprof.pkg"
 
 storage_mount || { t "storage_mount failed"; splash "VeraDroid：系统镜像挂载失败" 36; sleep 4; framework_paused && framework_start; exit 1; }
 kmod_load     || { t "kmod_load failed"; splash "VeraDroid：内核模块加载失败 ($(uname -r))" 34; sleep 4; framework_paused && framework_start; exit 1; }
+# settings.conf 在 veradroid-sys.img 里；上面那次 settings_load 发生在 storage_mount 之前，
+# 只会拿到默认值。挂载后必须再读一次，否则保存过的「屏幕旋转 / 翻页键互换」等设置
+# 开机不会生效：屏幕按 0° 起来，而输入层可能还拿着上一次的方向，导致触摸/按键与画面错位。
+if ! { [ -f "$W/frozen" ] && kill -0 "$(cat "$W/pid" 2>/dev/null)" 2>/dev/null; }; then
+    rm -f "$SYS/settings.app" "$W/appprof.pkg"
+fi
+settings_load
+type settings_fix_keyswap_default >/dev/null 2>&1 && settings_fix_keyswap_default
+t "settings: reloaded after storage mount (rotate=${KFB_ROTATE} keyswap=${PAGE_KEYS_SWAP:-0}) conf=[$(grep -E '^(KFB_ROTATE|PAGE_KEYS_SWAP)=' "$SYS/settings.conf" 2>/dev/null | tr '\n' ' ')]"
 [ -d "$R" ] && [ -e "$R/init" ] || { t "no Android rootfs at $R"; splash "VeraDroid：未找到 Android 系统镜像，请使用完整安装包" 34; sleep 4; framework_paused && framework_start; exit 1; }
 
 FRAMEWORK_AFTER_SAVE='splash_begin 正在准备 3'

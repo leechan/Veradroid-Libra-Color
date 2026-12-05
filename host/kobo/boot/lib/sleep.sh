@@ -4,7 +4,33 @@
 # VeraHome "sleep" command, and optional idle timeout ($SLEEP_TIMEOUT).
 
 saver_resolve_img() {
-    # 彩屏（Kaleido）不做任何转换：休眠时直接画原图，颜色最准。灰屏才用 .vd-cache 里的灰度转换图。
+    # 屏幕旋转后，桌面会按当前角度生成旋转好的缓存（SaverImage .r<deg>.png）：
+    # 休眠直画用的是 fbink，它不认我们的逻辑方向，所以这里优先挑旋转缓存。
+    # 从宿主实际发布的 settings 读当前角度，而不是用 sleep_watch 进程启动时的 KFB_ROTATE：
+    # 用户在运行中切换“左手/右手”时，只有 cmd 进程会重新 settings_load，sleep_watch 里
+    # 的变量还是开机时的旧值，会导致屏幕转了、休眠壁纸仍然用 0° 的原图。
+    _r=$(sed -n 's/^KFB_ROTATE=//p' "$X/settings" 2>/dev/null | tail -n 1)
+    case "$_r" in 90|180|270) ;; *) _r=$(rot_deg 2>/dev/null || echo 0) ;; esac
+    case "$_r" in 90|180|270) ;; *) _r=0 ;; esac
+    _base=
+    case "$1" in
+        "$SYS/data/media/0/Screensaver/"*) _base="sd-${1##*/}" ;;
+        "$VD/screensaver/"*)               _base="vd-${1##*/}" ;;
+        "$SYS/data/media/0/.vdhome/theme/"*) _base="wp-${1##*/}" ;;
+    esac
+    if [ -n "$_base" ] && [ "$_r" != 0 ]; then
+        c="$SYS/data/media/0/Screensaver/.vd-cache/$_base.r$_r.png"
+        if [ -f "$c" ]; then
+            # 有 .src 就核对原图的 大小+修改时间，避免同名图片换了以后还画旧缓存
+            if [ -f "$c.src" ]; then
+                _st=$(stat -c '%s %Y' "$1" 2>/dev/null)
+                [ -n "$_st" ] && [ "$_st" = "$(cat "$c.src" 2>/dev/null)" ] && { echo "$c"; return 0; }
+            else
+                echo "$c"; return 0
+            fi
+        fi
+    fi
+    # 彩屏（Kaleido）不做灰度转换：休眠时直接画原图，颜色最准。灰屏才用 .vd-cache 里的灰度转换图。
     if [ "${FB_COLOR:-0}" = 1 ]; then echo "$1"; return 0; fi
     case "$1" in
         "$SYS/data/media/0/Screensaver/"*)
@@ -17,7 +43,46 @@ saver_resolve_img() {
     echo "$1"
 }
 
-screensaver_show() {
+# 当前屏幕方向：读宿主实际发布的设置。sleep_watch 里的 KFB_ROTATE 是进程启动时的值，
+# 运行中切换“左手/右手”不会更新它，直接用会出现“屏幕转了、锁屏壁纸没转”。
+saver_rot() {
+    _r=$(sed -n 's/^KFB_ROTATE=//p' "$X/settings" 2>/dev/null | tail -n 1)
+    case "$_r" in 90|180|270) echo "$_r" ;; *) rot_deg 2>/dev/null || echo 0 ;; esac
+}
+
+saver_resolve_img() {
+    # 屏幕旋转后，桌面会按当前角度生成旋转好的缓存（SaverImage .r<deg>.png）：
+    # 休眠直画用的是 fbink，它不认我们的逻辑方向，所以这里优先挑旋转缓存。
+    _r=$(saver_rot)
+    _base=
+    case "$1" in
+        "$SYS/data/media/0/Screensaver/"*) _base="sd-${1##*/}" ;;
+        "$VD/screensaver/"*)               _base="vd-${1##*/}" ;;
+        "$SYS/data/media/0/.vdhome/theme/"*) _base="wp-${1##*/}" ;;
+    esac
+    if [ -n "$_base" ] && [ "$_r" != 0 ]; then
+        c="$SYS/data/media/0/Screensaver/.vd-cache/$_base.r$_r.png"
+        [ -f "$c" ] && { echo "$c"; return 0; }
+    fi
+    # 彩屏（Kaleido）不做灰度转换：休眠时直接画原图，颜色最准。灰屏才用 .vd-cache 里的灰度转换图。
+    if [ "${FB_COLOR:-0}" = 1 ]; then echo "$1"; return 0; fi
+    case "$1" in
+        "$SYS/data/media/0/Screensaver/"*)
+            c="$SYS/data/media/0/Screensaver/.vd-cache/sd-${1##*/}.png"
+            [ -f "$c" ] && { echo "$c"; return 0; } ;;
+        "$VD/screensaver/"*)
+            c="$SYS/data/media/0/Screensaver/.vd-cache/vd-${1##*/}.png"
+            [ -f "$c" ] && { echo "$c"; return 0; } ;;
+    esac
+    echo "$1"
+}
+
+# 选下一张屏保图，结果放 SAVER_IMG（索引已经推进）。用全局变量而不是 stdout，
+# 因为里面有 t 日志，命令替换会把日志写进文件名。
+saver_pick_image() {
+    SAVER_IMG=
+    SAVER_FB_IMG="$VD/bin/fbink-img"
+    [ -x "$SAVER_FB_IMG" ] || SAVER_FB_IMG="$FBINK"
     list=$W/saver.list
     : > "$list"
     smode=; sone=
@@ -76,14 +141,86 @@ screensaver_show() {
         n=$(wc -l < "$list" 2>/dev/null | tr -d ' ')
         [ "${n:-0}" -gt 0 ] && t "screensaver: using bundled default images"
     fi
-    fb_img="$VD/bin/fbink-img"
-    [ -x "$fb_img" ] || fb_img="$FBINK"
-    if [ "${n:-0}" -gt 0 ] && [ -x "$fb_img" ]; then
+    SAVER_N=${n:-0}
+    SAVER_MODE=${smode:-default}
+    if [ "${n:-0}" -gt 0 ] && [ -x "$SAVER_FB_IMG" ]; then
         i=$(cat "$W/saver.index" 2>/dev/null || echo 0)
         case "$i" in ''|*[!0-9]*) i=0 ;; esac
         i=$(( (i % n) + 1 ))
         echo "$i" > "$W/saver.index"
-        img=$(sed -n "${i}p" "$list")
+        SAVER_IMG=$(sed -n "${i}p" "$list")
+    fi
+}
+
+# 锁屏前趁 Android 还没冻结，让桌面按当前方向把“马上要显示的那张”转好（最多等 4 秒）。
+# 这样改完方向立刻锁屏也能画对；成功的结果顺便写进 .vd-cache，下次直接命中。
+saver_prepare_rotation() {
+    _img=$1
+    [ -n "$_img" ] && [ -f "$_img" ] || return 0
+    _r=$(saver_rot)
+    [ "$_r" != 0 ] || return 0
+    [ "$(saver_resolve_img "$_img")" = "$_img" ] || return 0    # 已经有缓存
+    # 桌面最近一次没响应（被杀/冻结）：10 分钟内不要再让锁屏等 4 秒
+    _ft=$(cat "$W/saver.rotate.fail" 2>/dev/null)
+    case "$_ft" in ''|*[!0-9]*) _ft=0 ;; esac
+    [ $(( $(date +%s) - _ft )) -lt 600 ] && return 0
+    _in="$X/saver.once.in"
+    _png="$X/ctl/saver.once.png"
+    _done="$X/ctl/saver.once.done"
+    cp -f "$_img" "$_in" 2>/dev/null || return 0
+    rm -f "$_png" "$_done" 2>/dev/null
+    printf '%s\n' "$_r" > "$X/ctl/saver.once.tmp" 2>/dev/null || { rm -f "$_in"; return 0; }
+    mv -f "$X/ctl/saver.once.tmp" "$X/ctl/saver.once" 2>/dev/null || { rm -f "$_in"; return 0; }
+    _i=0
+    while [ "$_i" -lt 40 ] && [ ! -f "$_done" ]; do
+        usleep 100000; _i=$((_i + 1))
+    done
+    if [ -f "$_png" ]; then
+        _base=
+        case "$_img" in
+            "$SYS/data/media/0/Screensaver/"*) _base="sd-${_img##*/}" ;;
+            "$VD/screensaver/"*)               _base="vd-${_img##*/}" ;;
+            "$SYS/data/media/0/.vdhome/theme/"*) _base="wp-${_img##*/}" ;;
+        esac
+        if [ -n "$_base" ]; then
+            _dir="$SYS/data/media/0/Screensaver/.vd-cache"
+            mkdir -p "$_dir" 2>/dev/null || true
+            if cp -f "$_png" "$_dir/$_base.r$_r.png.tmp" 2>/dev/null; then
+                mv -f "$_dir/$_base.r$_r.png.tmp" "$_dir/$_base.r$_r.png" 2>/dev/null || true
+                chmod 644 "$_dir/$_base.r$_r.png" 2>/dev/null || true
+                _st=$(stat -c '%s %Y' "$_img" 2>/dev/null)
+                if [ -n "$_st" ]; then
+                    printf '%s\n' "$_st" > "$_dir/$_base.r$_r.png.src.tmp" 2>/dev/null \
+                        && mv -f "$_dir/$_base.r$_r.png.src.tmp" "$_dir/$_base.r$_r.png.src" 2>/dev/null || true
+                    chmod 644 "$_dir/$_base.r$_r.png.src" 2>/dev/null || true
+                fi
+            fi
+        fi
+        rm -f "$W/saver.rotate.fail" 2>/dev/null
+        t "screensaver: rotated for ${_r}° on demand ($((_i * 100)) ms)"
+    else
+        date +%s > "$W/saver.rotate.fail" 2>/dev/null || true
+        t "screensaver: on-demand rotate timeout (desktop not responding)"
+    fi
+    rm -f "$_in" "$X/ctl/saver.once" "$_done" "$_png" 2>/dev/null
+}
+
+# 画屏保。kobo_enter_sleep 会先 saver_pick_image（并可能现场转图），这里用那张；
+# 单独调用时（旧路径）自己选一张。
+screensaver_show() {
+    if [ "${SAVER_PICKED:-0}" = 1 ]; then
+        img=$SAVER_IMG
+        SAVER_PICKED=0
+    else
+        saver_pick_image
+        img=$SAVER_IMG
+    fi
+    fb_img=${SAVER_FB_IMG:-}
+    if [ -z "$fb_img" ]; then
+        fb_img="$VD/bin/fbink-img"
+        [ -x "$fb_img" ] || fb_img="$FBINK"
+    fi
+    if [ -n "$img" ] && [ -f "$img" ] && [ -x "$fb_img" ]; then
         draw_img=$(saver_resolve_img "$img")
         if [ -f "$draw_img" ]; then
             if [ -p "$X/epd.fifo" ] && [ -f "$W/epd.pid" ] && kill -0 "$(cat "$W/epd.pid" 2>/dev/null)" 2>/dev/null; then
@@ -105,10 +242,9 @@ screensaver_show() {
             fi
         fi
     fi
-    t "screensaver: no usable image (mode=${smode:-default}, n=${n:-0}, fbink=$([ -x "$fb_img" ] && echo yes || echo no)) -> splash"
+    t "screensaver: no usable image (mode=${SAVER_MODE:-default}, n=${SAVER_N:-0}, fbink=$([ -x "$fb_img" ] && echo yes || echo no)) -> splash"
     splash "已休眠 · 按电源键唤醒" 40 || true
 }
-
 kobo_rtc_wakeup_set() { # $1 = enabled|disabled
     want=$1
     if [ "$want" = disabled ]; then
@@ -362,6 +498,11 @@ kobo_enter_sleep() {
     fi
     echo "${cur_fl:-0}" > "$W/sleep.fl"
     kobo_light_set 0
+    # 先选好这一张，并在 Android 还没冻结时按当前方向转好（最多 4 秒）：
+    # 刚改完“使用手”就锁屏，也不能先画一张原图。
+    saver_pick_image
+    SAVER_PICKED=1
+    [ -n "$SAVER_IMG" ] && saver_prepare_rotation "$SAVER_IMG"
     if sleep_transfer_busy; then
         touch "$W/saver_nofreeze"
         t "sleep: transfer/install in progress, leaving android running"

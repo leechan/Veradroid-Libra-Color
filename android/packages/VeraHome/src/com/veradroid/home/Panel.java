@@ -636,6 +636,8 @@ final class Panel {
         if (settings) i.putExtra("settings", true);
         startActivity(i);
         finish();
+        // 和方块面板一样：面板窗口只是隐藏，首页第一帧偶尔没刷新到墨水屏，补一次整屏刷新
+        handler.postDelayed(new Runnable() { @Override public void run() { HostLink.epd("FULL"); } }, 1200);
     }
 
     /** 蓝牙归 Kobo 管（Android 里没有蓝牙服务）。点一下只是开关（和 Wi-Fi 方块一样，用户反馈 PW6 1.01：点了进设置页不符合直觉），

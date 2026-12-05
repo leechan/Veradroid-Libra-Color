@@ -13,8 +13,18 @@ fwd_on() {
 }
 
 rotate_apply() {
-    [ -f "$W/rotate" ] || return 0
-    rnew=$(rot_deg); rold=$(cat "$W/rotate" 2>/dev/null); [ -n "$rold" ] || rold=0
+    rnew=$(rot_deg); rold=$(cat "$W/rotate" 2>/dev/null)
+    if [ -z "$rold" ]; then
+        # 没有旋转记录（显示层刚重启过）：只要显示和输入都在跑，就按当前设置重新对齐，
+        # 避免出现“屏幕转了、触摸/翻页键没转”这种画面和操作对不上的状态。
+        if [ -f "$W/rotate.live" ] && alive "$W/input.pid" && alive "$W/epd.pid"; then
+            gestures_write
+            epd_send ROT "$rnew"
+            echo "$rnew" > "$W/rotate"
+            t "rotate -> $rnew (live, no previous state)"
+        fi
+        return 0
+    fi
     [ "$rnew" = "$rold" ] && return 0
     if [ $((rnew % 180)) = $((rold % 180)) ] && [ -f "$W/rotate.live" ] && alive "$W/input.pid" && alive "$W/epd.pid"; then
         gestures_write
@@ -134,8 +144,8 @@ wifi_connect() {
     # 1) supplicant / 接口就绪（唤醒后经常是死的）
     if ! kobo_wifi_up; then
         if [ ! -d "/sys/class/net/$dev" ]; then
-            t "wifi: $dev missing before connect, safe module restart"
-            type wifi_stack_restart >/dev/null 2>&1 && wifi_stack_restart
+            t "wifi: $dev missing before connect, WMT power on"
+            type wifi_interface_recover >/dev/null 2>&1 && wifi_interface_recover
         else
             t "wifi: supplicant not ready before connect, hard recover"
             type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
@@ -183,6 +193,20 @@ wifi_connect() {
         WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
         r=$(kobo_wifi_wait_assoc 6)
         t "wifi: connect $want retry assoc=$r"
+    fi
+    if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
+    if [ "$r" != completed ]; then
+        # 最后一次安全恢复：干净的射频循环 + 重启 supplicant（不重载模块）
+        t "wifi: connect $want: assoc still $r, clean radio cycle then last try"
+        type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: radio cycle (assoc=$r)"
+        if type wifi_full_recover >/dev/null 2>&1 && wifi_full_recover; then
+            if [ -n "$psk" ]; then kobo_wifi_connect_new "$want" "$psk" || kobo_wifi_select "$want" || true
+            else kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || true
+            fi
+            WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+            r=$(kobo_wifi_wait_assoc 10)
+            t "wifi: connect $want final assoc=$r"
+        fi
     fi
     if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
     if [ "$r" != completed ]; then

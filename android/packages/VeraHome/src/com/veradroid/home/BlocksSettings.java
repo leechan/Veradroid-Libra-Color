@@ -317,6 +317,20 @@ final class BlocksSettings {
         LinearLayout c = content();
         // 旋转、翻页键、边缘调光、双指手势、四角长按都在下面的分类里，这里不再重复列一遍
         c.addView(Blocks.header(a, "手势与按键"), Blocks.gap(a, 14));
+        // 左手模式：只转屏幕；翻页键保持机型默认（Libra Colour 上键=上一页，下键=下一页）
+        Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
+        final boolean left = "180".equals(cfg.get("KFB_ROTATE"));
+        LinearLayout hand = group(c, "屏幕与翻页键");
+        add(hand, Blocks.row(a, "屏幕旋转（使用手）", "右手：保持当前方向；左手：屏幕转 180°，触摸随屏幕旋转。翻页键保持系统默认（上键上一页、下键下一页）。",
+            new Blocks.Stepper(a, new String[] { "右手（0°）", "左手（180°）" }, left ? 1 : 0, new Blocks.Stepper.Listener() {
+                @Override public void onStep(int i) {
+                    // 只改屏幕方向，不动翻页键：Libra Colour 的机型默认是 PAGE_KEYS_SWAP=1
+                    //（上键上一页、下键下一页）。以前这里强行写 0，把正确映射翻反了。
+                    String kv = i == 0 ? "KFB_ROTATE=0\n" : "KFB_ROTATE=180\n";
+                    if (!HostLink.settings(kv)) { VeraToast.show(a, "保存失败"); return; }
+                    h.show(BlocksHome.S_CONTROLS);
+                }
+            })));
         LinearLayout cat = (LinearLayout) a.blocksCategory(2);
         cat.setPadding(0, 0, 0, 0);
         c.addView(cat, Blocks.match());

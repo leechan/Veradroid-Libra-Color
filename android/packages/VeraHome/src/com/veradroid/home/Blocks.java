@@ -858,6 +858,7 @@ final class Blocks {
         private final String[] labels;
         private int index;
         private final TextView value;
+        private final View leftArrow, rightArrow;
         private Listener listener;
         private boolean wrap;
 
@@ -869,7 +870,8 @@ final class Blocks {
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
             int h = dp(c, 44);
-            addView(arrow(c, Icons.Kind.BACK, -1), new LinearLayout.LayoutParams(dp(c, 44), h));
+            leftArrow = arrow(c, Icons.Kind.BACK, -1);
+            addView(leftArrow, new LinearLayout.LayoutParams(dp(c, 44), h));
             value = Ui.text(c, labels[this.index], 16, true);
             value.setGravity(Gravity.CENTER);
             value.setSingleLine(true);
@@ -879,11 +881,26 @@ final class Blocks {
             LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(dp(c, 132), h);
             vp.leftMargin = dp(c, 4); vp.rightMargin = dp(c, 4);
             addView(value, vp);
-            addView(arrow(c, Icons.Kind.CHEV_R, 1), new LinearLayout.LayoutParams(dp(c, 44), h));
+            rightArrow = arrow(c, Icons.Kind.CHEV_R, 1);
+            addView(rightArrow, new LinearLayout.LayoutParams(dp(c, 44), h));
+            syncArrows();
         }
 
         /** 走到头以后从另一头接着（选项不分大小时用，比如字体、开关类）。 */
-        Stepper wrap() { wrap = true; return this; }
+        Stepper wrap() { wrap = true; syncArrows(); return this; }
+
+        /** 到第一项时左箭头变灰不可点，到最后一项时右箭头变灰不可点；循环模式下两端都可用。 */
+        private void syncArrows() {
+            setArrowEnabled(leftArrow, wrap || index > 0);
+            setArrowEnabled(rightArrow, wrap || index < labels.length - 1);
+        }
+
+        private void setArrowEnabled(View v, boolean on) {
+            if (v == null) return;
+            v.setEnabled(on);
+            v.setClickable(on);
+            v.setAlpha(on ? 1f : 0.3f);   // 灰掉：墨水屏上约 30% 黑，和可用状态区分明显
+        }
 
         /** 点中间的值：给“字体”这种选项多的打开一张选择表。 */
         Stepper onValueTap(View.OnClickListener l) { value.setClickable(true); value.setOnClickListener(l); Blocks.fast(value); return this; }
@@ -906,6 +923,7 @@ final class Blocks {
             if (n < 0 || n >= labels.length || n == index) return;
             index = n;
             value.setText(labels[index]);
+            syncArrows();
             if (listener != null) listener.onStep(index);
         }
 
@@ -914,6 +932,7 @@ final class Blocks {
             if (i == index) return;
             index = i;
             value.setText(labels[index]);
+            syncArrows();
         }
 
         int index() { return index; }

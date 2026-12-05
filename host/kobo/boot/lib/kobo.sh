@@ -445,33 +445,67 @@ wifi_wmt_on() {
     return 0
 }
 
+# 射频/模块恢复只允许一个在跑：唤醒后的后台恢复和用户点 Wi-Fi 页经常同时触发，
+# 两个 WMT off/on 叠在一起会把刚起来的 supplicant 又打断。
+wifi_recover_lock() {
+    [ "${WIFI_RECOVER_HELD:-0}" = 1 ] && return 0
+    _i=0
+    while ! mkdir "$W/wifi.recover.lock" 2>/dev/null; do
+        _t0=$(cat "$W/wifi.recover.lock/t" 2>/dev/null)
+        _now=$(date +%s)
+        case "$_t0" in
+            ''|*[!0-9]*) rm -rf "$W/wifi.recover.lock" 2>/dev/null ;;
+            *) [ $((_now - _t0)) -gt 120 ] && { t "wifi: stale recover lock, cleared"; rm -rf "$W/wifi.recover.lock" 2>/dev/null; } ;;
+        esac
+        _i=$((_i + 1))
+        [ "$_i" -gt 20 ] && return 1
+        usleep 250000
+    done
+    date +%s > "$W/wifi.recover.lock/t" 2>/dev/null
+    WIFI_RECOVER_HELD=1
+    return 0
+}
+wifi_recover_unlock() { WIFI_RECOVER_HELD=0; rm -rf "$W/wifi.recover.lock" 2>/dev/null; }
+
 # 只做射频断电/上电 + 重启 supplicant，不卸模块：能救「射频卡住/扫不到」的大多数情况。
 wifi_radio_cycle() {
     dev=$(kobo_wifi_if)
+    wifi_recover_lock || { t "wifi: radio cycle skipped (another recovery running)"; return 0; }
     t "wifi: radio cycle (WMT off/on, no module unload)"
     command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" terminate >/dev/null 2>&1 || true
     killall -q -TERM wpa_supplicant 2>/dev/null || true
     usleep 300000
+    killall -q -KILL wpa_supplicant 2>/dev/null || true
+    # 每次打开 /dev/wmtWifi 内核都会拉起一个 wmt_launcher；以前每次恢复都留一个，
+    # 多次以后它们会互相抢设备（dmesg: WMT_open wait_event_timeout -EIO），
+    # 射频反而更起不来。先清干净，让驱动只拉起一个。
+    killall -q -KILL wmt_launcher 2>/dev/null || true
+    usleep 300000
     ifconfig "$dev" down 2>/dev/null || true
     rm -f "/var/run/wpa_supplicant/$dev"
     wifi_wmt_off
+    sleep 1
     wifi_wmt_on
     ifconfig "$dev" up 2>/dev/null || true
     kobo_wpa_ensure >/dev/null 2>&1 || true
     command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" reconnect >/dev/null 2>&1 || true
-    sleep 1
+    sleep 2
     t "wifi: radio cycle done iface=$([ -d /sys/class/net/$dev ] && echo yes || echo no)"
+    wifi_recover_unlock
 }
 
 # 长时间休眠后 MTK 组合 Wi-Fi 有时整个卡住：supplicant 起得来，但扫不到 / 连不上、拿不到地址。
 # 把接口彻底 down/up 一次、清掉旧 socket 再重启 supplicant，多数情况下能救回来。
 wifi_hard_recover() {
     dev=$(kobo_wifi_if)
+    wifi_recover_lock || { t "wifi: hard recover skipped (another recovery running)"; return 0; }
     t "wifi: hard recover on $dev"
     command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" terminate >/dev/null 2>&1 || true
     killall -q -TERM wpa_supplicant 2>/dev/null || true
     usleep 300000
     killall -q -KILL wpa_supplicant 2>/dev/null || true
+    killall -q -KILL wmt_launcher 2>/dev/null || true
+    usleep 200000
     rm -f "/var/run/wpa_supplicant/$dev"
     ifconfig "$dev" down 2>/dev/null || true
     wifi_wmt_off
@@ -489,6 +523,7 @@ wifi_hard_recover() {
     else
         t "wifi: hard recover: scan sees APs"
     fi
+    wifi_recover_unlock
 }
 
 # 唤醒后这个 MTK 驱动经常只能扫到 5GHz：如果同名 -5G 网络已经保存过，就直接切过去
@@ -520,6 +555,9 @@ wifi_stack_load_missing() {
 }
 
 wifi_stack_restart() {
+    # !!! 危险：这台 MTK 机器上 rmmod 后 wlan0 不会再出现，系统会退回 Kobo（用户实测 2026-12-05）。
+    # 不要在任何自动恢复路径里调用。保留函数只作调试参考；默认走 wifi_interface_recover /
+    # wifi_radio_cycle（不卸模块）。
     # 只有在 wlan0 真的不见了（模块加载失败）时才走这里。
     # 关键顺序：先经 WMT 把射频断电（释放 consys 电源 GPIO），再卸模块；
     # 否则重装后会出现 "WMT turn on WIFI fail / pwr_on fail(-3)"，只能重启整机。
@@ -567,6 +605,25 @@ wifi_stack_restart() {
     command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" reconnect >/dev/null 2>&1 || true
     t "wifi restart: stack back up"
     return 0
+}
+
+# 接口整个不见了：只把 WMT 射频重新上电，等驱动把 wlan0 带回来。
+# 绝不 rmmod/insmod：这台 MTK 机器上重载后 wlan0 不再出现，系统会退回 Kobo（用户实测）。
+wifi_interface_recover() {
+    dev=$(kobo_wifi_if)
+    [ -d "/sys/class/net/$dev" ] && return 0
+    t "wifi: interface missing, WMT power on (no module reload)"
+    wifi_wmt_on || true
+    _i=0
+    while [ ! -d "/sys/class/net/$dev" ] && [ "$_i" -lt 10 ]; do sleep 1; _i=$((_i + 1)); done
+    [ -d "/sys/class/net/$dev" ] && t "wifi: interface back after ${_i}s" || t "wifi: interface still missing"
+    [ -d "/sys/class/net/$dev" ]
+}
+
+# “强恢复”= 干净的射频循环（清掉泄漏的 wmt_launcher，再 WMT off/on）+ 重启 supplicant。
+# 不重载内核模块。名字保留是为了兼容其余调用点。
+wifi_full_recover() {
+    wifi_radio_cycle
 }
 
 # 扫一次：3 秒内有任何 AP（scan_results 的表头之外还有行）就算射频正常
@@ -902,6 +959,11 @@ wifi_prepare_scan() {
         i=0; while [ "$i" -lt 6 ] && ! wifi_supplicant_ok; do sleep 1; i=$((i + 1)); done
     fi
     if ! wifi_supplicant_ok; then
+        t "wifi: prepare-scan: still down, full stack reload"
+        type wifi_full_recover >/dev/null 2>&1 && wifi_full_recover
+        i=0; while [ "$i" -lt 8 ] && ! wifi_supplicant_ok; do sleep 1; i=$((i + 1)); done
+    fi
+    if ! wifi_supplicant_ok; then
         wifi_state_write state=nosupp
         return 1
     fi
@@ -948,6 +1010,15 @@ kobo_wifi_scan() {
             fi
         else
             t "wifi: scan: still no supplicant (iface=$([ -d /sys/class/net/$dev ] && echo yes || echo no) socket=$([ -S /var/run/wpa_supplicant/$dev ] && echo yes || echo no) pid=$(pidof wpa_supplicant 2>/dev/null) oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null))"
+            # 射频循环也起不来 supplicant：长休眠后固件卡死，重载模块栈
+            type wifi_full_recover >/dev/null 2>&1 && wifi_full_recover
+            kobo_wifi_up && kobo_wifi_scan_wait 15 && _wpa=1
+        fi
+        # 还是 0 个 AP（不是“只扫到 5G”，而是什么都没有）：驱动/固件卡死了，重载模块栈再扫
+        if [ "$_wpa" != 1 ] && [ -z "$(kobo_wifi_ip)" ]; then
+            t "wifi: scan: still no BSS, full stack reload + rescan"
+            type wifi_full_recover >/dev/null 2>&1 && wifi_full_recover
+            kobo_wifi_scan_wait 15 && _wpa=1
         fi
     fi
 

@@ -57,8 +57,9 @@ final class Cleaner {
 
     static boolean keepAlive(Context c, String pkg) {
         // 默认不保留：退出应用（回到桌面）就停掉，最省电、后台不占内存。
-        // 需要让某个应用常驻时，长按应用 →“保持后台”打开即可。
-        boolean def = false;
+        // 微信读书例外：书架/阅读状态在进程里，杀掉后每次回来都要冷启动、重新加载书架，
+        // 用户体感就是“明明看过还这么慢”。默认保留它；长按应用仍可手动关掉。
+        boolean def = "com.tencent.weread.eink".equals(pkg);
         try { return Store.prefs(c, "home").getBoolean("bgkeep_" + pkg, def); } catch (Throwable t) { return def; }
     }
 

@@ -270,6 +270,7 @@ container_start() {
     # Install Kobo-rebranded VeraHome.apk when staged in $VD/bin/VeraHome.apk
     if [ -f "$VD/bin/VeraHome.apk" ] && [ -d "$R/system/priv-app/VeraHome" ]; then
         if ! cmp -s "$VD/bin/VeraHome.apk" "$R/system/priv-app/VeraHome/VeraHome.apk"; then
+            t "container: VeraHome.apk differs (src $(wc -c < "$VD/bin/VeraHome.apk" 2>/dev/null || echo ?) bytes, installed $(wc -c < "$R/system/priv-app/VeraHome/VeraHome.apk" 2>/dev/null || echo ?) bytes)"
             cp "$VD/bin/VeraHome.apk" "$R/system/priv-app/VeraHome/VeraHome.apk.new" \
                 && chmod 644 "$R/system/priv-app/VeraHome/VeraHome.apk.new" \
                 && mv -f "$R/system/priv-app/VeraHome/VeraHome.apk.new" "$R/system/priv-app/VeraHome/VeraHome.apk" \

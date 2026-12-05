@@ -275,6 +275,34 @@ public class HostService extends Service {
             f.delete();
             if (title == null || title.trim().length() == 0) return;
             notice(title.trim(), body.toString().trim());
+        } else if (name.equals("saver.once")) {
+            // 锁屏前宿主请求：按当前方向把即将显示的那张图转好（Android 还没冻结）。
+            // 目录里的图在 /dev/kfb/saver.once.in，转好写 /dev/kfb/ctl/saver.once.png，最后写 .done。
+            String rs = null;
+            try { BufferedReader r = new BufferedReader(new FileReader(f)); rs = r.readLine(); r.close(); } catch (Exception ignored) { }
+            f.delete();
+            int rot = 0;
+            try { rot = Integer.parseInt(rs == null ? "" : rs.trim()); } catch (Exception ignored) { }
+            final int R = rot;
+            final File done = new File(HostLink.CTL + "saver.once.done");
+            if (R == 0) {
+                try { done.createNewFile(); } catch (Throwable ignored) { }
+                return;
+            }
+            new Thread(new Runnable() { @Override public void run() {
+                try {
+                    File in = new File(HostLink.KFB + "saver.once.in");
+                    File out = new File(HostLink.CTL + "saver.once.png");
+                    File tmp = new File(HostLink.CTL + "saver.once.png.tmp");
+                    String why = SaverImage.rotateTo(HostService.this, in, R, tmp);
+                    if (why == null && tmp.renameTo(out)) out.setReadable(true, false);
+                    else android.util.Log.w("VeraHome", "saver.once: " + why);
+                } catch (Throwable t) {
+                    android.util.Log.w("VeraHome", "saver.once: " + t);
+                } finally {
+                    try { done.createNewFile(); } catch (Throwable ignored) { }
+                }
+            }}, "saver-once").start();
         } else if (name.equals("usb.ask")) {
             // 插上了 USB 线（宿主 boot/lib/usb.sh 的 usb_ask）：问要不要切到 USB 传输
             f.delete();

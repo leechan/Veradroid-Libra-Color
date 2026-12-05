@@ -237,11 +237,11 @@ public class WifiActivity extends Activity {
             if (scanning || "scanning".equals(ms)) msg = "正在搜索附近的网络…";
             else if ("busy".equals(ms)) msg = "正在处理上一个操作\n稍后自动重试…";
             else if ("connecting".equals(state)) msg = "正在连接已保存的网络…";
-            else if ("nodev".equals(state)) msg = "Wi-Fi 模块没就绪\n需要重启机器";
-            else if ("nosupp".equals(state)) msg = "Wi-Fi 服务没起来\n点这里重试，或重启机器";
+            else if ("nodev".equals(state)) msg = "Wi-Fi 模块没就绪\n请先在 Kobo 系统里打开 Wi-Fi，点这里重新检测";
+            else if ("nosupp".equals(state)) msg = "Wi-Fi 服务没起来\n点这里自动修复（约 20 秒）";
             else if ("off".equals(state)) msg = "Wi-Fi 已关闭\n点这里重试";
             else if (err != null && err.length() > 0) msg = connectError(err) + "\n点这里重新扫描";
-            else msg = "附近没有找到网络\n点这里重新扫描";
+            else msg = "附近没有找到网络\n点这里重新扫描（会自动修复）";
             TextView e = Ui.text(this, msg, 16, false);
             e.setGravity(Gravity.CENTER);
             e.setPadding(dp(12), dp(36), dp(12), dp(36));

@@ -1308,7 +1308,7 @@ final class BlocksHome {
         LinearLayout list = Blocks.group(a, null);
         String[][] rows = {
             { "显示与刷新", "刷新 · 对比度 · 系统字体" },
-            { "手势与按键", "翻页键 · 底边上滑 · 边缘调光" },
+            { "手势与按键", "翻页键 · 底边上滑 · 屏幕旋转" },
             { "电源与睡眠", "自动休眠 · 前光超时 · 后台应用 · 时间日期" },
             { "网络与存储", BluetoothActivity.supported() ? "Wi-Fi · 蓝牙 · DNS · 传书 · 存储空间" : "Wi-Fi · DNS · 传书 · 存储空间" },
             { "系统与关于", "微信读书维护 · 系统与性能 · 使用统计 · 版本" } };

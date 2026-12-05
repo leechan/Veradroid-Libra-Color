@@ -41,6 +41,7 @@ input_touch_start() {
     : > "$W/input.log"
     if [ "${KFB_GESTURES:-1}" = 0 ]; then touch "$W/nogestures"; else rm -f "$W/nogestures"; fi
     gestures_write
+    t "input: rotate=$(rot_deg) keyswap=${PAGE_KEYS_SWAP:-0}"
 
     ge=${TOUCH_EDGE_PX:-120}; case "$ge" in ''|*[!0-9]*) ge=120 ;; esac
     et=${TOUCH_EDGE_TOP_PX:-0}; case "$et" in ''|*[!0-9]*) et=0 ;; esac

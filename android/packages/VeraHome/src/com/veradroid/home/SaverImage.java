@@ -118,6 +118,71 @@ final class SaverImage {
         } catch (Exception e) { return ""; }
     }
 
+    /** 解码 + 按 EXIF 转正 + 缩放到面板 + 按屏幕方向旋转；返回的 Bitmap 由调用方回收。 */
+    private static Bitmap loadRotated(File src, int pw, int ph, int rot) {
+        Bitmap b = null, rb = null;
+        try {
+            String kind = SaverFormat.sniff(src);
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(src.getPath(), o);
+            int exif = "jpeg".equals(kind) ? exif(src) : 1;
+            boolean swapExif = exif >= 5 && exif <= 8;
+            int ow = swapExif ? o.outHeight : o.outWidth;
+            int oh = swapExif ? o.outWidth : o.outHeight;
+            boolean swapOut = rot == 90 || rot == 270;
+            int[] t = SaverFormat.fit(ow, oh, swapOut ? ph : pw, swapOut ? pw : ph);
+            BitmapFactory.Options d = new BitmapFactory.Options();
+            d.inSampleSize = SaverFormat.sampleSize(ow, oh, t[0], t[1]);
+            d.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            b = BitmapFactory.decodeFile(src.getPath(), d);
+            if (b == null) return null;
+            b = rotate(b, exif);
+            if (b.getWidth() != t[0] || b.getHeight() != t[1]) {
+                Bitmap sc = Bitmap.createScaledBitmap(b, t[0], t[1], true);
+                if (sc != b) { b.recycle(); b = sc; }
+            }
+            Matrix m = new Matrix();
+            m.setRotate(rot);
+            rb = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+            return rb;
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (b != null && b != rb) b.recycle();
+        }
+    }
+
+    /** 压缩到 out：PNG 保留透明，照片用 JPEG（快、文件小）。 */
+    private static boolean writeImage(File src, Bitmap b, File out) throws java.io.IOException {
+        String kind = SaverFormat.sniff(src);
+        boolean png = b.hasAlpha() || "png".equals(kind) || "gif".equals(kind) || "webp".equals(kind);
+        OutputStream os = new BufferedOutputStream(new FileOutputStream(out), 65536);
+        try {
+            return b.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
+                    png ? 100 : 92, os);
+        } finally { os.close(); }
+    }
+
+    /** 现场按角度转一张到 out（锁屏前宿主请求用，不写 .vd-cache 的命名）。 */
+    static String rotateTo(Context c, File src, int rot, File out) {
+        Bitmap rb = null;
+        try {
+            int[] p = panel(c);
+            rb = loadRotated(src, p[0], p[1], rot);
+            if (rb == null) return "decode failed";
+            if (!writeImage(src, rb, out)) return "compress failed";
+            return null;
+        } catch (OutOfMemoryError e) {
+            return "out of memory";
+        } catch (Throwable e) {
+            noteError("rotateTo: " + e);
+            return String.valueOf(e);
+        } finally {
+            if (rb != null) rb.recycle();
+        }
+    }
+
     /** 转一张。null = 好了（或者本来就是最新的），否则是原因。在后台线程调。 */
     static synchronized String convert(String key, File src, int pw, int ph) {   // 一次一张（导入和页面的转换线程可能同时来）
         String why = check(src);
@@ -236,6 +301,7 @@ final class SaverImage {
             if (n.endsWith(".src") || !n.endsWith(".png")) continue;
             String base = n.substring(0, n.length() - 4);
             if (!(base.startsWith("sd-") || base.startsWith("vd-"))) continue;
+            if (base.matches(".*\\.r(90|180|270)$")) continue;   // 旋转缓存按角度单独存，不按原图列表清理
             String k = base.substring(0, 2) + "/" + base.substring(3);
             boolean orphan = (base.startsWith("sd-") || withVd) && !keys.contains(k);
             if (color || orphan) { f.delete(); new File(f.getPath() + ".src").delete(); }

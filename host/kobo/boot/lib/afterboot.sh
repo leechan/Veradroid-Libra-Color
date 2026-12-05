@@ -23,6 +23,21 @@ trust_unlock() {
 # dalvik-cache 里 odex 的过滤器（直接读 OAT 头，不起 JVM），不是 speed 就在开机 90 秒后低优先级编一次。冻结 / 屏保时不编。
 home_aot() {
     for ap in VeraHome:com.veradroid.home VeraIME:com.veradroid.ime; do
+        # 2 核机器：微信读书等应用在前台、或用户刚摸过屏时不要跑 dex2oat。
+        # 以前只在内存紧张时停，实测开机 90 秒后在读微信读书时编桌面 38-64 秒，
+        # 前台应用被抢 CPU 直接 TIME_TICK ANR。用户空闲 / 在桌面时才编。
+        _fg=$(cat "$X/fg" 2>/dev/null)
+        case "$_fg" in
+            ''|com.veradroid.home) ;;
+            *) t "aot: ${ap#*:} skipped (foreground $_fg)"; continue ;;
+        esac
+        if [ -f "$W/lastinput" ]; then
+            _li=$(stat -c %Y "$W/lastinput" 2>/dev/null || echo 0)
+            _nw=$(date +%s)
+            if [ "$_li" -gt 0 ] && [ $((_nw - _li)) -lt 300 ]; then
+                t "aot: ${ap#*:} skipped (user active)"; continue
+            fi
+        fi
         o=$SYS/data/dalvik-cache/arm/system@priv-app@${ap%%:*}@${ap%%:*}.apk@classes.dex
         [ -f "$o" ] || o=$SYS/data/dalvik-cache/arm/system@app@${ap%%:*}@${ap%%:*}.apk@classes.dex
         [ -f "$o" ] || continue
@@ -41,9 +56,20 @@ home_aot() {
         a0=$(cut -d' ' -f1 /proc/uptime)
         adb_sh "cmd package compile -m speed -f ${ap#*:}" > $W/aot.out 2>&1 &
         ac=$!
+        # 编到一半用户打开了微信读书/别的应用：立刻停掉 dex2oat，别让前台应用 ANR
+        ( while kill -0 "$ac" 2>/dev/null; do
+              _f=$(cat "$X/fg" 2>/dev/null)
+              case "$_f" in
+                  ''|com.veradroid.home) ;;
+                  *) type compile_preempt >/dev/null 2>&1 && compile_preempt >/dev/null 2>&1
+                     kill "$ac" 2>/dev/null; break ;;
+              esac
+              sleep 2
+          done ) &
+        _aotmon=$!
         # 和应用的预编译一样：dex2oat 调成 nice 19 + IO 空闲、内存危险时停掉（compile.sh）
         type compile_babysit >/dev/null 2>&1 && compile_babysit $ac   # 不带包名：桌面本来就在前台，带了会被当成“到了前台”停掉
-        wait $ac; rm -f $W/aot.pid
+        wait $ac; kill "$_aotmon" 2>/dev/null; rm -f $W/aot.pid
         r=$(tr -d '\r' < $W/aot.out | tail -1)
         t "aot: ${ap#*:} ${f:-?} -> speed: $r ($(awk -v a=$a0 -v b=$(cut -d' ' -f1 /proc/uptime) 'BEGIN{printf "%.0f", b-a}') s)"
     done

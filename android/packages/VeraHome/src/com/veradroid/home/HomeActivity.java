@@ -132,8 +132,8 @@ public class HomeActivity extends Activity {
     private static final String[] DNS_L = { "自动（Wi-Fi 给的）", "阿里 223.5.5.5", "腾讯 119.29.29.29", "Google 8.8.8.8" };
     private static final String[] DNS_V = { "auto", "aliyun", "tencent", "google" };
     private static final String[] RETURN_V = { "freeze", "off" };
-    private static final String[] ACT_L = { "不做操作", "返回", "回到桌面", "回到主界面", "打开面板", "切换应用", "清除残影", "反色", "当前应用的显示设置" };
-    private static final String[] ACT_V = { "none", "back", "home", "kindle", "panel", "switch", "clear", "invert", "appopt" };
+    private static final String[] ACT_L = { "不做操作", "返回", "回到桌面", "回到主界面", "打开面板", "切换应用", "清除残影", "当前应用的显示设置" };
+    private static final String[] ACT_V = { "none", "back", "home", "kindle", "panel", "switch", "clear", "appopt" };
     private static final String[] HOLD_MS_L = { "0.3 秒", "0.5 秒", "0.8 秒", "1.2 秒" };
     private static final String[] HOLD_MS_V = { "300", "500", "800", "1200" };
     // 哪些应用在前台时不做“底边上划返回”（这些应用自己用上划，例如微信读书的阅读工具栏）
@@ -167,14 +167,16 @@ public class HomeActivity extends Activity {
         @Override public void run() { HostLink.epd("REDRAW"); }
     };
 
-    /** 主题/图标在后台变了：丢掉图标缓存并立即重画当前首页。 */
+    /** 主题/图标在后台变了：丢掉图标缓存并重新读一遍应用，让后台图标加载线程把新图标补上。
+     *  以前这里直接 renderGrid()，只清缓存却没有启动加载线程：图标会一直空着，直到下一次装/卸应用触发 reload。 */
     private void themeChanged() {
         iconCache.clear();
         iconCacheKey = iconKey();
         SwitcherActivity.ICONS.clear();
         appsGen++; appsIconKey = iconCacheKey;
+        gridRenderedAt = 0;                 // 下一次 reload 必须重画，不能因为列表没变而跳过
         if (blocks != null) blocks.appsChanged();
-        if (!inSettings && mainTab == TAB_HOME) renderGrid(); else gridRenderedAt = 0;
+        reload();
         changed();
     }
 
@@ -1622,8 +1624,9 @@ public class HomeActivity extends Activity {
         iconCache.remove(pkg);
         SwitcherActivity.ICONS.remove(pkg);
         appsGen++; appsIconKey = iconCacheKey;
+        gridRenderedAt = 0;
         if (blocks != null) blocks.appsChanged();
-        if (!inSettings && mainTab == TAB_HOME) renderGrid(); else gridRenderedAt = 0;
+        reload();                       // 重新走一次图标加载线程，补上刚换的那张
         changed();
     }
 
@@ -2293,7 +2296,6 @@ public class HomeActivity extends Activity {
                 hostChoice(list, host, "　边缘调光 / 色温互换", "关闭：按键侧调亮度、另一侧调色温；开启：按键侧调色温、另一侧调亮度。", "G_EDGE_LIGHT_SWAP", ONOFF_L, ONOFF_V, "0");
             }
             hostChoice(list, host, "两根手指轻点：清除残影", "整屏刷新一次。", "G_TWO_TAP", ONOFF_L, ONOFF_V, "1");
-            hostChoice(list, host, "两根手指长按 2 秒：反色", "白字黑底 / 黑字白底切换。", "G_TWO_LONG", ONOFF_L, ONOFF_V, "1");
             hostChoice(list, host, "两根手指左右滑：返回", "相当于返回键。", "G_TWO_BACK", ONOFF_L, ONOFF_V, "1");
             hostChoice(list, host, "边缘滑动灵敏度", "从屏幕底边上划（回桌面）、顶边下划（开面板）。高：靠近边缘一点、滑一小段就算；低：必须贴着边、滑得更长，不容易误触。", "G_EDGE_SENS",
                 new String[] { "低", "标准", "高" }, new String[] { "0", "1", "2" }, "1");

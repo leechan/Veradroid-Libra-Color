@@ -44,7 +44,7 @@ settings_defaults() {
     G_EDGE_LIGHT=1
     G_EDGE_LIGHT_SWAP=0
     G_TWO_TAP=1
-    G_TWO_LONG=1
+    G_TWO_LONG=0
     G_TWO_BACK=1
     G_TWO_SLIDE=1
     G_EDGE_SENS=1
@@ -212,6 +212,22 @@ settings_publish() {
     return 0
 }
 
+# 1.0.0 的「使用手」选项曾把 PAGE_KEYS_SWAP 写成 0；Libra Colour 的机型默认是 1
+#（gpio-keys 193=上键=上一页，194=下键=下一页）。这里一次性修回，之后尊重用户自己的设置。
+settings_fix_keyswap_default() {
+    [ "$MODEL_ID" = libracolour ] || return 0
+    [ -f "$SYS/keyswap-default-fix.done" ] && return 0
+    if grep -qx 'PAGE_KEYS_SWAP=0' "$SYS/settings.conf" 2>/dev/null \
+       && grep -Eqx 'KFB_ROTATE=(0|180)' "$SYS/settings.conf" 2>/dev/null; then
+        t "settings: restoring PAGE_KEYS_SWAP=1 (hand preset wrote 0 by mistake)"
+        grep -v '^PAGE_KEYS_SWAP=' "$SYS/settings.conf" > "$SYS/settings.conf.tmp" 2>/dev/null || true
+        echo 'PAGE_KEYS_SWAP=1' >> "$SYS/settings.conf.tmp"
+        mv -f "$SYS/settings.conf.tmp" "$SYS/settings.conf"
+        settings_load
+    fi
+    touch "$SYS/keyswap-default-fix.done" 2>/dev/null || true
+}
+
 settings_apply() {
     sfile=$W/settings.apply.$$.$(cut -d' ' -f1 /proc/uptime | tr -d .)
     mv -f "$X/ctl/settings.new" "$sfile" 2>/dev/null || return 0
@@ -319,6 +335,20 @@ gestures_write() {
     cp -f "$W/gestures" "$VD/logs/gestures.txt" 2>/dev/null || true
 }
 
+# Android 当前默认网络的 netId（dumpsys 里 NetworkAgentInfo 的 network{NNN}）。
+# 以前硬编码 100；Wi-Fi 重连后网络 id 可能变了，DNS 就下发到了不存在的网络上。
+android_netid() {
+    # dumpsys 不便宜：结果缓存 2 分钟，避免每次 dns_apply 都跑一遍
+    _c="$W/android.netid"
+    _now=$(date +%s)
+    _mt=$(stat -c %Y "$_c" 2>/dev/null || echo 0)
+    if [ -f "$_c" ] && [ $((_now - _mt)) -lt 120 ]; then cat "$_c"; return 0; fi
+    _id=
+    type adb_sh >/dev/null 2>&1 && _id=$(adb_sh 'dumpsys connectivity' 2>/dev/null         | sed -n 's/.*network{\([0-9][0-9]*\)}.*/\1/p' | head -1)
+    case "$_id" in ''|*[!0-9]*) _id= ;; esac
+    [ -n "$_id" ] && { echo "$_id" > "$_c" 2>/dev/null || true; echo "$_id"; }
+}
+
 dns_apply() {
     case "$DNS_MODE" in
         aliyun)  ANDROID_DNS="223.5.5.5 223.6.6.6"; d1=223.5.5.5; d2=223.6.6.6 ;;
@@ -328,20 +358,38 @@ dns_apply() {
             # auto：优先用 DHCP / 路由器给的 DNS。公司、校园网经常屏蔽 223.5.5.5 这类外部 DNS，
             # 硬写它就会出现“已连接、IP 能通，但网页/应用全都解析不了 = 没有网”。外部 DNS 只做兜底。
             _res=$(readlink -f /etc/resolv.conf 2>/dev/null || echo /etc/resolv.conf)
+            _ip=$(kobo_wifi_ip 2>/dev/null)
+            _gw=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
+            _pfx=
+            case "$_ip" in *.*.*.*) _pfx=${_ip%.*}. ;; esac
             _ddns=$(awk '/^nameserver/{print $2}' "$_res" /var/run/dhcpcd/resolv.conf /var/lib/dhcpcd/resolv.conf 2>/dev/null \
-                    | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | awk '!seen[$0]++' | head -4 | tr '\n' ' ')
+                    | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' \
+                    | awk -v gw="$_gw" -v pfx="$_pfx" '
+                        function priv(d) { return d ~ /^10\./ || d ~ /^192\.168\./ || d ~ /^172\.(1[6-9]|2[0-9]|3[01])\./ }
+                        function onlink(d) { return (gw != "" && d == gw) || (pfx != "" && index(d, pfx) == 1) }
+                        { if (priv($0) && !onlink($0)) next; if (!seen[$0]++) print }
+                      ' | head -4 | tr '\n' ' ')
+            # 过滤后为空（例如 resolv.conf 里只有旧网络的私网 DNS）就用外部 DNS，
+            # 不能把过滤掉的旧 DNS 再捡回来，否则还是会“连接成功但域名解析不了”。
             if [ -n "$_ddns" ]; then ANDROID_DNS="$_ddns 223.5.5.5"; else ANDROID_DNS="223.5.5.5 223.6.6.6"; fi
+            t "dns: auto -> $ANDROID_DNS (ip=${_ip:-?} gw=${_gw:-?})"
             set -- $ANDROID_DNS; d1=$1; d2=${2:-$1} ;;
     esac
     hostnet_write 2>/dev/null || true
     pid=$(cat "$W/pid" 2>/dev/null)
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && type vd_in >/dev/null 2>&1; then
         P=$pid
-        # ndc 走 chroot 进 Android：容器忙时可能卡很久，限 4 秒，别把连接收尾一起拖住
-        if type vd_timeout >/dev/null 2>&1; then
-            vd_timeout 4 $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns 100 '' $d1 $d2" >/dev/null 2>&1 || true
-        else
-            $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns 100 '' $d1 $d2" >/dev/null 2>&1 || true
-        fi
+        _nid=$(android_netid)
+        case "$_nid" in ''|*[!0-9]*) _nid= ;; esac
+        # 默认网络 + 100 都写一遍：不同 Android 版本/重连后网络 id 不一定是 100
+        for _id in ${_nid:-100} 100; do
+            # ndc 走 chroot 进 Android：容器忙时可能卡很久，限 4 秒，别把连接收尾一起拖住
+            if type vd_timeout >/dev/null 2>&1; then
+                vd_timeout 4 $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns $_id '' $d1 $d2" >/dev/null 2>&1 || true
+            else
+                $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns $_id '' $d1 $d2" >/dev/null 2>&1 || true
+            fi
+        done
+        vd_timeout 4 $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver flushdefaultif" >/dev/null 2>&1 || true
     fi
 }

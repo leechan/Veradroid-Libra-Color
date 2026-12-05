@@ -63,6 +63,7 @@ final class BlocksPanel {
     private final Root root;
     private boolean attached, showing;
     private TextView clock, info;
+    private Icons.IconView wifiMarkIcon;
     private Blocks.BlockBar light, warm;
     private View lightBox, warmRow, autoRow;
     private Blocks.Switch autoSwitch;
@@ -185,6 +186,12 @@ final class BlocksPanel {
         info.setGravity(Gravity.END);
         info.setPadding(dp(12), 0, dp(12), 0);
         top.addView(info, Blocks.weight(1));
+        // 右上角：和首页状态栏一样，只在 Wi-Fi 已连接时显示一个图标（不显示文字/颜色状态）
+        wifiMarkIcon = new Icons.IconView(ctx, Icons.Kind.WIFI);
+        LinearLayout.LayoutParams wlp = Blocks.lp(dp(15), dp(15));
+        wlp.rightMargin = dp(8);
+        wifiMarkIcon.setVisibility(View.GONE);
+        top.addView(wifiMarkIcon, wlp);
         View up = Blocks.squareButton(ctx, Icons.Kind.CHEV_U, new View.OnClickListener() { @Override public void onClick(View v) { finish(); } });
         top.addView(up);
         body.addView(top, Blocks.match());
@@ -516,6 +523,9 @@ final class BlocksPanel {
     private void goHome() {
         finish();
         start(HomeActivity.homeIntent(ctx));
+        // 面板窗口只是 GONE，加上微信读书自己的显示档位：首页第一帧有时没进到墨水屏桥，
+        // 屏幕会停在微信读书，要双指全刷才出来。桌面起来后补一次整屏刷新。
+        handler.postDelayed(new Runnable() { @Override public void run() { HostLink.epd("FULL"); } }, 1200);
     }
 
     private void start(Intent i) {
@@ -637,6 +647,12 @@ final class BlocksPanel {
         if (nowUptime >= warmGuardUntil) warm.setValue(HostLink.num(st, "warmth", 0));
         if (hasAuto && autoSwitch.isOn() != (HostLink.num(st, "lightauto", 0) == 1)) autoSwitch.set(HostLink.num(st, "lightauto", 0) == 1);
         wifiOn = HostLink.num(st, "wifi", 1);
+        if (wifiMarkIcon != null) {
+            String lanip = st.get("lanip");
+            boolean online = wifiOn == 1 && lanip != null && lanip.trim().length() > 0;
+            int v = online ? View.VISIBLE : View.GONE;
+            if (wifiMarkIcon.getVisibility() != v) wifiMarkIcon.setVisibility(v);
+        }
         invertOn = HostLink.num(st, "invert", 0);
         btOn = HostLink.num(st, "bton", 0);
         try { animOn = Integer.parseInt(cfg.get("KFB_ANIM_MODE")); } catch (Throwable ignored) { animOn = 0; }

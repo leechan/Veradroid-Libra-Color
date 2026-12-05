@@ -51,7 +51,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * the existing fixed FIFO commands.
  */
 final class WebAdmin {
-    static final String SD = "/data/media/0";
+    // 走 /sdcard（FUSE），不要直接读 /data/media/0：别的应用创建的目录（例如 KOReader 的
+    // /sdcard/koreader）底层可能是 0700/属于该应用 UID，系统应用直接 list 会得到空列表。
+    static final String SD = "/sdcard";
     private final Transfer t;
     private final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -453,7 +455,7 @@ final class WebAdmin {
         File d = resolve(which, path);
         if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", "文件夹不存在");
         File[] fs = d.listFiles();
-        if (fs == null) fs = new File[0];
+        if (fs == null) return Transfer.obj("ok", false, "msg", "Android 这边读不了这个文件夹（权限）");
         Arrays.sort(fs, new Comparator<File>() {
             @Override public int compare(File x, File y) {
                 boolean dx = x.isDirectory(), dy = y.isDirectory();

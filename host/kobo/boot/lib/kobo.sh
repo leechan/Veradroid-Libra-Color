@@ -221,7 +221,12 @@ kobo_wpa() {
 }
 
 kobo_wifi_ip() {
-    ifconfig "$(kobo_wifi_if)" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -1
+    dev=$(kobo_wifi_if)
+    # 先问内核：默认路由实际用哪个源地址。重装/换租约后 wlan0 上可能还留着旧地址
+    #（例如旧 .109 还在，新 DHCP 是 .108），ifconfig 取第一条会把旧地址当成当前 IP。
+    src=$(ip route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit } }')
+    [ -n "$src" ] && { printf '%s\n' "$src"; return 0; }
+    ifconfig "$dev" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -1
 }
 
 kobo_wifi_enabled() {

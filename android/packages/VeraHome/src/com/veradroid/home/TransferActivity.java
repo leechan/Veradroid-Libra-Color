@@ -36,6 +36,7 @@ public class TransferActivity extends Activity {
         getWindow().setWindowAnimations(0);
         transfer = Transfer.get(this);
         if (!transfer.running()) transfer.start();   // 打不开时 refresh() 把原因写在屏幕上
+        HostLink.cmd("status");                       // 让宿主按当前租约写一次 IP，避免显示旧地址
 
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);

@@ -200,6 +200,7 @@ wifi_resume_body() {
         type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
     fi
     t "wifi: resumed oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null) ip=$(kobo_wifi_ip)"
+    type status_write >/dev/null 2>&1 && status_write
     ( net_selfcheck ) </dev/null >>"$LOG" 2>&1 &
     if ! wifi_net_ok; then
         ( wifi_autorecover_loop ) </dev/null >>"$LOG" 2>&1 &
@@ -210,10 +211,12 @@ hostnet_write() {
     dev=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
     gw=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
     [ -n "$dev" ] || dev=${WIFI_IF:-wlan0}
-    addr=$(ip -4 addr show dev "$dev" 2>/dev/null | awk '$1 == "inet" { print $2; exit }')
+    # 以默认路由的源地址为准（wlan0 上可能残留旧租约地址）
+    ip4=$(kobo_wifi_ip)
+    addr=
+    [ -n "$ip4" ] && addr="$ip4/24"
     if [ -z "$addr" ]; then
-        ip4=$(kobo_wifi_ip)
-        [ -n "$ip4" ] && addr="$ip4/24"
+        addr=$(ip -4 addr show dev "$dev" 2>/dev/null | awk '$1 == "inet" { print $2; exit }')
     fi
     {
         echo "iface=$dev"
@@ -397,6 +400,8 @@ wifi_boot_ensure() {
     hostnet_write 2>/dev/null || true
     type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
     t "wifi: boot ensure done ip=$(kobo_wifi_ip)"
+    # 让传输页/面板立刻拿到这次租约的 IP（status 文件可能是重装前留下的旧地址）
+    type status_write >/dev/null 2>&1 && status_write
     # Android 刚起来时 adb_sh / netd 还没稳，等 20 秒再自检
     ( sleep 20; net_selfcheck ) </dev/null >>"$LOG" 2>&1 &
 }

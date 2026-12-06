@@ -304,17 +304,40 @@ kobo_deep_suspend() {
     #   2 = cancelled by user power/wake press during pre-suspend wait
     #   1 = skipped or failed (caller stays in screensaver fallback)
     [ -w /sys/power/state ] || { t "sleep: no /sys/power/state"; return 1; }
+    # MTK 的 mem 唤醒会把 Wi-Fi 芯片/数据面弄成半死状态（能关联/拿 IP，但网关不通，
+    # 还会把 netd 卡在 100% CPU）。有 Wi-Fi 连接时优先 freeze（suspend-to-idle）：
+    # 它不调用设备 suspend，Wi-Fi 芯片不掉电，醒来直接有网；代价是待机电流比 mem 高。
     suspend_state=
+    _wifi_keep=0
+    _sleep_wifi_off=${SLEEP_WIFI_OFF:-0}
+    # 只要 Wi-Fi 是开着的就用 freeze。不要等到“已有 IP”才 freeze：
+    # 休眠前刚好掉线/正在重连时若走 mem，会再次把 MTK Wi-Fi 复位，醒来就不自动重连了。
+    [ "$(kobo_wifi_enabled 2>/dev/null)" = 1 ] && _wifi_keep=1
     for _ss in ${SUSPEND_STATES:-mem}; do
+        [ "$_wifi_keep" = 1 ] && [ "$_ss" = mem ] && continue
         grep -qw "$_ss" /sys/power/state 2>/dev/null && { suspend_state=$_ss; break; }
     done
+    if [ -z "$suspend_state" ] && [ "$_wifi_keep" = 1 ]; then
+        # 这个内核没有 freeze：退回 mem，但休眠前必须关 Wi-Fi，唤醒后走射频复位。
+        for _ss in ${SUSPEND_STATES:-mem}; do
+            grep -qw "$_ss" /sys/power/state 2>/dev/null && { suspend_state=$_ss; break; }
+        done
+        _wifi_keep=0
+    fi
+    # freeze 的目的就是保住 Wi-Fi；mem 一旦进入就会复位 MTK Wi-Fi，所以 mem 前才关。
+    if [ "$suspend_state" = freeze ]; then
+        _sleep_wifi_off=0
+    elif [ "$suspend_state" = mem ] && [ "$(kobo_wifi_enabled 2>/dev/null)" = 1 ]; then
+        _sleep_wifi_off=1
+    fi
     [ -n "$suspend_state" ] || { t "sleep: no usable suspend state in '$(cat /sys/power/state 2>/dev/null)': cannot deep suspend"; return 1; }
+    [ "$_wifi_keep" = 1 ] && t "sleep: Wi-Fi on, using $suspend_state to keep the data path alive"
     if kobo_is_charging; then
         t "sleep: deep suspend skipped (charging): $(kobo_power_summary)"
         return 1
     fi
     _bat0=$(kobo_battery); _dst0=$(date +%s)
-    t "sleep: deep suspend $suspend_state (battery ${_bat0}%, available: $(cat /sys/power/state 2>/dev/null | tr '\n' ' '))"
+    t "sleep: deep suspend $suspend_state (battery ${_bat0}%, wifi_off=${_sleep_wifi_off}, available: $(cat /sys/power/state 2>/dev/null | tr '\n' ' '))"
 
     [ -f "$W/saver_nofreeze" ] && return 1
 
@@ -322,7 +345,7 @@ kobo_deep_suspend() {
     # cannot block suspend or leak current. MTK combo Wi-Fi is built in and
     # stays associated (SLEEP_WIFI_OFF=0): interface down/up would drop SSH and
     # force a reconnect on every wake.
-    if [ "${SLEEP_WIFI_OFF:-1}" = 1 ] && [ "$(kobo_wifi_enabled)" = 1 ]; then
+    if [ "${_sleep_wifi_off}" = 1 ] && [ "$(kobo_wifi_enabled)" = 1 ]; then
         echo 1 > "$W/sleep.wifi"
         kobo_wifi_set 0
         t "sleep: wifi powered off for deep suspend (state=$suspend_state)"
@@ -378,11 +401,16 @@ kobo_deep_suspend() {
             kobo_is_charging && break
             i=$((i + 1))
             _st0=$(date +%s)
+            # 标记“这次是真的 mem 深睡”。唤醒后 wifi_resume 用它判断：
+            # 如果连接没续上，先做一次干净的 WMT 射频循环，而不是直接
+            # ifconfig up 一个可能已经半死的 MTK 接口（那会把 netd 卡死）。
+            date +%s > "$W/wifi.deep_resume" 2>/dev/null || true
             if echo "$suspend_state" > /sys/power/state 2>"$W/suspend.err"; then
                 mem_ok=1
                 t "sleep: left $suspend_state after $(( $(date +%s) - _st0 ))s"
                 break
             fi
+            rm -f "$W/wifi.deep_resume" 2>/dev/null
             sleep_wait_1s
             if [ $? -eq 2 ]; then
                 kobo_rtc_wakeup_set enabled
@@ -393,6 +421,26 @@ kobo_deep_suspend() {
         done
 
         if [ "$mem_ok" -ne 1 ]; then
+            # 保留 Wi-Fi 关联时，内核偶尔会拒绝 mem（驱动 wakeup 源/固件忙）。
+            # 不要因此放弃深睡：退回到“休眠前关 Wi-Fi”，唤醒后照样走
+            # wifi.deep_resume 的干净射频循环。这样不会出现整夜没睡/掉电。
+            if [ "${SLEEP_WIFI_OFF:-1}" = 0 ] && [ "$(kobo_wifi_enabled)" = 1 ] && [ ! -f "$W/sleep.wifi" ]; then
+                t "sleep: mem suspend did not take with Wi-Fi up, power it off and retry"
+                echo 1 > "$W/sleep.wifi"
+                kobo_wifi_set 0
+                sync
+                sleep 1
+                date +%s > "$W/wifi.deep_resume" 2>/dev/null || true
+                if echo "$suspend_state" > /sys/power/state 2>"$W/suspend.err"; then
+                    mem_ok=1
+                else
+                    rm -f "$W/wifi.deep_resume" 2>/dev/null
+                fi
+            fi
+        fi
+
+        if [ "$mem_ok" -ne 1 ]; then
+            rm -f "$W/wifi.deep_resume" 2>/dev/null
             rc=1
             break
         fi

@@ -115,6 +115,26 @@ kobo-weread-opt.jar
 ethernet-service-wifi.jar
 "
 
+# Libra Colour / MTK hostnet: the stock netd loops forever in its interface/netlink
+# handler when the driver returns 0 (EOF) after a Wi-Fi resume. Patch the single
+# `beq` at 0x1ae84 to a NOP so the handler returns instead of spinning. The patched
+# binary is bind-mounted over /system/bin/netd by boot/lib/container.sh; deleting
+# bin/netd-patched and rebooting is a full rollback.
+NETD_PATCHED=
+if [ "$KOBO_MODEL" = libracolour ]; then
+    [ -f "$LEGACY_DIR/rootfs.tar.gz" ] || { echo "build-release: missing $LEGACY_DIR/rootfs.tar.gz for netd patch" >&2; exit 2; }
+    tar -xOf "$LEGACY_DIR/rootfs.tar.gz" ./system/bin/netd > "$WORK/netd.orig" 2>/dev/null || {
+        echo "build-release: cannot extract /system/bin/netd from rootfs.tar.gz" >&2; exit 2; }
+    _cur=$(dd if="$WORK/netd.orig" bs=1 skip=$((0x1ae84)) count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ "$_cur" = "f1d0" ] || { echo "build-release: unexpected netd bytes at 0x1ae84 ($_cur)" >&2; exit 2; }
+    cp "$WORK/netd.orig" "$WORK/netd-patched"
+    printf '\000\277' | dd of="$WORK/netd-patched" bs=1 seek=$((0x1ae84)) conv=notrunc 2>/dev/null
+    _new=$(dd if="$WORK/netd-patched" bs=1 skip=$((0x1ae84)) count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ "$_new" = "00bf" ] || { echo "build-release: netd patch failed ($_new)" >&2; exit 2; }
+    NETD_PATCHED="$WORK/netd-patched"
+    echo "  OK  netd-patched (hostnet EOF loop workaround)"
+fi
+
 echo "=== [1/5] Verifying required binaries & host scripts (${PKG_NAME} v${VER}) ==="
 for b in $REQ_BINS; do
     p=$(find_bin "$b") || { echo "build-release: MISSING required binary: $b" >&2; exit 2; }
@@ -180,6 +200,9 @@ stage_common() {
         p=$(find_bin "$b")
         cp "$p" "$vd/bin/$b"
     done
+    if [ -n "$NETD_PATCHED" ] && [ "$KOBO_MODEL" = libracolour ]; then
+        cp "$NETD_PATCHED" "$vd/bin/netd-patched"
+    fi
 
     # Kernel modules for this model's verified firmware kernel(s)
     for kver in $KMOD_KERS; do
@@ -209,6 +232,7 @@ EOF
               "$vd/bin/vdlmk" "$vd/bin/vdloopdio" "$vd/bin/vdmkswap" "$vd/bin/vdnocap" \
               "$vd/bin/vdsqueeze" "$vd/bin/e2fsck" "$vd/bin/mke2fs" "$vd/bin/resize2fs" \
               "$vd/bin/fbink" "$vd/bin/fbdepth" "$vd/bin/fbink-img" "$vd/bin/fbink-png" "$vd/bin/kobo-sdcard"
+    [ -f "$vd/bin/netd-patched" ] && chmod 755 "$vd/bin/netd-patched"
     chmod 644 "$vd/bin/VeraHome.apk" "$vd/bin/hwcomposer.kindle.so" "$vd/bin/libkobo_madvise.so" \
               "$vd/bin/kobo-weread-opt.jar" "$vd/bin/ethernet-service-wifi.jar"
 

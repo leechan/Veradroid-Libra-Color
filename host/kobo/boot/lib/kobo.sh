@@ -222,6 +222,12 @@ kobo_wpa() {
 
 kobo_wifi_ip() {
     dev=$(kobo_wifi_if)
+    # 唤醒/重启后 wlan0 上常留着上一次的地址，但 oper=down / supplicant=SCANNING。
+    # 以前这里直接回退 ifconfig，会把旧地址当成当前 IP：boot ensure/面板就误以为
+    # 已经连上，跳过自动选网，实际没有默认路由、上不了网。
+    [ "$(cat /sys/class/net/$dev/operstate 2>/dev/null)" = up ] || return 1
+    # 没有默认路由时同样不算“有网”（DHCP 还没完成或路由还没恢复）。
+    ip route 2>/dev/null | awk '$1 == "default" { f = 1 } END { exit !f }' || return 1
     # 先问内核：默认路由实际用哪个源地址。重装/换租约后 wlan0 上可能还留着旧地址
     #（例如旧 .109 还在，新 DHCP 是 .108），ifconfig 取第一条会把旧地址当成当前 IP。
     src=$(ip route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit } }')

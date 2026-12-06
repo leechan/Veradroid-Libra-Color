@@ -563,6 +563,17 @@ run_in_ns() {
         mount --bind "$VD/bin/kobo-sdcard" "$R/system/bin/sdcard" 2>/dev/null || true
     fi
 
+    # hostnet: MTK 唤醒后 netd 的 interface/netlink 循环会让整个系统卡死。
+    # 可选补丁二进制：只改了 getifaddrs 风格的返回 0 时不再重试，bind 到 /system/bin/netd。
+    # 没有这个文件时行为完全不变；出问题删掉文件重启即可回滚。
+    if [ -f "$VD/bin/netd-patched" ] && [ -f "$R/system/bin/netd" ]; then
+        if mount --bind "$VD/bin/netd-patched" "$R/system/bin/netd" 2>/dev/null; then
+            t "netd: patched hostnet loop binary mounted"
+        else
+            t "netd: patched binary mount failed"
+        fi
+    fi
+
     umount -l "$R/storage/emulated" 2>/dev/null || true
     mkdir -p "$R/storage/emulated/0"
     mount --bind "$R/data/media/0" "$R/storage/emulated/0"

@@ -283,6 +283,10 @@ cmd_listen() {
         sleep)   [ -p "$W/power.fifo" ] && ( echo sleep > "$W/power.fifo" ) & ;;
         diag)    ( diag_save; touch "$X/ctl/diag.done"; chmod 644 "$X/ctl/diag.done" 2>/dev/null ) & ;;
         clear)   epd_send FULL ;;
+        # HostService 被 LMK 杀掉/冻结时 ctl/act.* 没人消费：手势兜底用系统键/直接启动面板。
+        home)    ( adb_sh 'input keyevent KEYCODE_HOME' ) </dev/null >>"$LOG" 2>&1 & ;;
+        back)    ( adb_sh 'input keyevent KEYCODE_BACK' ) </dev/null >>"$LOG" 2>&1 & ;;
+        panel)   ( adb_sh 'am start -n com.veradroid.home/.PanelActivity' ) </dev/null >>"$LOG" 2>&1 & ;;
         screenshot)
             mkdir -p "$SYS/data/media/0/Screenshots"
             sf="$SYS/data/media/0/Screenshots/screen-$(date +%Y%m%d-%H%M%S).png"
@@ -385,7 +389,24 @@ cmd_listen() {
         poke)    touch "$W/lastinput" "$X/lasttouch" 2>/dev/null || true; chmod 644 "$X/lasttouch" 2>/dev/null || true ;;
         wifi)
             case "$a" in
-                0|1) ( if [ "$a" = 0 ]; then touch "$SYS/wifi.off" 2>/dev/null; else rm -f "$SYS/wifi.off" 2>/dev/null; fi; kobo_wifi_set "$a"; [ "$a" = 1 ] && { hostnet_write 2>/dev/null || true; dns_apply 2>/dev/null || true; }; status_write ) </dev/null >>"$LOG" 2>&1 & ;;
+                0|1) (
+                       if [ "$a" = 0 ]; then
+                           touch "$SYS/wifi.off" 2>/dev/null
+                           kobo_wifi_set 0
+                           status_write
+                           exit 0
+                       fi
+                       rm -f "$SYS/wifi.off" 2>/dev/null
+                       status_write
+                       # 只做接口 up + supplicant + DHCP，再做一次自动选网；
+                       # 不做 WMT 射频循环：它在 Android 醒着时会把 netd 卡死。
+                       kobo_wifi_set 1
+                       if ! wifi_net_ok; then
+                           type wifi_autoconnect >/dev/null 2>&1 && wifi_autoconnect
+                       fi
+                       hostnet_write 2>/dev/null || true
+                       dns_apply 2>/dev/null || true
+                       status_write ) </dev/null >>"$LOG" 2>&1 & ;;
                 *)   status_write ;;
             esac ;;
         wifilist) ( wifi_list ) & ;;

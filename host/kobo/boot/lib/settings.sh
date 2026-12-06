@@ -350,6 +350,8 @@ android_netid() {
 }
 
 dns_apply() {
+    _ip=$(kobo_wifi_ip 2>/dev/null)
+    _gw=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
     case "$DNS_MODE" in
         aliyun)  ANDROID_DNS="223.5.5.5 223.6.6.6"; d1=223.5.5.5; d2=223.6.6.6 ;;
         tencent) ANDROID_DNS="119.29.29.29 182.254.116.116"; d1=119.29.29.29; d2=182.254.116.116 ;;
@@ -358,8 +360,6 @@ dns_apply() {
             # auto：优先用 DHCP / 路由器给的 DNS。公司、校园网经常屏蔽 223.5.5.5 这类外部 DNS，
             # 硬写它就会出现“已连接、IP 能通，但网页/应用全都解析不了 = 没有网”。外部 DNS 只做兜底。
             _res=$(readlink -f /etc/resolv.conf 2>/dev/null || echo /etc/resolv.conf)
-            _ip=$(kobo_wifi_ip 2>/dev/null)
-            _gw=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
             _pfx=
             case "$_ip" in *.*.*.*) _pfx=${_ip%.*}. ;; esac
             _ddns=$(awk '/^nameserver/{print $2}' "$_res" /var/run/dhcpcd/resolv.conf /var/lib/dhcpcd/resolv.conf 2>/dev/null \
@@ -376,13 +376,34 @@ dns_apply() {
             set -- $ANDROID_DNS; d1=$1; d2=${2:-$1} ;;
     esac
     hostnet_write 2>/dev/null || true
+    # 没有地址 / 默认路由时不要碰 netd：Android 还没有可用的默认网络，
+    # 这时反复 setnetdns / flushdefaultif 会把 netd 的 binder 线程卡在 100% CPU，
+    # 整个系统（微信读书、多看）跟着 ANR。等 WiFi 真正拿到租约后再下发。
+    if [ -z "$_ip" ] || [ -z "$_gw" ]; then
+        t "dns: no default network yet (ip=${_ip:-?} gw=${_gw:-?}), skip netd"
+        return 0
+    fi
+    # auto：DNS 由 DHCP / ConnectivityService / VdHostNet 下发，不再额外跑 ndc resolver。
+    if [ "$DNS_MODE" = auto ]; then
+        t "dns: auto: resolver left to DHCP/Android"
+        return 0
+    fi
     pid=$(cat "$W/pid" 2>/dev/null)
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && type vd_in >/dev/null 2>&1; then
         P=$pid
         _nid=$(android_netid)
         case "$_nid" in ''|*[!0-9]*) _nid= ;; esac
-        # 默认网络 + 100 都写一遍：不同 Android 版本/重连后网络 id 不一定是 100
-        for _id in ${_nid:-100} 100; do
+        # 只写真实存在的默认网络。以前固定再写一遍 100：Wi-Fi 重连后网络 id
+        # 早就不是 100，往一个不存在的网络写 DNS 没有意义，反而会让 netd 变慢/卡住。
+        if [ -n "$_nid" ]; then
+            _ids=$_nid
+        elif [ "$DNS_MODE" != auto ]; then
+            _ids=100      # 旧版本默认网络 id；只有手动指定 DNS 时才兜底
+        else
+            _ids=
+            t "dns: auto: no netid yet, keep DHCP DNS"
+        fi
+        for _id in $_ids; do
             # ndc 走 chroot 进 Android：容器忙时可能卡很久，限 4 秒，别把连接收尾一起拖住
             if type vd_timeout >/dev/null 2>&1; then
                 vd_timeout 4 $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns $_id '' $d1 $d2" >/dev/null 2>&1 || true
@@ -390,6 +411,6 @@ dns_apply() {
                 $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns $_id '' $d1 $d2" >/dev/null 2>&1 || true
             fi
         done
-        vd_timeout 4 $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver flushdefaultif" >/dev/null 2>&1 || true
+        # 不再 flushdefaultif：没有默认网络时它会让 netd 的 resolver 循环。
     fi
 }

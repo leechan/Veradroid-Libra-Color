@@ -31,7 +31,15 @@ hint() { [ "${GESTURE_HINT:-all}" = all ] && badge 800 "$POS" "$1" "$2"; return 
 
 watch_ctl() {
     [ "${GESTURE_HINT:-all}" = off ] && return 0
-    ( sleep 2; [ -e "$X/ctl/$1" ] && { echo "[$(date +%T)] no response: $1" >> "$AL"; badge 3000 "$POS" stuck "NO RESPONSE|没有响应|长按左下角返回 Kobo"; } ) </dev/null >/dev/null 2>&1 &
+    ( sleep 2
+      [ -e "$X/ctl/$1" ] || exit 0
+      case "$1" in
+          act.home) echo "[$(date +%T)] no response: $1 -> forced HOME key" >> "$AL"; send home; rm -f "$X/ctl/$1" ;;
+          act.back) echo "[$(date +%T)] no response: $1 -> forced BACK key" >> "$AL"; send back; rm -f "$X/ctl/$1" ;;
+          act.panel) echo "[$(date +%T)] no response: $1 -> start PanelActivity" >> "$AL"; send panel; rm -f "$X/ctl/$1" ;;
+          *) echo "[$(date +%T)] no response: $1" >> "$AL"; badge 3000 "$POS" stuck "NO RESPONSE|没有响应|长按左下角返回 Kobo" ;;
+      esac
+    ) </dev/null >/dev/null 2>&1 &
 }
 
 frontlight() {

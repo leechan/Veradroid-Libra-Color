@@ -49,7 +49,7 @@ wifi_list() {
     _tp="$X/ctl/wifi.list.tmp.$(_subpid)"
     cur=$(kobo_wifi_current)
     cur_hex=
-    [ -n "$cur" ] && cur_hex=$(printf '%s' "$cur" | od -An -v -tx1 | tr -d ' \n')
+    [ -n "$cur" ] && cur_hex=$(printf '%s' "$cur" | hexdump -v -e '1/1 "%02x"')
     kobo_wifi_saved | while IFS= read -r n; do
         n_hex=$(kobo_ssid_hex "$n")
         if [ -n "$cur_hex" ] && [ "$n_hex" = "$cur_hex" ]; then printf '*%s\n' "$n"; else printf ' %s\n' "$n"; fi

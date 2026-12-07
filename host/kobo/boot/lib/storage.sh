@@ -31,16 +31,16 @@ st_kfs() { awk '$2 == "/mnt/onboard" { print $3; exit }' /proc/mounts 2>/dev/nul
 st_isfat() { case "$(st_kfs)" in vfat|msdos|fat) return 0 ;; esac; return 1; }
 st_mounted() { grep -q " $SYS " /proc/mounts; }
 
-st_sb() { dd if="$SYSTEM_IMG" bs=1 skip=$((1024 + $1)) count=4 2>/dev/null | od -An -tu4 2>/dev/null | tr -d ' \n'; }
+st_sb() { dd if="$SYSTEM_IMG" bs=1 skip=$((1024 + $1)) count=4 2>/dev/null | hexdump -v -e '1/4 "%u"' 2>/dev/null; }
 st_fs_kb() {
-    magic=$(dd if="$SYSTEM_IMG" bs=1 skip=1080 count=2 2>/dev/null | od -An -tu2 2>/dev/null | tr -d ' \n')
+    magic=$(dd if="$SYSTEM_IMG" bs=1 skip=1080 count=2 2>/dev/null | hexdump -v -e '1/2 "%u"' 2>/dev/null)
     [ "$magic" = 61267 ] || return 1
     b=$(st_sb 4); l=$(st_sb 24)
     st_num "$b" || [ ${#b} -le 10 ] || return 1
     case "$l" in 0|1|2|3|4|5|6) ;; *) return 1 ;; esac
     awk -v b="$b" -v l="$l" 'BEGIN { printf "%d", b * (2 ^ l) }'
 }
-st_fstype() { awk -v m="$SYS" '$2 == m { print $3 }' /proc/mounts | tail -1; }
+st_fstype() { awk -v m="$SYS" '$2 == m { print $3 }' /proc/mounts | tail -n 1; }
 
 st_battery_ok() {
     kobo_is_charging && return 0
@@ -94,7 +94,7 @@ st_info() {
     st_online_ok && echo "st.online=1" || echo "st.online=0"
     st_auto_on && echo "st.auto=1" || echo "st.auto=0"
     [ -d "$ST_LOCK" ] && echo "st.busy=1" || echo "st.busy=0"
-    [ -f "$ST_PENDING" ] && echo "st.pending=$(head -c 8 "$ST_PENDING" | tr -cd '0-9')"
+    [ -f "$ST_PENDING" ] && echo "st.pending=$(dd if="$ST_PENDING" bs=8 count=1 2>/dev/null | tr -cd '0-9')"
     [ -f "$ST_LAST" ] && sed -n 's/^\(time\|op\|from\|to\|result\|reason\)=\([A-Za-z0-9 :._-]*\)$/st.last.\1=\2/p' "$ST_LAST"
     return 0
 }
@@ -214,7 +214,7 @@ st_recover() {
         st_notify_last
     fi
     if [ -f "$ST_PENDING" ] && [ -n "${ST_START:-}" ]; then
-        to=$(head -c 8 "$ST_PENDING" | tr -cd '0-9'); rm -f "$ST_PENDING"
+        to=$(dd if="$ST_PENDING" bs=8 count=1 2>/dev/null | tr -cd '0-9'); rm -f "$ST_PENDING"
         st_calc
         if st_num "$to" && [ "$to" -gt "$ST_IMG" ] && [ -z "$(st_check "$to")" ] && st_tool resize2fs >/dev/null; then
             from=$ST_IMG

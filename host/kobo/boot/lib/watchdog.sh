@@ -144,7 +144,7 @@ do_stop() {
         mkdir -p "$VD/logs" 2>/dev/null
         ps > "$VD/logs/ps-at-stop.txt" 2>&1 || true
         ls -la "$X/ctl" > "$VD/logs/ctl-at-stop.txt" 2>&1 || true
-        tail -80 /tmp/veradroid-actions.log > "$VD/logs/actions-at-stop.txt" 2>/dev/null || true
+        tail -n 80 /tmp/veradroid-actions.log > "$VD/logs/actions-at-stop.txt" 2>/dev/null || true
         cp "$W/input.log" "$VD/logs/input-at-stop.log" 2>/dev/null || true
         cp "$W/input.err" "$VD/logs/input-err-at-stop.txt" 2>/dev/null || true
         cp "$W/epd.log" "$VD/logs/epd-at-stop.log" 2>/dev/null || true
@@ -273,8 +273,11 @@ perf_snapshot() {
         echo "load $(cut -d' ' -f1-3 /proc/loadavg)"
         for c in /sys/devices/system/cpu/cpu[0-9]*; do
             [ -d "$c/cpufreq" ] || continue
-            echo "cpu${c##*cpu} cur=$(cat "$c/cpufreq/scaling_cur_freq" 2>/dev/null) max=$(cat "$c/cpufreq/scaling_max_freq" 2>/dev/null) gov=$(cat "$c/cpufreq/scaling_governor" 2>/dev/null)"
+            echo "cpu${c##*cpu} cur=$(cat "$c/cpufreq/scaling_cur_freq" 2>/dev/null) min=$(cat "$c/cpufreq/scaling_min_freq" 2>/dev/null) max=$(cat "$c/cpufreq/scaling_max_freq" 2>/dev/null) gov=$(cat "$c/cpufreq/scaling_governor" 2>/dev/null)"
         done
+        # 各频点累计时间（kHz 时间*10ms）：判断 CPU 是否一直停在最高频
+        _tis=/sys/devices/system/cpu/cpu0/cpufreq/stats/time_in_state
+        [ -r "$_tis" ] && echo "time_in_state $(tr '\n' ' ' < "$_tis")"
         awk '/^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
         [ -r /sys/block/zram0/mm_stat ] && echo "zram algo=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null) $(cat /sys/block/zram0/mm_stat)"
         awk '/^(Dirty|Writeback|SwapCached|Active\(file\)|Inactive\(file\)):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
@@ -286,7 +289,7 @@ perf_snapshot() {
         echo "dstate=$_d compile_queue=$(wc -l < $W/compile.queue 2>/dev/null || echo 0) dex2oat=$(pidof dex2oat 2>/dev/null | wc -w)"
         top -n 2 -d 2 2>/dev/null | sed -n '/^Mem:/,$p' | tail -n 14
         # 微信读书的 AOT 过滤器（interpret-only = 没编好，会一直解释执行）
-        od=$(ls $SYS/data/app/com.tencent.weread.eink-*/oat/arm/base.odex 2>/dev/null | head -1)
+        od=$(ls $SYS/data/app/com.tencent.weread.eink-*/oat/arm/base.odex 2>/dev/null | head -n 1)
         [ -n "$od" ] && echo "weread odex=$(du -h "$od" 2>/dev/null | cut -f1) filter=$(dd if="$od" bs=4096 count=4 2>/dev/null | tr '\0' '\n' | sed -n '/^compiler-filter$/{n;p;q;}')"
         echo
     } >> "$pf" 2>/dev/null
@@ -300,7 +303,8 @@ perf_minute() {
     _now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
     _last=$(cat "$W/perf.min.ts" 2>/dev/null || echo 0)
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -ge 60 ] || return 0
+    [ $((_now - _last)) -ge "${DIAG_PERF_MINUTE_S:-600}" ] || return 0
+    _pwin=$((_now - _last)); [ "$_pwin" -gt 0 ] && [ "$_last" -gt 0 ] || _pwin=60
     echo "$_now" > "$W/perf.min.ts"
     _fg=$(cat "$X/fg" 2>/dev/null)
     _av=$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
@@ -330,7 +334,7 @@ perf_minute() {
         _wcpu=
         case "$_wc" in ''|*[!0-9]*) ;; *)
             _d=$(( _st - _wc ))
-            [ "$_d" -ge 0 ] && _wcpu=$(( _d * 100 / 100 / 60 )) ;;   # 60 秒窗口，HZ=100
+            [ "$_d" -ge 0 ] && _wcpu=$(( _d * 100 / 100 / _pwin )) ;;   # 采样窗口秒数，HZ=100
         esac
         echo "${_st:-0}" > "$W/weread.cpu"
         _w="weread pid=$_wp rss=${_rss:-?}M swap=${_wsw:-?}M adj=${_adj:-?}${_wcpu:+ cpu=$_wcpu%}"
@@ -346,13 +350,13 @@ perf_minute() {
 anr_collect() {
     mkdir -p "$VD/logs" 2>/dev/null || return 0
     _i=0
-    for _f in $(ls -t "$SYS"/data/anr/* 2>/dev/null | head -3); do
+    for _f in $(ls -t "$SYS"/data/anr/* 2>/dev/null | head -n 3); do
         [ -f "$_f" ] || continue
         _i=$((_i + 1))
         _ts=$(stat -c %Y "$_f" 2>/dev/null || date +%s)
         _out="$VD/logs/anr-$_ts-$_i.txt"
         [ -f "$_out" ] && continue
-        head -c 3000000 "$_f" > "$_out" 2>/dev/null || true
+        dd if="$_f" bs=3000000 count=1 > "$_out" 2>/dev/null || true
         t "anr: saved ${_f##*/} -> ${_out##*/} ($(wc -c < "$_out" 2>/dev/null) bytes)"
     done
     ls -t "$VD"/logs/anr-*.txt 2>/dev/null | tail -n +7 2>/dev/null | while read -r _o; do rm -f "$_o"; done
@@ -362,6 +366,12 @@ anr_collect() {
 # 被 ANR 杀掉以后回看这几行，能区分“CPU 抢不到 / 等 binder / 等 IO / 等锁”。
 weread_health() {
     [ "$(cat "$X/fg" 2>/dev/null)" = "com.tencent.weread.eink" ] || return 0
+    # 省电：默认 5 分钟一行（原来 20 秒一行，看书时不停唤醒 CPU 并写 FAT）
+    _whn=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+    _whl=$(cat "$W/weread.health.ts" 2>/dev/null || echo 0)
+    case "$_whl" in ''|*[!0-9]*) _whl=0 ;; esac
+    [ $((_whn - _whl)) -ge "${DIAG_WEREAD_HEALTH_S:-300}" ] || return 0
+    echo "$_whn" > "$W/weread.health.ts"
     _f="$VD/logs/weread-health.log"
     [ -f "$_f" ] && [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -gt 262144 ] && mv -f "$_f" "$_f.1" 2>/dev/null || true
     _mp=$(pidof com.tencent.weread.eink 2>/dev/null | awk '{print $1}')
@@ -391,7 +401,7 @@ weread_health() {
 # （哪个进程、多少 CPU、谁在抢；微信读书以外的应用也能定位，例如多看 :eink）。
 anr_watch() {
     [ -d "$SYS/data/anr" ] || return 0
-    _new=$(ls -t "$SYS"/data/anr/* 2>/dev/null | head -1)
+    _new=$(ls -t "$SYS"/data/anr/* 2>/dev/null | head -n 1)
     [ -n "$_new" ] || return 0
     _sig=$(stat -c '%Y %s' "$_new" 2>/dev/null)
     [ -n "$_sig" ] || return 0
@@ -402,9 +412,9 @@ anr_watch() {
     [ -f "$_f" ] && [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -gt 524288 ] && mv -f "$_f" "$_f.1" 2>/dev/null || true
     {
         echo "=== $(date '+%F %T') ANR trace ${_new##*/} ($_sig)"
-        adb_sh 'logcat -b events -d -t 400' 2>/dev/null | tr -d '\r' | grep -a -E 'am_anr|am_kill|am_proc_died' | tail -24
+        adb_sh 'logcat -b events -d -t 400' 2>/dev/null | tr -d '\r' | grep -a -E 'am_anr|am_kill|am_proc_died' | tail -n 24
         echo "--- CPU usage block"
-        adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' | grep -a -A 60 'ANR in ' | tail -240
+        adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' | grep -a -A 60 'ANR in ' | tail -n 240
     } >> "$_f" 2>/dev/null
     t "anr: new trace ${_new##*/} captured"
 }
@@ -431,11 +441,11 @@ cpu_snapshot() {
     {
         echo "=== $(date '+%F %T') load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null) avail=$(awk '/^MemAvailable:/{printf "%d",$2/1024}' /proc/meminfo 2>/dev/null)M"
         awk -F'\t' 'NR==FNR { u[$1]=$4; s[$1]=$5; next }
-            { d=($4-u[$1])+($5-s[$1]); if (d > 0) printf "%s %s %s %.1f\n", $1, $2, $3, d/2 }' "$_cs1" "$_cs2"             | sort -k4 -nr | head -12 | while read -r _p _c _st _pc; do
+            { d=($4-u[$1])+($5-s[$1]); if (d > 0) printf "%s %s %s %.1f\n", $1, $2, $3, d/2 }' "$_cs1" "$_cs2"             | sort -k4 -nr | head -n 12 | while read -r _p _c _st _pc; do
                 printf "  cpu=%5s%% pid=%-6s state=%s %s\n" "$_pc" "$_p" "$_st" "$_c"
             done
         _d=0
-        for _p in $(awk -F'\t' '$3=="D" { print $1 }' "$_cs2" 2>/dev/null | head -12); do
+        for _p in $(awk -F'\t' '$3=="D" { print $1 }' "$_cs2" 2>/dev/null | head -n 12); do
             _c=$(awk -F'\t' -v p="$_p" '$1==p {print $2; exit}' "$_cs2" 2>/dev/null)
             printf "  D pid=%-6s %-20s wchan=%s\n" "$_p" "$_c" "$(cat /proc/$_p/wchan 2>/dev/null)"
             _d=$((_d + 1))
@@ -455,17 +465,17 @@ weread_events() { # $1 = old pid  $2 = new pid（空 = 没了）
         [ -r /sys/block/zram0/mm_stat ] && echo "zram $(cat /sys/block/zram0/mm_stat)"
         echo "--- events"
         adb_sh 'logcat -b events -d -t 600' 2>/dev/null | tr -d '\r' \
-            | grep -a -E 'am_kill|am_proc_died|am_anr|am_crash|am_low_memory|am_pss' | tail -40
+            | grep -a -E 'am_kill|am_proc_died|am_anr|am_crash|am_low_memory|am_pss' | tail -n 40
         echo "--- kernel"
-        dmesg 2>/dev/null | grep -i -E 'lowmemorykiller|oom|killed process|out of memory' | tail -20
+        dmesg 2>/dev/null | grep -i -E 'lowmemorykiller|oom|killed process|out of memory' | tail -n 20
         echo "--- crash buffer"
-        adb_sh 'logcat -d -b crash -t 300' 2>/dev/null | tr -d '\r' | tail -60
+        adb_sh 'logcat -d -b crash -t 300' 2>/dev/null | tr -d '\r' | tail -n 60
         echo "--- anr trace"
         anr_collect 2>/dev/null || true
-        _an=$(ls -t "$VD"/logs/anr-*.txt 2>/dev/null | head -1)
+        _an=$(ls -t "$VD"/logs/anr-*.txt 2>/dev/null | head -n 1)
         [ -n "$_an" ] && echo "latest=${_an##*/}"
         echo "--- anr logcat (CPU usage block)"
-        adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' | grep -a -A 60 'ANR in ' | tail -240
+        adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' | grep -a -A 60 'ANR in ' | tail -n 240
         echo
     } >> "$f" 2>/dev/null
 }
@@ -487,9 +497,9 @@ dump_android_crash() {  # $1 = 旧 pid，$2 = 新 pid
     [ -f "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -gt 524288 ] && mv -f "$f" "$f.1" 2>/dev/null || true
     {
         echo "=== $(date '+%F %T') system_server $1 -> $2 ==="
-        adb_sh 'logcat -d -b crash -t 400' 2>/dev/null | tr -d '\r' | tail -120
+        adb_sh 'logcat -d -b crash -t 400' 2>/dev/null | tr -d '\r' | tail -n 120
         adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' \
-            | grep -a -i -E 'watchdog killing|watchdog.*overdue|fatal exception|anr in |lowmemorykiller|lmkd.*kill|system_server.*crash' | tail -80
+            | grep -a -i -E 'watchdog killing|watchdog.*overdue|fatal exception|anr in |lowmemorykiller|lmkd.*kill|system_server.*crash' | tail -n 80
         echo
     } >> "$f" 2>/dev/null
 }
@@ -540,6 +550,7 @@ watchdog() {
             [ -f $W/booted ] && type compile_watch >/dev/null 2>&1 && compile_watch
             cur_st_bat=$(kobo_battery 2>/dev/null)
             kobo_is_charging && cur_st_chg=1 || cur_st_chg=0
+            kobo_status_led_sync
             cur_st_ip=$(kobo_wifi_ip 2>/dev/null)
             if [ "$cur_st_bat" != "$last_st_bat" ] || [ "$cur_st_chg" != "$last_st_chg" ] || [ "$cur_st_ip" != "$last_st_ip" ]; then
                 last_st_bat=$cur_st_bat; last_st_chg=$cur_st_chg; last_st_ip=$cur_st_ip
@@ -560,7 +571,7 @@ watchdog() {
             case "$_ioff" in ''|*[!0-9]*) _ioff=0 ;; esac
             [ "$_isz" -lt "$_ioff" ] && _ioff=0
             if [ "$_isz" -gt "$_ioff" ]; then
-                tail -c +$((_ioff + 1)) $W/input.log 2>/dev/null | grep -a -E 'edge swipe|back button|edge thirds|gconf:|top edge|bottom edge' | tail -6 | while IFS= read -r _il; do t "input: $_il"; done
+                tail -c +$((_ioff + 1)) $W/input.log 2>/dev/null | grep -a -E 'edge swipe|back button|edge thirds|gconf:|top edge|bottom edge' | tail -n 6 | while IFS= read -r _il; do t "input: $_il"; done
                 echo "$_isz" > $W/input.log.off
             fi
         fi
@@ -568,7 +579,7 @@ watchdog() {
             _now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
             _last=$(cat $W/perf.ts 2>/dev/null || echo 0)
             case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-            if [ $((_now - _last)) -ge 300 ]; then
+            if [ $((_now - _last)) -ge "${DIAG_PERF_SNAPSHOT_S:-3600}" ]; then
                 echo "$_now" > $W/perf.ts
                 perf_snapshot
             fi

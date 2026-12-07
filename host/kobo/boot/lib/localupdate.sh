@@ -53,7 +53,7 @@ lg() { echo "[$(date '+%F %T')] $*" >> "$LOG" 2>/dev/null || true; }
 say() { [ "$QUIET" = 1 ] || echo "$*"; lg "$*"; }
 
 cur_ver() {
-    head -1 "$VD/VERSION" 2>/dev/null | sed 's/-.*//' | tr -cd '0-9.'
+    head -n 1 "$VD/VERSION" 2>/dev/null | sed 's/-.*//' | tr -cd '0-9.'
 }
 
 ver_gt() { # returns 0 if $1 > $2
@@ -178,8 +178,8 @@ for cand in "$STAGE/.adds/$PKG_NAME"; do
 done
 [ -n "$SRC" ] || fail "升级包目录结构无效（缺少 .adds/$PKG_NAME）"
 [ -f "$SRC/manifest.json" ] || fail "升级包缺少 manifest.json"
-prod=$(sed -n 's/.*"product"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/manifest.json" | head -1)
-mdl=$(sed -n 's/.*"model"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/manifest.json" | head -1)
+prod=$(sed -n 's/.*"product"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/manifest.json" | head -n 1)
+mdl=$(sed -n 's/.*"model"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/manifest.json" | head -n 1)
 case "$prod" in
     veradroid-kobo-libra2|veradroid-kobo-libracolour) ;;
     *) fail "非 Kobo 专用安装包（product=${prod:-?}）" ;;

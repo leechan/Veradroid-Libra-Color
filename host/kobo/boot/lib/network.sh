@@ -155,7 +155,12 @@ wifi_resume_body() {
         t "wifi: interface missing after wake, WMT power on (no module reload)"
         type wifi_diag >/dev/null 2>&1 && wifi_diag "wake: no interface"
         type wifi_interface_recover >/dev/null 2>&1 && wifi_interface_recover
-        [ -d "/sys/class/net/$dev" ] || { t "wifi: still no interface"; return 1; }
+        if [ ! -d "/sys/class/net/$dev" ]; then
+            # 不要就此放弃：后台每分钟再做一次射频循环 + 自动连接
+            t "wifi: still no interface, retrying in background"
+            ( wifi_autorecover_loop ) </dev/null >>"$LOG" 2>&1 &
+            return 1
+        fi
         _radio_reset=1
     fi
     st=$(cat "/sys/class/net/$dev/operstate" 2>/dev/null)
@@ -194,9 +199,16 @@ wifi_resume_body() {
     # 半死的 MTK 固件直接 ifconfig up 会让 Android 的 netd 卡在 100% CPU，
     # 整个系统（微信读书/多看）跟着 ANR；先 off/on 一次能从源头避免。
     if [ "$_deep" = 1 ]; then
-        t "wifi: deep resume lost association, clean radio reset before reconnect"
-        type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
-        _radio_reset=1
+        # 休眠前已正式关 Wi-Fi、刚才 wifi_interface_recover 已经给芯片重新上过电：
+        # 不要再做一次射频循环（多花 5 秒以上，还会再断一次）。
+        if [ "$_radio_reset" = 1 ]; then
+            t "wifi: deep resume after clean power-off, chip already re-powered"
+            kobo_wifi_set 1
+        else
+            t "wifi: deep resume lost association, clean radio reset before reconnect"
+            type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
+            _radio_reset=1
+        fi
         # 射频循环后直接扫描并选一个可见的已保存网络；不要再先等
         # kobo_wifi_set 1 的关联/DHCP 超时（以前会多出 1-3 分钟）。
         if [ -z "$(kobo_wifi_ip)" ]; then
@@ -340,7 +352,7 @@ net_diag_android() {
         adb_sh 'getprop net.dns2' 2>&1
         adb_sh 'ip route' 2>&1
         adb_sh 'ip rule' 2>&1
-        adb_sh 'dumpsys connectivity' 2>&1 | head -60
+        adb_sh 'dumpsys connectivity' 2>&1 | head -n 60
         adb_sh 'ping -c 1 -W 2 223.5.5.5' 2>&1
         adb_sh 'ping -c 1 -W 2 www.baidu.com' 2>&1
         echo "=== android net diag end ==="

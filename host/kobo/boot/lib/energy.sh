@@ -6,7 +6,7 @@
 #    以后桌面可以据此画按天的耗电、分 Android 前台 / 冻结 / 屏保统计。超过 64 KB 截掉前一半。
 bat_level() {
     b=$(kobo_battery 2>/dev/null)
-    case "$b" in ''|*[!0-9]*) b=$(cat /sys/class/power_supply/*/capacity 2>/dev/null | head -1) ;; esac
+    case "$b" in ''|*[!0-9]*) b=$(cat /sys/class/power_supply/*/capacity 2>/dev/null | head -n 1) ;; esac
     echo "$b"
 }
 bat_charging() { kobo_is_charging; }

@@ -234,7 +234,7 @@ screensaver_show() {
                 return 0
             fi
             t "screensaver: fbink failed for $draw_img"
-            dflt=$(type saver_default_list >/dev/null 2>&1 && saver_default_list | head -1)
+            dflt=$(type saver_default_list >/dev/null 2>&1 && saver_default_list | head -n 1)
             if [ -n "$dflt" ] \
                && "$fb_img" -q -c -f -i "$dflt" -g w=-2,h=-2,halign=CENTER,valign=CENTER,dither >/dev/null 2>&1; then
                 t "screensaver: fallback bundled default"
@@ -312,7 +312,9 @@ kobo_deep_suspend() {
     _sleep_wifi_off=${SLEEP_WIFI_OFF:-0}
     # 只要 Wi-Fi 是开着的就用 freeze。不要等到“已有 IP”才 freeze：
     # 休眠前刚好掉线/正在重连时若走 mem，会再次把 MTK Wi-Fi 复位，醒来就不自动重连了。
-    [ "$(kobo_wifi_enabled 2>/dev/null)" = 1 ] && _wifi_keep=1
+    # 省电：默认（SLEEP_KEEP_WIFI=0）不为了保住 Wi-Fi 用 freeze，直接 mem 深睡；
+    # mem 前会经 /dev/wmtWifi 正式关 Wi-Fi，唤醒后 wifi_resume 重新上电重连。
+    [ "${SLEEP_KEEP_WIFI:-0}" = 1 ] && [ "$(kobo_wifi_enabled 2>/dev/null)" = 1 ] && _wifi_keep=1
     for _ss in ${SUSPEND_STATES:-mem}; do
         [ "$_wifi_keep" = 1 ] && [ "$_ss" = mem ] && continue
         grep -qw "$_ss" /sys/power/state 2>/dev/null && { suspend_state=$_ss; break; }
@@ -348,6 +350,9 @@ kobo_deep_suspend() {
     if [ "${_sleep_wifi_off}" = 1 ] && [ "$(kobo_wifi_enabled)" = 1 ]; then
         echo 1 > "$W/sleep.wifi"
         kobo_wifi_set 0
+        # MTK：和 Nickel 一样经 /dev/wmtWifi 正式断电。否则内核深睡时自己把 Wi-Fi 关掉，
+        # chrdev 仍以为“开着”，唤醒后写 1 被忽略，wlan0 回不来。
+        [ -e /dev/wmtWifi ] && type wifi_wmt_off >/dev/null 2>&1 && wifi_wmt_off
         t "sleep: wifi powered off for deep suspend (state=$suspend_state)"
     elif [ ! -f "$W/sleep.wifi" ]; then
         rm -f "$W/sleep.wifi"
@@ -428,6 +433,7 @@ kobo_deep_suspend() {
                 t "sleep: mem suspend did not take with Wi-Fi up, power it off and retry"
                 echo 1 > "$W/sleep.wifi"
                 kobo_wifi_set 0
+                [ -e /dev/wmtWifi ] && type wifi_wmt_off >/dev/null 2>&1 && wifi_wmt_off
                 sync
                 sleep 1
                 date +%s > "$W/wifi.deep_resume" 2>/dev/null || true
@@ -524,8 +530,30 @@ kobo_deep_suspend() {
     return $rc
 }
 
+sleep_net_bytes() {
+    _nd=${WIFI_IF:-wlan0}
+    echo $(( $(cat "/sys/class/net/$_nd/statistics/rx_bytes" 2>/dev/null || echo 0) + $(cat "/sys/class/net/$_nd/statistics/tx_bytes" 2>/dev/null || echo 0) ))
+}
+
 sleep_transfer_busy() {
-    [ -f "$W/fwd.id" ] || alive "$W/installing" || [ -f "$W/compile.lock" ] || alive "$W/compile.guard"
+    alive "$W/installing" || [ -f "$W/compile.lock" ] || alive "$W/compile.guard" && return 0
+    [ -f "$W/fwd.id" ] || return 1
+    # 传书页打开过就会留下 fwd.id，只有桌面发 fwdoff 才删。直接离开页面/按电源键时它会一直留着，
+    # 以前因此整夜不深睡、Android 满频跑（实测 00:01 -> 09:29 没睡）。
+    # 现在只有 Wi-Fi 真的在传数据（15 秒内 > 64 KB，或最近 60 秒内传过）才算“正在传书”。
+    _nb=$(sleep_net_bytes); _nt=$(date +%s)
+    _pb=; _pt=
+    [ -f "$W/sleep.netmark" ] && read -r _pb _pt < "$W/sleep.netmark"
+    echo "$_nb $_nt" > "$W/sleep.netmark" 2>/dev/null
+    case "$_pb$_pt" in ''|*[!0-9]*) return 0 ;; esac          # 第一次采样：先当作忙，下一轮再看
+    [ $((_nt - _pt)) -gt 60 ] && return 0                      # 采样太旧，不可比：下一轮再看
+    if [ $((_nb - _pb)) -gt 65536 ]; then
+        touch "$W/sleep.netactive" 2>/dev/null
+        return 0
+    fi
+    _la=$(stat -c %Y "$W/sleep.netactive" 2>/dev/null || echo 0)
+    [ $((_nt - _la)) -lt 60 ] && return 0
+    return 1
 }
 
 kobo_enter_sleep() {
@@ -652,6 +680,14 @@ sleep_watch() {
         # While sleeping in screensaver fallback (e.g. unplugged after charging sleep or transient suspend failure),
         # automatically upgrade to true mem deep suspend once not charging.
         if [ -f "$W/sleeping" ]; then
+            # 休眠时因为传书/安装让 Android 继续跑：每 15 秒复查，做完了就冻结 Android 进深睡，
+            # 不再整夜开着。
+            if [ -f "$W/saver_nofreeze" ] && ! sleep_transfer_busy; then
+                t "sleep: transfer/install finished, freezing android for deep sleep"
+                rm -f "$W/saver_nofreeze"
+                android_freeze && touch "$W/saver_frozen"
+                type wifi_ps_restore >/dev/null 2>&1 && wifi_ps_restore
+            fi
             now=$(date +%s)
             if ! kobo_is_charging && [ ! -f "$W/saver_nofreeze" ] && [ "$now" -ge "${SUSPEND_BACKOFF_UNTIL:-0}" ]; then
                 kobo_deep_suspend
@@ -680,9 +716,9 @@ sleep_watch() {
             last=$now
         fi
         if [ "$last" -gt 0 ] && [ $((now - last)) -ge "$to" ]; then
+            # 正在传书/安装：先不睡，但不重置空闲计时，15 秒后再查；做完就立即按超时休眠
+            #（以前每次都把计时清零，残留的传书标记会让自动休眠永远不触发）。
             if sleep_transfer_busy; then
-                touch "$W/lastinput" "$X/lasttouch" 2>/dev/null || true
-    chmod 644 "$X/lasttouch" 2>/dev/null || true
                 continue
             fi
             t "sleep: idle ${to}s reached (charging=$(kobo_is_charging && echo 1 || echo 0))"

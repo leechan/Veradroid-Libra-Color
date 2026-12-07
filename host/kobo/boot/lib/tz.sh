@@ -107,11 +107,12 @@ tz_known() { [ -f "$TZDATA" ] || return 0; grep -q "$1" "$TZDATA" 2>/dev/null; }
 # （索引、数据、zone.tab），索引每项 52 字节：名字 40 + 偏移 4 + 长度 4 + 原始偏移 4。只看每个时区数据的最后 64 字节。
 tz_search_android() { # rule
     [ -f "$TZDATA" ] || return 1
-    hex=$(dd if="$TZDATA" bs=1 skip=12 count=12 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    hex=$(dd if="$TZDATA" bs=1 skip=12 count=12 2>/dev/null | hexdump -v -e '1/1 "%02x"')
+    [ "${#hex}" -eq 24 ] || return 1
     io=$((0x${hex%????????????????})); rest=${hex#????????}; dofs=$((0x${rest%????????})); n=$(( (dofs - io) / 52 ))
     [ $n -gt 0 ] && [ $n -lt 1000 ] || return 1
     want=$1
-    dd if="$TZDATA" bs=4 skip=$((io / 4)) count=$((n * 13)) 2>/dev/null | od -An -v -tx1 -w52 | while read -r l; do
+    dd if="$TZDATA" bs=4 skip=$((io / 4)) count=$((n * 13)) 2>/dev/null | hexdump -v -e '52/1 "%02x " "\n"' | while read -r l; do
         set -- $l
         [ $# -ge 48 ] || continue
         off=$(eval "echo \$((0x\${41}\${42}\${43}\${44}))"); len=$(eval "echo \$((0x\${45}\${46}\${47}\${48}))")
@@ -128,7 +129,7 @@ tz_search_android() { # rule
 # 真机（PW6 5.19.5）上 tzVar 里是时区名本身（KINDLE_TZ=Asia/Tokyo），时区文件是没有 POSIX 规则的 TZif v1：
 # 有地区名就直接用（模拟器上这里只有 GMT 偏移，那时继续走下面的规则 / 偏移）。
 tz_kindle_name() {
-    n=$(sed -n 's/^KINDLE_TZ=\([A-Za-z_]*\/[A-Za-z_/+-]*\)$/\1/p' /var/local/system/tzVar 2>/dev/null | head -1)
+    n=$(sed -n 's/^KINDLE_TZ=\([A-Za-z_]*\/[A-Za-z_/+-]*\)$/\1/p' /var/local/system/tzVar 2>/dev/null | head -n 1)
     [ -n "$n" ] && tz_known "$n" && echo "$n"
 }
 tz_android_name() {

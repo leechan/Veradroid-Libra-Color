@@ -48,8 +48,8 @@ vp_fb_find() {
     for f in "$@" "${VD:-/mnt/onboard/.adds/${PKG_NAME:-Veradroid-Libra2}}/bin/fbink" /mnt/onboard/.adds/koreader/fbink /usr/bin/fbink /usr/local/bin/fbink; do
         [ -n "$f" ] && [ -x "$f" ] || continue
         e=$("$f" -e 2>/dev/null) || continue
-        w=$(printf '%s' "$e" | tr ';' '\n' | sed -n 's/^viewWidth=//p' | head -1)
-        h=$(printf '%s' "$e" | tr ';' '\n' | sed -n 's/^viewHeight=//p' | head -1)
+        w=$(printf '%s' "$e" | tr ';' '\n' | sed -n 's/^viewWidth=//p' | head -n 1)
+        h=$(printf '%s' "$e" | tr ';' '\n' | sed -n 's/^viewHeight=//p' | head -n 1)
         [ "${w:-0}" -gt 300 ] 2>/dev/null && [ "${h:-0}" -gt 300 ] 2>/dev/null || continue
         VP_FB=$f; VP_W=$w; VP_H=$h
         return 0
@@ -172,10 +172,10 @@ vp_eips_all() {
     vp_eips 4 "[$i/$n] $(vp_caps "$VP_CUR")"
     [ "$VP_PCT" -ge 0 ] 2>/dev/null && vp_eips 5 "$(vp_ebar $VP_PCT)" || vp_eips 5 ""
     vp_eips 6 "$(vp_ascii "$VP_L1")"
-    if [ -n "${VP_EN2:-}" ]; then vp_eips 7 "$VP_EN2"; else vp_eips 7 "$(vp_ascii "$VP_L2" | head -c 46)"; fi
+    if [ -n "${VP_EN2:-}" ]; then vp_eips 7 "$VP_EN2"; else vp_eips 7 "$(vp_ascii "$VP_L2" | cut -b 1-46)"; fi
     VP_LASTDRAW=$(vp_now)
 }
-vp_ascii() { printf '%s' "$1" | head -1 | sed 's/剩余/left/g; s/已用/elapsed/g; s/·/|/g; s/速度/speed/g; s/正常/ok/g; s/很慢/slow/g; s/一般要/usually/g; s/左右//g' | tr -cd ' -~' | sed 's/  */ /g'; }
+vp_ascii() { printf '%s' "$1" | head -n 1 | sed 's/剩余/left/g; s/已用/elapsed/g; s/·/|/g; s/速度/speed/g; s/正常/ok/g; s/很慢/slow/g; s/一般要/usually/g; s/左右//g' | tr -cd ' -~' | sed 's/  */ /g'; }
 vp_en_err() {
     case "$1" in
         11) echo "No Wi-Fi. Connect in Kobo settings, then tap install again." ;;

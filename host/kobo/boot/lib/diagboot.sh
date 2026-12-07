@@ -12,7 +12,7 @@ diagboot() {
         echo "data dirs:"
         ls -ld "$SYS/data" "$SYS/data/system" "$SYS/data/data" "$SYS/data/media" 2>&1
         echo "settings files:"
-        ls -la "$SYS/data/system" 2>&1 | head -30
+        ls -la "$SYS/data/system" 2>&1 | head -n 30
     } >> "$LOG" 2>&1
 
     # Sample at 8, 20, 40 and 70 seconds. One bounded logcat per sample; no dumpsys loop.
@@ -24,7 +24,7 @@ diagboot() {
             echo
             echo "== sample $(date +%H:%M:%S) pid=$P =="
             vd_timeout 6 $(vd_in) /system/bin/sh -c \
-              'export PATH=/system/bin:/system/xbin ANDROID_ROOT=/system ANDROID_DATA=/data; getprop sys.boot_completed; logcat -b all -d -t 220 2>/dev/null' 2>&1 | tail -45
+              'export PATH=/system/bin:/system/xbin ANDROID_ROOT=/system ANDROID_DATA=/data; getprop sys.boot_completed; logcat -b all -d -t 220 2>/dev/null' 2>&1 | tail -n 45
         } >> "$LOG" 2>&1
         [ -f "$W/boot.done" ] && break
     done

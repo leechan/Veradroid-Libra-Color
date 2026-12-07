@@ -76,7 +76,7 @@ if [ -d "$VD/seed/user0" ] && [ ! -f "$MP/data/system/users/0/settings_global.xm
     cp -a "$VD/seed/user0"/* "$MP/data/system/users/0/"
     # Generate a unique random 16-hex android_id per device instead of reusing a static seed ID
     if [ -f "$MP/data/system/users/0/settings_secure.xml" ] && [ -r /dev/urandom ]; then
-        new_aid=$(dd if=/dev/urandom bs=8 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \n' | cut -c1-16)
+        new_aid=$(dd if=/dev/urandom bs=8 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')
         if [ "${#new_aid}" = 16 ]; then
             sed -i "s/\(name=\"android_id\" value=\"\)[0-9a-fA-F]*\"/\1${new_aid}\"/" \
                 "$MP/data/system/users/0/settings_secure.xml" 2>/dev/null || true
@@ -115,5 +115,5 @@ if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$ROOTFS_TAR" | awk '{print $1}' > "$MP/rootfs.sha256" 2>/dev/null || true
 fi
 INIT_OK=1
-echo "[init-sysimg] done! $(df -h "$MP" | tail -1)"
+echo "[init-sysimg] done! $(df -h "$MP" | tail -n 1)"
 sync

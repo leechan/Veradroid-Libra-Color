@@ -56,7 +56,7 @@ kobo_save_nickel_env() {
     grep -q '^export LD_LIBRARY_PATH=' "$envf" || echo "export LD_LIBRARY_PATH='/usr/local/Kobo'" >> "$envf"
     grep -q '^export NICKEL_HOME=' "$envf" || echo "export NICKEL_HOME='/mnt/onboard/.kobo'" >> "$envf"
     grep -q '^export PLATFORM=' "$envf" || {
-        pl=$(tr '\000' '\n' < "/proc/$(pidof -s udevd 2>/dev/null)/environ" 2>/dev/null | sed -n 's/^PLATFORM=//p' | head -1)
+        pl=$(tr '\000' '\n' < "/proc/$(pidof -s udevd 2>/dev/null)/environ" 2>/dev/null | sed -n 's/^PLATFORM=//p' | head -n 1)
         [ -n "$pl" ] && printf "export PLATFORM='%s'\n" "$pl" >> "$envf"
     }
     grep -q '^export PRODUCT=' "$envf" || {
@@ -156,6 +156,7 @@ framework_stop() {
 
 framework_start() {
     framework_paused || { t "kobo ui not paused"; return 0; }
+    kobo_status_led_restore
     ui=$(cat "$FWD/ui" 2>/dev/null)
     pids=$(cat "$FWD/pids" 2>/dev/null)
 
@@ -196,8 +197,17 @@ framework_start() {
             export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-/usr/local/Kobo}"
             export QT_GSTREAMER_PLAYBIN_AUDIOSINK="${QT_GSTREAMER_PLAYBIN_AUDIOSINK:-alsasink}"
             export QT_GSTREAMER_PLAYBIN_AUDIOSINK_DEVICE_PARAMETER="${QT_GSTREAMER_PLAYBIN_AUDIOSINK_DEVICE_PARAMETER:-bluealsa:DEV=00:00:00:00:00:00}"
+            set -- -platform kobo -skipFontLoad
+            case "$(kobo_firmware)" in
+                6.*)
+                    if [ -r /usr/libexec/platform/nickel-env.sh ]; then
+                        . /usr/libexec/platform/nickel-env.sh
+                        set -- -platform kobo
+                    fi
+                    ;;
+            esac
             setsid /usr/local/Kobo/hindenburg </dev/null >/dev/null 2>&1 &
-            setsid env LIBC_FATAL_STDERR_=1 /usr/local/Kobo/nickel -platform kobo -skipFontLoad </dev/null >/dev/null 2>&1 &
+            setsid env LIBC_FATAL_STDERR_=1 /usr/local/Kobo/nickel "$@" </dev/null >/dev/null 2>&1 &
             [ "${PLATFORM:-}" != "freescale" ] && udevadm trigger </dev/null >/dev/null 2>&1 &
         )
         t "fw: restarted nickel"

@@ -18,7 +18,7 @@ wa_request() {
         t "wa: request $n rejected"
         return 1
     fi
-    req=$(head -c 9000 "$f" 2>/dev/null)
+    req=$(dd if="$f" bs=9000 count=1 2>/dev/null)
     rm -f "$f"
     l1=$(printf '%s\n' "$req" | sed -n 1p | tr -cd 'A-Za-z0-9 ._-' | cut -c1-160)
     l2=$(printf '%s\n' "$req" | sed -n 2p | tr -d '\r')
@@ -29,9 +29,19 @@ wa_request() {
     ( exec 3>&- 3<&- 2>&1; wa_do "$n" "$u" "$verb" "$arg" "$l2" ) </dev/null &
 }
 
+wa_response_prefix() {
+    if head -c 0 </dev/null >/dev/null 2>&1; then
+        head -c 4194304
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read(4194304))'
+    else
+        dd bs=1 count=4194304 2>/dev/null
+    fi
+}
+
 wa_put() {
     o=$WA_OUT/$1
-    head -c 4194304 > "$o.tmp" && chown "$2" "$o.tmp" && chmod 400 "$o.tmp" && mv -f "$o.tmp" "$o.out" || rm -f "$o.tmp"
+    wa_response_prefix > "$o.tmp" && chown "$2" "$o.tmp" && chmod 400 "$o.tmp" && mv -f "$o.tmp" "$o.out" || rm -f "$o.tmp"
 }
 
 wa_do() {
@@ -58,8 +68,8 @@ wa_do() {
 wa_clean() { tr -cd 'A-Za-z0-9 ._:/()+,=@#%-' | cut -c1-"${1:-120}"; }
 wa_df() {
     [ -e "$2" ] || return 0
-    l=$(df -kP "$2" 2>/dev/null | tail -1)
-    [ -n "$l" ] || l=$(df -k "$2" 2>/dev/null | tail -1)
+    l=$(df -kP "$2" 2>/dev/null | tail -n 1)
+    [ -n "$l" ] || l=$(df -k "$2" 2>/dev/null | tail -n 1)
     set -- "$1" $l
     [ $# -ge 5 ] && echo "df.$1=$3 $4 $5"
 }
@@ -208,7 +218,7 @@ wa_fontdel() {
 }
 
 wa_libput() {
-    id=$1; lu=$2; name=$(printf '%s' "$3" | tr -d '\000-\037\177' | head -c 200)
+    id=$1; lu=$2; name=$(printf '%s' "$3" | tr -d '\000-\037\177' | LC_ALL=C cut -b 1-200)
     case "$id" in ''|*[!0-9a-f]*) echo "error=badid"; return 0 ;; esac
     src=$SYS/data/data/$WA_PKG/files/libput/$id.part
     if [ ! -f "$src" ] || [ -L "$src" ] || [ "$(stat -c %u "$src" 2>/dev/null)" != "$lu" ]; then

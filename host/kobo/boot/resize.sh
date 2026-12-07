@@ -95,7 +95,7 @@ if [ $OP = grow ]; then
     st_state grow "$FROM" "$TO" resize
     if ! "$RES" "$SYSTEM_IMG"; then st_fsck; finish failed resize2fs; fi
 else
-    pm=$("$RES" -P "$SYSTEM_IMG" 2>/dev/null | sed -n 's/.*: *\([0-9][0-9]*\) *$/\1/p' | tail -1)
+    pm=$("$RES" -P "$SYSTEM_IMG" 2>/dev/null | sed -n 's/.*: *\([0-9][0-9]*\) *$/\1/p' | tail -n 1)
     l=$(st_sb 24)
     if st_num "$pm"; then
         pmb=$(awk -v b="$pm" -v l="${l:-2}" 'BEGIN { printf "%d", b * (2 ^ l) / 1024 + 1 }')

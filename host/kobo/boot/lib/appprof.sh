@@ -210,7 +210,7 @@ appprof_density_want() {
     [ "$ad_n" -ge 100 ] && [ "$ad_n" -le 640 ] 2>/dev/null || return 0
     # 和系统原本的密度一样：不用强制
     ad_i=$(cat $W/density.initial 2>/dev/null)
-    if [ -z "$ad_i" ]; then ad_i=$(appprof_wm 10 i32 0 | appprof_parcel_words | head -1); case "$ad_i" in ''|*[!0-9]*) ad_i= ;; *) echo "$ad_i" > $W/density.initial ;; esac; fi
+    if [ -z "$ad_i" ]; then ad_i=$(appprof_wm 10 i32 0 | appprof_parcel_words | head -n 1); case "$ad_i" in ''|*[!0-9]*) ad_i= ;; *) echo "$ad_i" > $W/density.initial ;; esac; fi
     [ "$ad_n" = "$ad_i" ] && return 0
     echo "$ad_n"
 }

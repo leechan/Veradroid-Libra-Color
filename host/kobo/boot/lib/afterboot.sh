@@ -70,7 +70,7 @@ home_aot() {
         # 和应用的预编译一样：dex2oat 调成 nice 19 + IO 空闲、内存危险时停掉（compile.sh）
         type compile_babysit >/dev/null 2>&1 && compile_babysit $ac   # 不带包名：桌面本来就在前台，带了会被当成“到了前台”停掉
         wait $ac; kill "$_aotmon" 2>/dev/null; rm -f $W/aot.pid
-        r=$(tr -d '\r' < $W/aot.out | tail -1)
+        r=$(tr -d '\r' < $W/aot.out | tail -n 1)
         t "aot: ${ap#*:} ${f:-?} -> speed: $r ($(awk -v a=$a0 -v b=$(cut -d' ' -f1 /proc/uptime) 'BEGIN{printf "%.0f", b-a}') s)"
     done
 }
@@ -93,7 +93,7 @@ apk_size() { wc -c < "$1" 2>/dev/null | tr -d ' '; }
 apk_precheck() {
     sz=$(apk_size "$1")
     [ "${sz:-0}" -ge 1024 ] 2>/dev/null || { echo "文件是空的或太小（${sz:-0} 字节），多半是下载或拷贝没有完成。请重新下载后再放进来。"; return 0; }
-    case "$(dd if="$1" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')" in
+    case "$(dd if="$1" bs=4 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')" in
         504b0304) return 1 ;;
     esac
     echo "这不是 APK 安装包（文件开头不是 ZIP 格式，可能是网页、压缩包或别的文件改了名字）。请从应用官网重新下载 .apk 文件。"
@@ -115,7 +115,7 @@ apk_fail_reason() { # $1 = pm 输出  $2 = apk（可选，用来进一步判断�
     *INSTALL_PARSE_FAILED_*|*INSTALL_FAILED_INVALID_URI*)
         # 没下载完的 ZIP（结尾的中央目录没了，PackageManager 报 "zipro: Invalid file"）和拆分包（ZIP 里只有几个 .apk）分开说
         if [ -n "$2" ] && [ -f "$2" ]; then
-            if ! tail -c 65558 "$2" 2>/dev/null | od -An -tx1 -v | tr -d ' \n' | grep -q 504b0506; then
+            if ! tail -c 65558 "$2" 2>/dev/null | hexdump -v -e '1/1 "%02x"' | grep -q 504b0506; then
                 echo "安装包不完整（文件结尾缺了一截，多半是下载或拷贝中断了）。请重新下载后再放进来。"; return 0
             fi
             if command -v unzip >/dev/null 2>&1; then
@@ -126,13 +126,13 @@ apk_fail_reason() { # $1 = pm 输出  $2 = apk（可选，用来进一步判断�
             fi
         fi
         echo "安装包已损坏或格式不对，Android 7.1 读不了它的清单文件。请重新下载，或换一个旧一点的版本。" ;;
-    *) echo "安装失败：$(printf '%s' "$1" | sed -n 's/.*Failure \[\([A-Z_]*\).*/\1/p' | head -1)。" ;;
+    *) echo "安装失败：$(printf '%s' "$1" | sed -n 's/.*Failure \[\([A-Z_]*\).*/\1/p' | head -n 1)。" ;;
     esac
 }
 # 重试计数（只在“没有拿到结论”时累加）：放在系统目录里，不在用户看得见的 apps 文件夹里
 apk_tries_key() { printf '%s:%s' "$(basename "$1")" "$(apk_size "$1")" | tr -c 'A-Za-z0-9._:\n-' '_'; }
 apk_tries_inc() {
-    k=$(apk_tries_key "$1"); n=$(awk -v k="$k" '$1 == k { print $2 }' $SYS/apk-tries 2>/dev/null | tail -1)
+    k=$(apk_tries_key "$1"); n=$(awk -v k="$k" '$1 == k { print $2 }' $SYS/apk-tries 2>/dev/null | tail -n 1)
     n=$(( ${n:-0} + 1 ))
     { grep -v "^$k " $SYS/apk-tries 2>/dev/null; echo "$k $n"; } > $SYS/apk-tries.tmp && mv -f $SYS/apk-tries.tmp $SYS/apk-tries
     echo $n
@@ -213,6 +213,18 @@ after_boot() {
         sleep $w
     done
     t "after_boot: boot completed"
+    # A local request is consumed once Android confirms the package is gone.
+    local rednote_request="$VD/state/remove-rednote.request" rednote_packages
+    if [ -f "$rednote_request" ]; then
+        adb_sh 'cmd package uninstall --user 0 com.xingin.xhs' >>"$LOG" 2>&1 || true
+        if rednote_packages=$(adb_sh 'cmd package list packages --user 0 com.xingin.xhs' 2>>"$LOG") &&
+           ! printf '%s\n' "$rednote_packages" | tr -d '\r' | grep -Fxq 'package:com.xingin.xhs'; then
+            rm -f "$rednote_request"
+            t "RedNote: removal verified for Android user 0"
+        else
+            t "RedNote: removal pending; package still present or query failed"
+        fi
+    fi
     rm -f $SYS/sysfont.try       # 带着系统字体开机完成了（container.sh 的 sysfont_prepare）
     boot_data_check
     cut -d. -f1 /proc/uptime > $W/booted     # compile.sh：开机完成一分钟后才开始后台预编译（看门狗）

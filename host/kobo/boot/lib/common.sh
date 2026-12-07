@@ -109,7 +109,7 @@ storage_umount() {
     awk -v d="$SYS" 'index($2, d "/") == 1 {print length($2), $2}' /proc/mounts | sort -rn | while read _ m; do
         umount -l "$m" 2>/dev/null || true
     done
-    dev=$(awk -v m="$SYS" '$2==m {print $1}' /proc/mounts | tail -1)
+    dev=$(awk -v m="$SYS" '$2==m {print $1}' /proc/mounts | tail -n 1)
     [ -n "$dev" ] || {
         for l in $(img_loops); do losetup -d "$(loop_dev $l)" 2>/dev/null || true; done
         return 0

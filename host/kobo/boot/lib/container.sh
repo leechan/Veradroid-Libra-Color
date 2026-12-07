@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Container lifecycle for VeraDroid on Kobo:
-#   - Private mount namespace via `busybox unshare -m` + `pivot_init` into $R
+#   - Private mount namespace via `unshare -m` + `pivot_init` into $R
 #   - Shared host network (HOSTNS=1 / androidboot.vdhostnet=1)
-#   - Out-of-tree /dev/binder bound into container /dev/binder
+#   - Host Binder device bound into container /dev/binder
 
 input_find() { # $1 = regex matching N: Name=...
     awk -v pat="$1" '/^N: Name=/ { m = ($0 ~ pat) }
@@ -150,7 +150,7 @@ sysfont_host() {
 sysfont_ok() {
     [ -f "$1" ] && [ -r "$1" ] || return 1
     [ "$(wc -c < "$1" 2>/dev/null || echo 0)" -ge 16384 ] || return 1
-    case "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" in 00010000|4f54544f|74727565|74746366) return 0 ;; esac
+    case "$(dd if="$1" bs=4 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')" in 00010000|4f54544f|74727565|74746366) return 0 ;; esac
     return 1
 }
 sysfont_prepare() {
@@ -192,8 +192,19 @@ sysfont_mount() {
 ALARMFIX_LIB=system/lib/libandroid_servers.so
 ALARMFIX_TAB=154856; ALARMFIX_TAB_OLD=080000000000000009000000070000000100000000000000; ALARMFIX_TAB_NEW=000000000000000007000000070000000100000000000000
 ALARMFIX_EPW=52736;  ALARMFIX_EPW_OLD=c2f20005; ALARMFIX_EPW_NEW=aff30080
-alarmfix_hex() { dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null | od -An -v -tx1 | tr -d ' \n'; }
-alarmfix_put() { printf "$(printf '%s' "$3" | sed 's/../\\x&/g')" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null; }
+alarmfix_hex() { dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null | hexdump -v -e '1/1 "%02x"'; }
+alarmfix_put() {
+    local bytes
+    bytes=$(awk -v hex="$3" 'BEGIN {
+        digits = "0123456789abcdef"
+        for (i = 1; i < length(hex); i += 2) {
+            hi = index(digits, substr(hex, i, 1)) - 1
+            lo = index(digits, substr(hex, i + 1, 1)) - 1
+            printf "\\0%03o", hi * 16 + lo
+        }
+    }')
+    printf '%b' "$bytes" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
 alarmfix_prepare() {
     rm -rf "$W/alarmfix"
     [ "${ALARM_FIX:-1}" = 0 ] && return 0
@@ -351,7 +362,7 @@ container_start() {
                      "$SYS"/data/data/com.tencent.weread.eink/databases/[0-9]*/WRReader; do
             [ -f "$wr_db" ] || continue
             # SQLite header byte 18: 1 = legacy journal, 2 = WAL
-            wr_jm=$(dd if="$wr_db" bs=1 skip=18 count=1 2>/dev/null | od -An -tu1 | tr -d ' \n')
+            wr_jm=$(dd if="$wr_db" bs=1 skip=18 count=1 2>/dev/null | hexdump -v -e '1/1 "%u"')
             if [ "$wr_jm" = 2 ]; then
                 # Periodic offline WAL checkpoint(TRUNCATE) + PRAGMA optimize when -wal >= 2MB or >= 7 days
                 wr_name=$(basename "$wr_db")
@@ -433,7 +444,13 @@ io.write(m)
         echo 0 > "$W/uiderr.lines"
     fi
     freezer_setup
-    setsid busybox unshare -m sh "$VD/boot/veradroid.sh" --in-chroot "$KFB_TOUCH" "$KFB_KEYS_VIRT" "$KFB_KEYS" </dev/null >>"$LOG" 2>&1 &
+    set -- -m sh "$VD/boot/veradroid.sh" --in-chroot "$KFB_TOUCH" "$KFB_KEYS_VIRT" "$KFB_KEYS"
+    if [ -x /usr/bin/unshare ]; then
+        set -- /usr/bin/unshare "$@"
+    else
+        set -- busybox unshare "$@"
+    fi
+    setsid "$@" </dev/null >>"$LOG" 2>&1 &
     P=$!
     echo "$P" > "$W/pid"
     echo chroot > "$W/mode"
@@ -442,7 +459,6 @@ io.write(m)
 }
 
 binder_repair() {
-    [ -c /dev/binder ] && chmod 666 /dev/binder 2>/dev/null
     return 0
 }
 
@@ -459,14 +475,15 @@ run_in_ns() {
         [ -e "/dev/$n" ] && touch "$R/dev/$n" && mount --bind "/dev/$n" "$R/dev/$n"
     done
 
-    # Bind Kobo's out-of-tree /dev/binder and /dev/kobo_madvise into container /dev
-    if [ -c /dev/binder ]; then
-        chmod 666 /dev/binder 2>/dev/null || true
+    # Keep Kobo's stock Binder node separate from Android's protocol-7 Binder.
+    local binder_path
+    binder_path=$(kmod_binder_path)
+    if [ -c "$binder_path" ]; then
         touch "$R/dev/binder"
-        mount --bind /dev/binder "$R/dev/binder" || { echo "veradroid: failed to bind /dev/binder" >&2; exit 1; }
+        mount --bind "$binder_path" "$R/dev/binder" || { echo "veradroid: failed to bind $binder_path" >&2; exit 1; }
         chmod 666 "$R/dev/binder" 2>/dev/null || true
     else
-        echo "veradroid: /dev/binder missing (binder module not loaded)" >&2
+        echo "veradroid: $binder_path missing (binder module not loaded)" >&2
         exit 1
     fi
     if [ -c /dev/kobo_madvise ]; then
@@ -563,14 +580,21 @@ run_in_ns() {
         mount --bind "$VD/bin/kobo-sdcard" "$R/system/bin/sdcard" 2>/dev/null || true
     fi
 
-    # hostnet: MTK 唤醒后 netd 的 interface/netlink 循环会让整个系统卡死。
-    # 可选补丁二进制：只改了 getifaddrs 风格的返回 0 时不再重试，bind 到 /system/bin/netd。
-    # 没有这个文件时行为完全不变；出问题删掉文件重启即可回滚。
-    if [ -f "$VD/bin/netd-patched" ] && [ -f "$R/system/bin/netd" ]; then
-        if mount --bind "$VD/bin/netd-patched" "$R/system/bin/netd" 2>/dev/null; then
-            t "netd: patched hostnet loop binary mounted"
+    # Veradroid 1.1.1 fixes the MTK post-wake netd receive loop. Only overlay
+    # the binary when both it and the installed Android image match this build.
+    if [ "${MODEL_ID:-}" = libracolour ] && [ -x "$VD/bin/netd-patched" ] && [ -f "$R/system/bin/netd" ]; then
+        local netd_stock netd_patch
+        netd_stock=$(sha256sum "$R/system/bin/netd" 2>/dev/null)
+        netd_patch=$(sha256sum "$VD/bin/netd-patched" 2>/dev/null)
+        if [ "${netd_stock%% *}" = 201fc28a1f12a39afbfbf4107e9700779778d7fa8e402409c992ea13860157b6 ] &&
+           [ "${netd_patch%% *}" = ce59f2070a9d43c33451360be23c7ab2de515fbaa86004144795de0e8575d1e0 ]; then
+            if mount --bind "$VD/bin/netd-patched" "$R/system/bin/netd" 2>/dev/null; then
+                t "netd: patched hostnet loop binary mounted"
+            else
+                t "netd: patched binary mount failed; using stock netd"
+            fi
         else
-            t "netd: patched binary mount failed"
+            t "netd: binary hash mismatch; using stock netd"
         fi
     fi
 

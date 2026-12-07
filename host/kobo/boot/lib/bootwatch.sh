@@ -41,8 +41,8 @@ boot_watch() {
         # tail / sed 在宿主这边做：kindle32 系统镜像的 toybox 没有可用的 tail（PW3 实测 `tail -1` 原样输出全部行），
         # 结果 ev 永远是第一条事件（preload_start），进度卡在 28–34%
         out=$($(vd_in) /system/bin/sh -c 'export PATH=/system/bin; logcat -b events -d 2>/dev/null | grep boot_progress; echo "BC=$(getprop sys.boot_completed)"' 2>/dev/null)
-        done_flag=$(echo "$out" | sed -n 's/^BC=//p' | tail -1)
-        ev=$(echo "$out" | grep boot_progress | tail -1 | sed "s/.* I \(boot_progress[a-z_]*\).*/\1/")
+        done_flag=$(echo "$out" | sed -n 's/^BC=//p' | tail -n 1)
+        ev=$(echo "$out" | grep boot_progress | tail -n 1 | sed "s/.* I \(boot_progress[a-z_]*\).*/\1/")
         case "$ev" in boot_progress*) ;; *) ev= ;; esac
         if [ "$done_flag" = 1 ]; then splash_update 100 "启动完成"; rm -f $W/boot.retry; break; fi
         # 桌面已经亮了（enable_screen），sys.boot_completed 却一直没有（没有 SELinux 的 3.0 内核 + 没打 property_service

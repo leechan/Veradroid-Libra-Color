@@ -10,9 +10,16 @@ bt_grab() { :; }
 bt_stop() { :; }
 
 input_sysname() {
-    for d in /sys/class/input/input*; do
-        [ "$(cat "$d/name" 2>/dev/null)" = "$1" ] && { ls "$d" | grep '^event' | head -1; return; }
+    local device event
+    for device in /sys/class/input/input*; do
+        [ "$(cat "$device/name" 2>/dev/null)" = "$1" ] || continue
+        for event in "$device"/event*; do
+            [ -e "$event" ] || continue
+            printf '%s\n' "${event##*/}"
+            return 0
+        done
     done
+    return 1
 }
 
 input_start() { input_touch_start || return 1; bt_start; return 0; }
@@ -84,7 +91,7 @@ input_touch_start() {
     fi
 
     KFB_TOUCH=/dev/input/$vt
-    KFB_KEYS_VIRT=/dev/input/$vk
+    KFB_KEYS_VIRT=${vk:+/dev/input/$vk}
     for n in $vt $vk; do
         [ -e "/dev/input/$n" ] && continue
         dev=$(cat "/sys/class/input/$n/dev" 2>/dev/null)

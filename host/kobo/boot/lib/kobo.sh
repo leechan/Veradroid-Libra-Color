@@ -2,14 +2,28 @@
 # Kobo hardware abstraction layer (HAL) for Libra 2 (N418) and Libra Colour (N428).
 # Replaces Kindle lipc/powerd/wifid calls with direct Kobo sysfs / wpa_cli / busybox helpers.
 
-# Kobo's /bin/busybox compiles in unshare & nsenter, but does not symlink them into PATH.
-unshare() { busybox unshare "$@"; }
-nsenter() { busybox nsenter "$@"; }
+# Kobo OS 6 ships these as standalone utilities, while older firmware uses BusyBox.
+unshare() {
+    if [ -x /usr/bin/unshare ]; then
+        /usr/bin/unshare "$@"
+    else
+        busybox unshare "$@"
+    fi
+}
+
+nsenter() {
+    if [ -x /usr/bin/nsenter ]; then
+        /usr/bin/nsenter "$@"
+    else
+        busybox nsenter "$@"
+    fi
+}
 
 kobo_model() {
-    ver=$(cat /mnt/onboard/.kobo/version 2>/dev/null)
+    ver=$(tr -d '\r' < /mnt/onboard/.kobo/version 2>/dev/null)
     case "$ver" in
-        N428*) echo libracolour ;;
+        N428*|*,00000000-0000-0000-0000-000000000390|*,00000000-0000-0000-0000-000000000394)
+            echo libracolour ;;
         N418*) echo libra2 ;;
         *)
             case "$(cat /proc/device-tree/model 2>/dev/null)" in
@@ -100,6 +114,41 @@ kobo_is_charging() {
         [ -n "$v" ] && [ "$v" -gt 0 ] 2>/dev/null && return 0
     done
     return 1
+}
+
+# On the Libra Colour, Nickel normally owns the small status LED. While
+# Android is running, clear a latched LED only when external power is absent.
+kobo_status_led_sync() {
+    local led=/sys/class/leds/LED online brightness trigger
+    [ "${MODEL_ID:-}" = libracolour ] || return 0
+    [ -r /sys/class/power_supply/ac/online ] && [ -w "$led/brightness" ] || return 0
+    online=$(cat /sys/class/power_supply/ac/online) || return 0
+    case "$online" in
+        1) kobo_status_led_restore; return 0 ;;
+        0) ;;
+        *) return 0 ;;
+    esac
+    brightness=$(cat "$led/brightness") || return 0
+    case "$brightness" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$brightness" -gt 0 ] || return 0
+    if [ ! -f "$W/status-led" ]; then
+        trigger=$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$led/trigger" 2>/dev/null)
+        printf '%s %s\n' "${trigger:-none}" "$brightness" > "$W/status-led" || return 0
+    fi
+    if printf '0\n' > "$led/brightness"; then t "status LED: cleared on battery"; fi
+}
+
+kobo_status_led_restore() {
+    local led=/sys/class/leds/LED trigger brightness
+    [ -r "$W/status-led" ] && [ -w "$led/brightness" ] || return 0
+    read -r trigger brightness < "$W/status-led" || return 0
+    case "$brightness" in ''|*[!0-9]*) return 0 ;; esac
+    printf '%s\n' "$brightness" > "$led/brightness" || return 0
+    case "$trigger" in
+        none|''|*[!a-zA-Z0-9_-]*) ;;
+        *) [ -w "$led/trigger" ] && printf '%s\n' "$trigger" > "$led/trigger" ;;
+    esac
+    rm -f "$W/status-led"
 }
 
 # Frontlight brightness: 0..100 via /sys/class/backlight/<FL_COLD>/brightness
@@ -232,7 +281,7 @@ kobo_wifi_ip() {
     #（例如旧 .109 还在，新 DHCP 是 .108），ifconfig 取第一条会把旧地址当成当前 IP。
     src=$(ip route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit } }')
     [ -n "$src" ] && { printf '%s\n' "$src"; return 0; }
-    ifconfig "$dev" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -1
+    ifconfig "$dev" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -n 1
 }
 
 kobo_wifi_enabled() {
@@ -299,6 +348,11 @@ kobo_wifi_set() { # $1 = 0|1
                 fi
             done
             sleep 1
+        fi
+        # MTK：深睡/关 Wi-Fi 后 wlan0 不存在，先把芯片重新上电，否则后面 supplicant 必然起不来
+        if [ ! -d "/sys/class/net/$dev" ] && [ -e /dev/wmtWifi ]; then
+            wifi_interface_recover || true
+            dev=$(kobo_wifi_if)
         fi
         ifconfig "$dev" up 2>/dev/null || true
         t "wifi: up iface=$([ -d /sys/class/net/$dev ] && echo yes || echo no) oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null) mods=$(grep -iE 'wlan|mtk|mt76|gen4' /proc/modules 2>/dev/null | cut -d' ' -f1 | tr '\n' ' ')"
@@ -412,17 +466,17 @@ wifi_diag() {
         echo "--- module files"
         for d in /lib/modules/$(uname -r) /usr/lib/modules/$(uname -r) /drivers; do
             [ -d "$d" ] || continue
-            find "$d" -maxdepth 8 \( -name 'wlan_drv_gen4m.ko*' -o -name 'wmt_chrdev_wifi.ko*' -o -name 'wmt_drv.ko*' \) 2>/dev/null | head -10
+            find "$d" -maxdepth 8 \( -name 'wlan_drv_gen4m.ko*' -o -name 'wmt_chrdev_wifi.ko*' -o -name 'wmt_drv.ko*' \) 2>/dev/null | head -n 10
         done
         echo "--- dmesg (wifi/wmt)"
-        dmesg 2>/dev/null | grep -i -E 'wlan|wifi|wmt|stp|conninfra|8723|cfg80211' | tail -60
+        dmesg 2>/dev/null | grep -i -E 'wlan|wifi|wmt|stp|conninfra|8723|cfg80211' | tail -n 60
         echo "--- scan"
         wpa_cli -i "$dev" scan >/dev/null 2>&1
         sleep 3
-        kobo_wpa -i "$dev" scan_results 2>&1 | head -25
+        kobo_wpa -i "$dev" scan_results 2>&1 | head -n 25
         echo "--- addr / route"
-        ip -4 addr show dev "$dev" 2>&1 | head -5
-        ip route 2>&1 | head -5
+        ip -4 addr show dev "$dev" 2>&1 | head -n 5
+        ip route 2>&1 | head -n 5
         echo "--- ping"
         gw=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
         [ -n "$gw" ] && ping -c 1 -W 2 "$gw" >/dev/null 2>&1 && echo "gw $gw ok" || echo "gw ${gw:-?} unreachable"
@@ -430,13 +484,13 @@ wifi_diag() {
         echo "--- scan bands"
         kobo_wpa -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { if ($2 < 3000) a++; else b++ } END { print "2.4G=" a+0 " 5G=" b+0 }'
         echo "--- reg"
-        iw reg get 2>&1 | head -6
+        iw reg get 2>&1 | head -n 6
         echo "--- networks"
-        wpa_cli -i "$dev" list_networks 2>&1 | head -15
+        wpa_cli -i "$dev" list_networks 2>&1 | head -n 15
         echo "--- supplicant"
-        kobo_wpa -i "$dev" status 2>&1 | head -20
+        kobo_wpa -i "$dev" status 2>&1 | head -n 20
         echo "--- iface"
-        ifconfig "$dev" 2>&1 | head -5
+        ifconfig "$dev" 2>&1 | head -n 5
         echo
     } >> "$f" 2>/dev/null
 }
@@ -449,11 +503,42 @@ wifi_wmt_off() {
     sleep 1
     return 0
 }
+# 唤醒后 wlan0 消失、只能重启才能恢复的根因（dmesg 实测）：
+#   深睡 echo mem 时内核 wmt_core_suspend 自己 "Turning off WIFI / BT"，整颗 MTK 芯片断电，
+#   但 wmt_chrdev_wifi 里的“已上电”标志没有清零。之后单写 1 会被当成“已经开着”直接忽略，
+#   芯片也不会被重新拉起来，wlan0 就再也回不来。
+# 修法照 Nickel（KOReader 的 enable-wifi.sh 有同样记录）：
+#   1) 接口不在时先写 0，把 chrdev 的标志复位；
+#   2) 用 wmt_dbg 的 LPBK 功能关/开一次，把整颗芯片重新上电并加载固件；
+#   3) 最后写 1 打开 Wi-Fi 功能，驱动重新注册 wlan0。
+wifi_wmt_chip_on() {
+    [ -w /proc/driver/wmt_dbg ] || return 1
+    ( echo 0xDB9DB9 > /proc/driver/wmt_dbg; echo "7 9 0" > /proc/driver/wmt_dbg ) 2>/dev/null
+    sleep 1
+    # 这一步会阻塞约 1.3 秒（芯片上电 + 回环测试）
+    ( echo 0xDB9DB9 > /proc/driver/wmt_dbg; echo "7 9 1" > /proc/driver/wmt_dbg ) 2>/dev/null
+    return 0
+}
 wifi_wmt_on() {
     [ -e /dev/wmtWifi ] || return 1
+    _wdev=$(kobo_wifi_if)
+    if [ ! -d "/sys/class/net/$_wdev" ]; then
+        ( printf '0' > /dev/wmtWifi ) 2>/dev/null || true
+        usleep 300000
+    fi
+    wifi_wmt_chip_on || true
     ( printf '1' > /dev/wmtWifi ) 2>/dev/null || return 1
     sleep 1
     return 0
+}
+
+# 以前每次恢复都 killall -KILL wmt_launcher。如果它是开机就跑的那个守护进程，杀掉后
+# 芯片再也无法上电（固件下载要靠它），只能重启整机。现在只清掉多出来的副本，保留最早的一个。
+wifi_wmt_launcher_dedupe() {
+    _wl=$(pidof wmt_launcher 2>/dev/null | tr ' ' '\n' | grep . | sort -n)
+    [ "$(printf '%s\n' "$_wl" | grep -c .)" -gt 1 ] || return 0
+    for _wp in $(printf '%s\n' "$_wl" | sed 1d); do kill -KILL "$_wp" 2>/dev/null || true; done
+    t "wifi: removed duplicate wmt_launcher (kept $(printf '%s\n' "$_wl" | head -n 1))"
 }
 
 # 射频/模块恢复只允许一个在跑：唤醒后的后台恢复和用户点 Wi-Fi 页经常同时触发，
@@ -487,10 +572,9 @@ wifi_radio_cycle() {
     killall -q -TERM wpa_supplicant 2>/dev/null || true
     usleep 300000
     killall -q -KILL wpa_supplicant 2>/dev/null || true
-    # 每次打开 /dev/wmtWifi 内核都会拉起一个 wmt_launcher；以前每次恢复都留一个，
-    # 多次以后它们会互相抢设备（dmesg: WMT_open wait_event_timeout -EIO），
-    # 射频反而更起不来。先清干净，让驱动只拉起一个。
-    killall -q -KILL wmt_launcher 2>/dev/null || true
+    # 多个 wmt_launcher 会互相抢设备（dmesg: WMT_open wait_event_timeout -EIO）；
+    # 只清掉多余的副本，绝不杀光（杀光后芯片无法再上电）。
+    wifi_wmt_launcher_dedupe
     usleep 300000
     ifconfig "$dev" down 2>/dev/null || true
     rm -f "/var/run/wpa_supplicant/$dev"
@@ -515,7 +599,7 @@ wifi_hard_recover() {
     killall -q -TERM wpa_supplicant 2>/dev/null || true
     usleep 300000
     killall -q -KILL wpa_supplicant 2>/dev/null || true
-    killall -q -KILL wmt_launcher 2>/dev/null || true
+    wifi_wmt_launcher_dedupe
     usleep 200000
     rm -f "/var/run/wpa_supplicant/$dev"
     ifconfig "$dev" down 2>/dev/null || true
@@ -623,10 +707,21 @@ wifi_stack_restart() {
 wifi_interface_recover() {
     dev=$(kobo_wifi_if)
     [ -d "/sys/class/net/$dev" ] && return 0
-    t "wifi: interface missing, WMT power on (no module reload)"
+    [ -e /dev/wmtWifi ] || return 1
+    _irh=${WIFI_RECOVER_HELD:-0}
+    wifi_recover_lock || { t "wifi: interface recover skipped (another recovery running)"; return 1; }
+    t "wifi: interface missing, WMT reset + chip power on (no module reload)"
     wifi_wmt_on || true
     _i=0
-    while [ ! -d "/sys/class/net/$dev" ] && [ "$_i" -lt 10 ]; do sleep 1; _i=$((_i + 1)); done
+    while [ ! -d "/sys/class/net/$dev" ] && [ "$_i" -lt 15 ]; do sleep 1; _i=$((_i + 1)); done
+    if [ ! -d "/sys/class/net/$dev" ]; then
+        t "wifi: interface still missing, retrying WMT off/on"
+        wifi_wmt_off || true
+        wifi_wmt_on || true
+        _i=0
+        while [ ! -d "/sys/class/net/$dev" ] && [ "$_i" -lt 15 ]; do sleep 1; _i=$((_i + 1)); done
+    fi
+    [ "$_irh" = 1 ] || wifi_recover_unlock
     [ -d "/sys/class/net/$dev" ] && t "wifi: interface back after ${_i}s" || t "wifi: interface still missing"
     [ -d "/sys/class/net/$dev" ]
 }
@@ -673,11 +768,11 @@ kobo_wifi_current() {
             *"wpa_state=COMPLETED"*) ;;
             *) return 0 ;;
         esac
-        cur=$(printf '%s\n' "$_wst" | sed -n 's/^ssid=//p' | head -1)
+        cur=$(printf '%s\n' "$_wst" | sed -n 's/^ssid=//p' | head -n 1)
         case "$cur" in *'\x'*) cur=$(kobo_ssid_unescape "$cur") ;; esac
     fi
     if [ -z "$cur" ] && command -v iwconfig >/dev/null 2>&1; then
-        cur=$(iwconfig "$dev" 2>/dev/null | sed -n 's/.*ESSID:"\([^"]*\)".*/\1/p' | head -1)
+        cur=$(iwconfig "$dev" 2>/dev/null | sed -n 's/.*ESSID:"\([^"]*\)".*/\1/p' | head -n 1)
     fi
     [ -n "$cur" ] && printf '%s\n' "$cur"
 }
@@ -685,11 +780,11 @@ kobo_wifi_current() {
 kobo_wifi_saved() {
     dev=$(kobo_wifi_if); out=
     if [ -S "/var/run/wpa_supplicant/$dev" ] && command -v wpa_cli >/dev/null 2>&1; then
-        out=$(kobo_wpa -i "$dev" list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $2 != "" { print $2 }' | head -50)
+        out=$(kobo_wpa -i "$dev" list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $2 != "" { print $2 }' | head -n 50)
     fi
     if [ -z "$out" ]; then
         conf=$(kobo_wpa_conf)
-        [ -r "$conf" ] && out=$(sed -n 's/^[[:space:]]*ssid="\([^"]*\)".*/\1/p' "$conf" 2>/dev/null | head -50)
+        [ -r "$conf" ] && out=$(sed -n 's/^[[:space:]]*ssid="\([^"]*\)".*/\1/p' "$conf" 2>/dev/null | head -n 50)
     fi
     [ -n "$out" ] && printf '%s\n' "$out"
 }
@@ -866,7 +961,7 @@ wifi_autoconnect() {
     kobo_wpa -i "$dev" list_networks 2>/dev/null | tail -n +2 > "$W/wifi.saved" 2>/dev/null
     _pick=$(awk -F'\t' 'NR == FNR { sig[$1] = $2; next }
                         $2 != "" && ($2 in sig) { print sig[$2] "\t" $1 "\t" $2 }' \
-            "$W/wifi.scanmap" "$W/wifi.saved" 2>/dev/null | sort -rn | head -1)
+            "$W/wifi.scanmap" "$W/wifi.saved" 2>/dev/null | sort -rn | head -n 1)
     if [ -n "$_pick" ]; then
         _sig=${_pick%%"$(printf '\t')"*}; _rest=${_pick#*"$(printf '\t')"}
         _nid=${_rest%%"$(printf '\t')"*}; _ssid=${_rest#*"$(printf '\t')"}
@@ -1097,7 +1192,7 @@ kobo_wifi_scan() {
 # 主要用来避免对着一个已经不在范围的 5G 名字死等、然后误触发硬恢复/重载模块。
 kobo_wifi_scan_has_ssid() { # $1 = ssid（原始字节）；输出 yes/no
     dev=$(kobo_wifi_if)
-    _want=$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n')
+    _want=$(printf '%s' "$1" | hexdump -v -e '1/1 "%02x"')
     kobo_wpa -i "$dev" scan_results 2>/dev/null | tail -n +2 | cut -f5- | while IFS= read -r _s; do
         [ -n "$_s" ] || continue
         [ "$(kobo_ssid_hex "$_s")" = "$_want" ] && { echo yes; exit 0; }
@@ -1163,7 +1258,7 @@ kobo_wifi_dhcp() { # 输出 ok / noip
 kobo_wifi_find_network() { # $1 = ssid（原始字节）
     dev=$(kobo_wifi_if)
     command -v wpa_cli >/dev/null 2>&1 || return 1
-    _want=$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n')
+    _want=$(printf '%s' "$1" | hexdump -v -e '1/1 "%02x"')
     wpa_cli -i "$dev" list_networks 2>/dev/null | tail -n +2 | while IFS="$(printf '\t')" read -r nid ssid rest; do
         [ -n "$nid" ] || continue
         if [ "$(kobo_ssid_hex "$ssid")" = "$_want" ]; then echo "$nid"; return 0; fi
@@ -1183,7 +1278,7 @@ kobo_wifi_connect_new() { # $1 = ssid  $2 = psk (optional)
     kobo_wpa_ensure || return 1
     nid=$(kobo_wifi_find_network "$1")
     if [ -z "$nid" ]; then
-        nid=$(wpa_cli -i "$dev" add_network 2>/dev/null | tail -1 | tr -cd '0-9')
+        nid=$(wpa_cli -i "$dev" add_network 2>/dev/null | tail -n 1 | tr -cd '0-9')
         [ -n "$nid" ] || return 1
     fi
     wpa_cli -i "$dev" set_network "$nid" ssid "\"$1\"" >/dev/null 2>&1 || return 1

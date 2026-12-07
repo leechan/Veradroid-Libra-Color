@@ -22,10 +22,10 @@ saver_default_list() {
 saver_choice() {
     smode=; sone=
     [ -f "$SAVER_SEL" ] && [ ! -L "$SAVER_SEL" ] || return 0
-    smode=$(sed -n 's/^mode=\([a-z]*\)$/\1/p' "$SAVER_SEL" | tail -1)
+    smode=$(sed -n 's/^mode=\([a-z]*\)$/\1/p' "$SAVER_SEL" | tail -n 1)
     case "$smode" in default|kindle|rotate|one|wall) ;; *) smode= ; return 0 ;; esac
     [ "$smode" = one ] || return 0
-    sf=$(sed -n 's/^file=\(.*\)$/\1/p' "$SAVER_SEL" | tail -1)
+    sf=$(sed -n 's/^file=\(.*\)$/\1/p' "$SAVER_SEL" | tail -n 1)
     sname=${sf#*/}
     case "$sname" in ''|*/*|.*) smode=rotate; return 0 ;; esac          # 只认文件名，不认路径（.. 之类一律不要）
     case "$sf" in
@@ -60,7 +60,7 @@ saver_cmd() {
             done
         done
         # 自带的默认屏保：给桌面当缩略图（用随包图里的第一张）
-        dflt=$(saver_default_list | head -1)
+        dflt=$(saver_default_list | head -n 1)
         [ -n "$dflt" ] && cp "$dflt" "$X/saver.tmp/.default-preview.png" 2>/dev/null || true
         if [ -x "$FBINK" ]; then
             eval "$("$FBINK" -e 2>/dev/null)" 2>/dev/null || true
@@ -104,7 +104,7 @@ saver_seed_defaults() {
 saver_migrate_rotate() {
     [ -f "$VD/state/saver-rotate.done" ] && return 0
     cur=
-    [ -f "$SAVER_SEL" ] && cur=$(sed -n 's/^mode=//p' "$SAVER_SEL" 2>/dev/null | tail -1)
+    [ -f "$SAVER_SEL" ] && cur=$(sed -n 's/^mode=//p' "$SAVER_SEL" 2>/dev/null | tail -n 1)
     if [ ! -f "$SAVER_SEL" ] || [ -z "$cur" ] || [ "$cur" = default ]; then
         mkdir -p "$(dirname "$SAVER_SEL")" 2>/dev/null || true
         # 宿主以 root 建这个目录时是 0755：桌面往里写 .vd-cache / 选择文件会 Permission denied

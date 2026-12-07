@@ -7,8 +7,10 @@ splash_pick() {
     [ -f "$POEMS" ] || return 1
     n=$(grep -c . "$POEMS")
     [ "$n" -gt 0 ] || return 1
-    r=$(( $(head -c 2 /dev/urandom | od -An -tu2 | tr -d ' \n') % n + 1 ))
-    sed -n "${r}p" "$POEMS" > $W/poem
+    local r
+    r=$(awk -v count="$n" 'BEGIN { srand(); print int(rand() * count) + 1 }')
+    case "$r" in ''|*[!0-9]*) return 1 ;; esac
+    awk -v pick="$r" 'NF && ++line == pick { print; exit }' "$POEMS" > "$W/poem"
 }
 
 # 整屏画一次（带一次闪刷，把书库的画面彻底盖掉）
@@ -21,7 +23,7 @@ splash_begin() {
     T="regular=$KFONT"
     # 位置和字号按 PW6（1696 高）定的：小屏（PW3 1448、PW2 1024）按高度等比缩，否则上下边距之和超过屏高，
     # FBInk 拒绝画字（"Opposing margins sum to greater than the viewport"），开机画面只剩进度条
-    SH=$($FBINK -e 2>/dev/null | tr ';' '\n' | sed -n 's/^viewHeight=//p' | head -1)
+    SH=$($FBINK -e 2>/dev/null | tr ';' '\n' | sed -n 's/^viewHeight=//p' | head -n 1)
     [ "${SH:-0}" -gt 0 ] 2>/dev/null || SH=$(sed -n 's/.*U:\([0-9][0-9]*\)x\([0-9][0-9]*\)p.*/\1 \2/p' /sys/class/graphics/fb0/modes 2>/dev/null | awk '$2 >= $1 { print $2; exit }')
     [ "${SH:-0}" -gt 0 ] 2>/dev/null || SH=1696
     sc() { echo $(( $1 * SH / 1696 )); }

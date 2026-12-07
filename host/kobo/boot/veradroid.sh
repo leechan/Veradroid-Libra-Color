@@ -200,6 +200,7 @@ FRAMEWORK_AFTER_SAVE='splash_begin 正在准备 3'
 framework_stop || { t "cannot pause kobo ui"; exit 1; }
 # 开机恢复上次的前光亮度（驱动默认是 0，Kobo 自己的系统会记住；/tmp 掉电会丢，state 里还有一份）
 kobo_light_restore
+kobo_status_led_sync
 [ -f "$W/splash.on" ] || splash_begin 正在准备 3
 splash_update 12
 

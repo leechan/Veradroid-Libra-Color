@@ -8,7 +8,7 @@
 freezer_setup() {
     mkdir -p $W/freezer
     if grep -qw freezer /proc/cgroups 2>/dev/null; then
-        grep -q " $W/freezer " /proc/mounts || mount -t cgroup -o freezer freezer $W/freezer || return 1
+        mountpoint -q "$W/freezer" || mount -t cgroup -o freezer freezer "$W/freezer" || mountpoint -q "$W/freezer" || return 1
         echo cgroup > $W/fzmode
     else
         echo signal > $W/fzmode
@@ -170,7 +170,7 @@ freezer_cleanup() {
         [ -d $FZ ] && { android_thaw 2>/dev/null; rm -f $FZ/state; rmdir $FZ 2>/dev/null; }
     else
         [ -d $FZ ] && { echo THAWED > $FZ/freezer.state 2>/dev/null; rmdir $FZ 2>/dev/null; }
-        grep -q " $W/freezer " /proc/mounts && umount $W/freezer 2>/dev/null
+        mountpoint -q "$W/freezer" && umount "$W/freezer" 2>/dev/null
     fi
     rmdir $W/freezer 2>/dev/null
     rm -f $W/fzmode

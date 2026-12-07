@@ -344,7 +344,7 @@ android_netid() {
     _mt=$(stat -c %Y "$_c" 2>/dev/null || echo 0)
     if [ -f "$_c" ] && [ $((_now - _mt)) -lt 120 ]; then cat "$_c"; return 0; fi
     _id=
-    type adb_sh >/dev/null 2>&1 && _id=$(adb_sh 'dumpsys connectivity' 2>/dev/null         | sed -n 's/.*network{\([0-9][0-9]*\)}.*/\1/p' | head -1)
+    type adb_sh >/dev/null 2>&1 && _id=$(adb_sh 'dumpsys connectivity' 2>/dev/null         | sed -n 's/.*network{\([0-9][0-9]*\)}.*/\1/p' | head -n 1)
     case "$_id" in ''|*[!0-9]*) _id= ;; esac
     [ -n "$_id" ] && { echo "$_id" > "$_c" 2>/dev/null || true; echo "$_id"; }
 }
@@ -368,7 +368,7 @@ dns_apply() {
                         function priv(d) { return d ~ /^10\./ || d ~ /^192\.168\./ || d ~ /^172\.(1[6-9]|2[0-9]|3[01])\./ }
                         function onlink(d) { return (gw != "" && d == gw) || (pfx != "" && index(d, pfx) == 1) }
                         { if (priv($0) && !onlink($0)) next; if (!seen[$0]++) print }
-                      ' | head -4 | tr '\n' ' ')
+                      ' | head -n 4 | tr '\n' ' ')
             # 过滤后为空（例如 resolv.conf 里只有旧网络的私网 DNS）就用外部 DNS，
             # 不能把过滤掉的旧 DNS 再捡回来，否则还是会“连接成功但域名解析不了”。
             if [ -n "$_ddns" ]; then ANDROID_DNS="$_ddns 223.5.5.5"; else ANDROID_DNS="223.5.5.5 223.6.6.6"; fi

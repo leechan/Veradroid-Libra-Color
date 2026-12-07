@@ -5,7 +5,7 @@
 # Libra Colour (4.9.77): the kernel already ships ashmem, zram and a
 # 64-bit (protocol 8) binder; Android 7 ARM needs protocol 7, so the bundled
 # binder_linux.ko registers a separate char device named "binder32" (major 511)
-# and we create /dev/binder with its real major:minor. kobo_madvise.ko is still loaded (the preload
+# and we expose it as /dev/binder inside Android. kobo_madvise.ko is still loaded (the preload
 # shim and the launch path stay identical).
 
 kmod_dir() {
@@ -55,7 +55,17 @@ kmod_node() { # node name, device name, mode
     t "kmod: mknod /dev/$node ($maj:$min, $devname)"
 }
 
+kmod_binder_path() {
+    if [ "${BINDER_DEVNAME:-binder}" = binder32 ]; then
+        printf '%s\n' /dev/binder32
+    else
+        printf '%s\n' /dev/binder
+    fi
+}
+
 kmod_binder() {
+    local binder_path
+    binder_path=$(kmod_binder_path)
     want=${BINDER_DEVNAME:-binder}
     ko=${BINDER_KO:-binder_linux.ko}
     if [ "$want" = binder32 ]; then
@@ -67,8 +77,8 @@ kmod_binder() {
                 return 1
             }
         fi
-        kmod_node binder binder32 666 || {
-            t "kmod: binder32 registered but /dev/binder could not be created ($(kmod_devnum binder32 2>/dev/null))"
+        kmod_node binder32 binder32 666 || {
+            t "kmod: binder32 registered but $binder_path could not be created ($(kmod_devnum binder32 2>/dev/null))"
             return 1
         }
     else
@@ -80,7 +90,7 @@ kmod_binder() {
             return 1
         }
     fi
-    [ -c /dev/binder ] || { t "kmod: /dev/binder is not a character device"; return 1; }
+    [ -c "$binder_path" ] || { t "kmod: $binder_path is not a character device"; return 1; }
     return 0
 }
 
@@ -91,7 +101,7 @@ kmod_load() {
     }
     t "kmod: model ${MODEL_ID:-?} kernel $(uname -r) using $d"
     if [ -f "$d/firmware" ]; then
-        want_fw=$(head -1 "$d/firmware" 2>/dev/null | tr -d '\r\n')
+        want_fw=$(head -n 1 "$d/firmware" 2>/dev/null | tr -d '\r\n')
         now_fw=$(kobo_firmware)
         [ -n "$want_fw" ] && [ -n "$now_fw" ] && [ "$want_fw" != "$now_fw" ] && \
             t "kmod: WARNING modules were verified on firmware $want_fw, device is $now_fw (same kernel $(uname -r) expected)"

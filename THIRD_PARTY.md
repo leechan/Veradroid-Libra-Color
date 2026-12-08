@@ -117,4 +117,5 @@ Approach:
 ## Other resources
 
 - `host/*/boot/poems.txt`: famous lines of classical Chinese poetry and prose shown on the boot screen; all authors are historical figures, so they are in the public domain.
+- `host/kobo/boot/poems-en.txt` and `android/packages/VeraHome/assets/poems-en.txt`: the 154 sonnets of William Shakespeare (1609), shown on the boot screen and the home "Daily poem" card when the UI is in English. Public domain; curly quotes converted to ASCII.
 - Interface icons are drawn in code by `VeraHome`'s `Icons.java`; no third-party icons are included.

@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Boot splash: title + a random reading-related poem or quote (Chinese and English) + a progress bar at the bottom. Drawn directly with fbink (the display bridge is held off by ctl/sleep during boot, so it does not paint over it).
+# Boot splash: title + a random poem (English UI: a Shakespeare sonnet; Chinese UI: a Chinese poem or reading quote) + a progress bar at the bottom. Drawn directly with fbink (the display bridge is held off by ctl/sleep during boot, so it does not paint over it).
 # Progress comes from Android's own boot events (boot_progress_* in logcat -b events), not a fake timer bar.
 POEMS=$VD/boot/poems.txt
+# English UI (the default): Shakespeare's sonnets; Chinese UI: the original Chinese poems and reading quotes.
+POEMS_EN=$VD/boot/poems-en.txt
 
 splash_pick() {
+    POEMS=$VD/boot/poems.txt
+    [ "${UI_LANG:-en}" = zh ] || { [ -f "$POEMS_EN" ] && POEMS=$POEMS_EN; }
     [ -f "$POEMS" ] || return 1
     n=$(grep -c . "$POEMS")
     [ "$n" -gt 0 ] || return 1
@@ -61,11 +65,13 @@ splash_begin() {
         px=52; step=96
         case "$(cut -d'|' -f3 $W/poem)" in *[A-Za-z]*) px=40; step=78 ;; esac
         # Draw the whole poem in one call (each fbink call reloads the font; drawing line by line is slow)
+        # Up to 6 lines; a longer poem (a 14-line sonnet) shows its opening quatrain so it never stops mid-stanza
+        maxf=8; [ "$(awk -F'|' '{ print NF; exit }' $W/poem)" -gt 8 ] && maxf=6
         body=""; i=3
         while line=$(cut -d'|' -f$i $W/poem) && [ -n "$line" ]; do
             body="${body:+$body
 }$line"
-            i=$((i + 1)); [ $i -gt 8 ] && break
+            i=$((i + 1)); [ $i -gt $maxf ] && break
         done
         spl "$SP_POEM_COLOR" $px 800 500 "$body"
     fi

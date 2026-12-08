@@ -852,12 +852,15 @@ final class BlocksHome {
         if (p == null) return null;
         LinearLayout card = Blocks.card(a);
         card.addView(Blocks.cap(a, "Daily poem"));
-        TextView t = Ui.text(a, p[2] + "\n" + p[3], 17, false);
+        // Two lines: for a sonnet, its opening couplet. In English a trailing , ; : becomes an ellipsis, since the sentence goes on.
+        String second = p[3];
+        if (!L.zh() && second.matches(".*[,;:]$")) second = second.substring(0, second.length() - 1) + "…";
+        TextView t = Ui.text(a, p[2] + "\n" + second, 17, false);
         t.setGravity(Gravity.CENTER);
         t.setLineSpacing(0, 1.3f);
         t.setPadding(0, dp(4), 0, dp(4));
         card.addView(t, Blocks.match());
-        TextView w = Ui.text(a, "—— " + p[1] + "《" + p[0] + "》", 13, false);
+        TextView w = Ui.text(a, L.zh() ? "—— " + p[1] + "《" + p[0] + "》" : "— " + p[1] + ", " + p[0], 13, false);
         w.setGravity(Gravity.RIGHT);
         card.addView(w, Blocks.match());
         return card;

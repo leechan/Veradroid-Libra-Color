@@ -268,14 +268,19 @@ final class BlocksCards {
         return 1;
     }
 
-    // ------------------------------------------------------------------ daily poem (assets/poems.txt, same file as the boot screen)
+    // ------------------------------------------------------------------ daily poem (same files as the boot screen)
+    // English UI (default): assets/poems-en.txt, Shakespeare's sonnets. Chinese UI: assets/poems.txt.
+    // Loaded once per process; changing the language restarts the process.
 
     private static List<String[]> poems;
     static String[] poemOfDay(Context c) {
         if (poems == null) {
             poems = new ArrayList<String[]>();
             try {
-                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getAssets().open("poems.txt"), "UTF-8"));
+                String file = L.zh() ? "poems.txt" : "poems-en.txt";
+                java.io.InputStream in;
+                try { in = c.getAssets().open(file); } catch (java.io.IOException e) { in = c.getAssets().open("poems.txt"); }
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(in, "UTF-8"));
                 String line;
                 while ((line = r.readLine()) != null) { String[] f = line.split("\\|"); if (f.length >= 4) poems.add(f); }
                 r.close();

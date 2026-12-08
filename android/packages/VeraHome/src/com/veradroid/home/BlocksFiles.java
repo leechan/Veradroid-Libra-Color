@@ -87,7 +87,8 @@ final class BlocksFiles {
     }
 
     private static String[][] roots() {
-        return new String[][] { { L.s("Books (internal storage)", "Books（内部存储）"), Transfer.BOOKS }, { L.s("Download", "下载"), "/data/media/0/Download" }, { L.s("Kobo library", "Kobo 书库"), Transfer.KINDLE }, { L.s("KOReader WeRead", "KOReader 微信读书"), Transfer.WEREAD } };
+        String[][] r = { { L.s("Books (internal storage)", "Books（内部存储）"), Transfer.BOOKS }, { L.s("Download", "下载"), "/data/media/0/Download" }, { L.s("Kobo library", "Kobo 书库"), Transfer.KINDLE }, { L.s("KOReader WeRead", "KOReader 微信读书"), Transfer.WEREAD } };
+        return new File(Transfer.WEREAD).isDirectory() ? r : java.util.Arrays.copyOf(r, 3);   // only when the host shared it
     }
 
     View build() {

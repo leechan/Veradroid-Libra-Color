@@ -43,7 +43,7 @@ import java.util.List;
 
 /**
  * A small black-and-white IME for the e-ink panel: English QWERTY, and a pinyin mode that decodes whole phrases
- * and sentences (PinyinDecoder over assets/pinyin.dat), suggests the next word after a commit (联想) and learns
+ * and sentences (PinyinDecoder over assets/pinyin.dat), suggests the next word after a commit (prediction) and learns
  * what the user types (UserDict, files/userdict.txt).  It deliberately has no animations, no popups and no glossy
  * graphics: every key press is one local e-ink refresh, and the candidate bar is one view that redraws only itself.
  */
@@ -58,7 +58,7 @@ public class VeraImeService extends InputMethodService {
     private int rowH = 140;
 
     private boolean chinese = true, shift = false, numeric = false, symbols = false;
-    private boolean userChinese = true;   // 用户自己按“中/英”选的模式；密码 / 网址框临时切英文后要回到它
+    private boolean userChinese = true;   // the mode the user picked with the 中/EN key; restored after password / URL fields switch to English temporarily
     /** Edit panel (copy / paste / cursor) shown instead of the letter keys; selecting = arrows extend the selection. */
     private boolean editMode = false, selecting = false;
     private int selAnchor = -1;
@@ -82,14 +82,14 @@ public class VeraImeService extends InputMethodService {
     }
     private final ArrayList<Pick> picks = new ArrayList<Pick>();
     private boolean justPicked;
-    /** non-null: the bar shows words that may follow the last commit (联想) */
+    /** non-null: the bar shows words that may follow the last commit (prediction) */
     private List<PinyinDecoder.Cand> predictions;
     /** the last committed phrase: context for decoding and suggestions; -1 / null = unknown */
     private int ctxId = -1;
     private String ctxText;
     private boolean awaitSel;
     private int ctxAt = -1;
-    // ---- options (the 选项 key in the top line)
+    // ---- options (the Options key in the top line)
     private boolean optionsMode, predictOn = true, learnOn = true;
     private long clearArmed;
 
@@ -170,7 +170,7 @@ public class VeraImeService extends InputMethodService {
         composing = text("", 18, true);
         composing.setSingleLine(true);
         top.addView(composing, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        optionsKey = text("选项", 16, false);
+        optionsKey = text(L.s("Options", "选项"), 16, false);
         optionsKey.setGravity(Gravity.CENTER);
         optionsKey.setPadding(dp(14), 0, dp(6), 0);
         optionsKey.setSoundEffectsEnabled(false);
@@ -202,8 +202,8 @@ public class VeraImeService extends InputMethodService {
         predictions = null;
         clearContext();
         selecting = false; selAnchor = -1;
-        // 变体是枚举值，不是位：以前按位与 PASSWORD(0x80)，网页输入框(0xa0)、搜索过滤框(0xb0)也被当成密码框切成英文，
-        // 而且之后所有普通输入框都一直是英文。现在密码 / 网址 / 邮箱框临时用英文，别的框回到用户自己选的模式。
+        // the variation is an enum value, not bits: it used to be ANDed with PASSWORD(0x80), so web input fields (0xa0) and search filter fields (0xb0) were also treated as passwords and switched to English,
+        // and every ordinary field after that stayed English. Now password / URL / email fields use English temporarily; other fields go back to the mode the user picked.
         chinese = userChinese;
         if (info != null) {
             int cls = info.inputType & InputType.TYPE_MASK_CLASS;
@@ -242,7 +242,7 @@ public class VeraImeService extends InputMethodService {
     }
 
     /**
-     * Keyboard window gone: what was under it comes back as one big change. In 均衡 the display bridge sends a change of
+     * Keyboard window gone: what was under it comes back as one big change. In Balanced mode the display bridge sends a change of
      * less than KFB_REAGL_MIN (35 %) of the screen as DU (1-bit, does not clean), so the keys stayed on the panel as a
      * ghost. A one-shot hint to the bridge (display/epd.c HINT, the same one the pull-down panel uses): for the next
      * 2.5 s (the app relayouts in several frames), changes of at least 5 % of the screen go out as REAGL (16 grays, cleans ghosts, no flash). Non-blocking:
@@ -297,7 +297,7 @@ public class VeraImeService extends InputMethodService {
         super.onFinishInput();
     }
 
-    /** The cursor moved somewhere we did not put it: the last commit is no context any more, 联想 goes away. */
+    /** The cursor moved somewhere we did not put it: the last commit is no context any more, the prediction goes away. */
     @Override public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart, int newSelEnd,
                                             int candidatesStart, int candidatesEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
@@ -400,9 +400,9 @@ public class VeraImeService extends InputMethodService {
 
     private void updateCandidates() {
         if (bar == null || composing == null) return;
-        if (optionsMode) { composing.setText("输入法选项"); bar.setSource(null); return; }
+        if (optionsMode) { composing.setText(L.s("Keyboard options", "输入法选项")); bar.setSource(null); return; }
         if (editMode) {
-            composing.setText(selecting ? "编辑 · 选择中：用方向键扩大选区" : "编辑");
+            composing.setText(selecting ? L.s("Edit · selecting: extend with the arrow keys", "编辑 · 选择中：用方向键扩大选区") : L.s("Edit", "编辑"));
             bar.setSource(null);
             return;
         }
@@ -413,7 +413,7 @@ public class VeraImeService extends InputMethodService {
         }
         if (!composingNow()) {
             final List<PinyinDecoder.Cand> p = predictions;
-            composing.setText(p != null ? "联想" : "拼音输入");
+            composing.setText(p != null ? L.s("Next word", "联想") : L.s("Pinyin", "拼音输入"));
             bar.setSource(p == null ? null : new CandidateBar.Source() {
                 @Override public boolean has(int i) { return i < p.size(); }
                 @Override public String get(int i) { return p.get(i).text; }
@@ -525,7 +525,7 @@ public class VeraImeService extends InputMethodService {
         else { pinyin.setLength(0); updateCandidates(); }
     }
 
-    /** 联想: what may follow the last commit, in the bar */
+    /** Prediction: what may follow the last commit, in the bar */
     private void suggest() {
         predictions = null;
         if (predictOn && decoder != null && (ctxId >= 0 || ctxText != null)) {
@@ -564,23 +564,23 @@ public class VeraImeService extends InputMethodService {
         getSharedPreferences("ime", MODE_PRIVATE).edit().putBoolean(k, v).apply();
     }
 
-    /** Options page, same 4-row height as the letters:  联想 / 学习 / 清除输入记录 / 返回键盘 */
+    /** Options page, same 4-row height as the letters:  prediction / learning / clear input history / back to keyboard */
     private void buildOptions() {
         LinearLayout r1 = row();
-        final TextView pk = editButton(r1, "联想（上屏后显示可能的下一个词）：" + (predictOn ? "开" : "关"), 1f, null);
+        final TextView pk = editButton(r1, L.s("Next-word suggestions (shown after a commit): ", "联想（上屏后显示可能的下一个词）：") + (predictOn ? L.s("On", "开") : L.s("Off", "关")), 1f, null);
         pk.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 predictOn = !predictOn; setPref("predict", predictOn);
-                pk.setText("联想（上屏后显示可能的下一个词）：" + (predictOn ? "开" : "关"));
+                pk.setText(L.s("Next-word suggestions (shown after a commit): ", "联想（上屏后显示可能的下一个词）：") + (predictOn ? L.s("On", "开") : L.s("Off", "关")));
             }
         });
         keyboard.addView(r1, rowParams());
         LinearLayout r2 = row();
-        final TextView lk = editButton(r2, "记住我打的词：" + (learnOn ? "开" : "关"), 1f, null);
+        final TextView lk = editButton(r2, L.s("Remember words I type: ", "记住我打的词：") + (learnOn ? L.s("On", "开") : L.s("Off", "关")), 1f, null);
         lk.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 learnOn = !learnOn; setPref("learn", learnOn);
-                lk.setText("记住我打的词：" + (learnOn ? "开" : "关"));
+                lk.setText(L.s("Remember words I type: ", "记住我打的词：") + (learnOn ? L.s("On", "开") : L.s("Off", "关")));
             }
         });
         keyboard.addView(r2, rowParams());
@@ -592,22 +592,22 @@ public class VeraImeService extends InputMethodService {
                 if (clearArmed > 0 && now - clearArmed < 5000) {
                     clearUser();
                     clearArmed = 0;
-                    ck.setText("已清除输入记录");
+                    ck.setText(L.s("Input history cleared", "已清除输入记录"));
                 } else {
                     clearArmed = now;
-                    ck.setText("再点一次确认清除（不能恢复）");
+                    ck.setText(L.s("Tap again to confirm (cannot be undone)", "再点一次确认清除（不能恢复）"));
                 }
             }
         });
         keyboard.addView(r3, rowParams());
         LinearLayout r4 = row();
-        editButton(r4, "返回键盘", 1f, new View.OnClickListener() { @Override public void onClick(View v) { openOptions(false); } });
+        editButton(r4, L.s("Back to keyboard", "返回键盘"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { openOptions(false); } });
         keyboard.addView(r4, rowParams());
     }
 
     private String clearLabel() {
         int n = user == null ? 0 : user.phraseCount() + user.pairCount();
-        return "清除输入记录（" + n + " 条）";
+        return String.format(L.s("Clear input history (%d entries)", "清除输入记录（%d 条）"), n);
     }
 
     // ------------------------------------------------------------------ keyboard
@@ -648,7 +648,7 @@ public class VeraImeService extends InputMethodService {
         shiftKey.setTextSize(16);
         row3.addView(shiftKey);
         for (char c : "zxcvbnm".toCharArray()) addLetter(row3, c);
-        TextView back = key("退格", 1.5f, new View.OnClickListener() {
+        TextView back = key(L.s("Del", "退格"), 1.5f, new View.OnClickListener() {
             @Override public void onClick(View v) { backspace(); }
         });
         back.setTextSize(16);
@@ -665,7 +665,7 @@ public class VeraImeService extends InputMethodService {
         });
         row4.addView(modeKey);
         row4.addView(key("，", 1f, new View.OnClickListener() { @Override public void onClick(View v) { punct("，"); } }));
-        spaceKey = key("空格", 2.6f, new View.OnClickListener() { @Override public void onClick(View v) { space(); } });
+        spaceKey = key(L.s("Space", "空格"), 2.6f, new View.OnClickListener() { @Override public void onClick(View v) { space(); } });
         row4.addView(spaceKey);
         row4.addView(key("。", 1f, new View.OnClickListener() { @Override public void onClick(View v) { punct("。"); } }));
         TextView num = key("123", 1.2f, new View.OnClickListener() {
@@ -676,7 +676,7 @@ public class VeraImeService extends InputMethodService {
         });
         row4.addView(num);
         row4.addView(editKey());
-        row4.addView(key("回车", 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
+        row4.addView(key(L.s("Enter", "回车"), 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
         keyboard.addView(row4, rowParams());
 
         updateKeyLabels();
@@ -700,18 +700,18 @@ public class VeraImeService extends InputMethodService {
         abc.setTextSize(16);
         r4.addView(abc);
         addDigit(r4, '0');
-        TextView back = key("退格", 1.5f, new View.OnClickListener() {
+        TextView back = key(L.s("Del", "退格"), 1.5f, new View.OnClickListener() {
             @Override public void onClick(View v) { backspace(); }
         });
         back.setTextSize(16);
         r4.addView(back);
-        r4.addView(key("符", 1.2f, new View.OnClickListener() {
+        r4.addView(key(L.s("Sym", "符"), 1.2f, new View.OnClickListener() {
             @Override public void onClick(View v) { symbols = true; numeric = false; buildKeyboard(); }
         }));
         r4.addView(editKey());
-        r4.addView(key("回车", 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
+        r4.addView(key(L.s("Enter", "回车"), 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
         keyboard.addView(r4, rowParams());
-        if (composing != null) composing.setText("数字");
+        if (composing != null) composing.setText(L.s("Numbers", "数字"));
     }
 
     /** URL / symbol page: . / : ? = & % and the rest of what a book-source URL needs. */
@@ -729,24 +729,24 @@ public class VeraImeService extends InputMethodService {
         r4.addView(key("ABC", 1.4f, new View.OnClickListener() {
             @Override public void onClick(View v) { symbols = false; numeric = false; buildKeyboard(); }
         }));
-        r4.addView(key("空格", 2.0f, new View.OnClickListener() {
+        r4.addView(key(L.s("Space", "空格"), 2.0f, new View.OnClickListener() {
             @Override public void onClick(View v) { space(); }
         }));
         r4.addView(editKey());
-        r4.addView(key("退格", 1.5f, new View.OnClickListener() {
+        r4.addView(key(L.s("Del", "退格"), 1.5f, new View.OnClickListener() {
             @Override public void onClick(View v) { backspace(); }
         }));
-        r4.addView(key("回车", 1.6f, new View.OnClickListener() {
+        r4.addView(key(L.s("Enter", "回车"), 1.6f, new View.OnClickListener() {
             @Override public void onClick(View v) { enter(); }
         }));
         keyboard.addView(r4, rowParams());
-        if (composing != null) composing.setText("符号 / 网址");
+        if (composing != null) composing.setText(L.s("Symbols / URL", "符号 / 网址"));
     }
 
 
     /** The one key that opens the edit panel; it is on every keyboard page. */
     private TextView editKey() {
-        TextView k = key("编辑", 1.2f, new View.OnClickListener() {
+        TextView k = key(L.s("Edit", "编辑"), 1.2f, new View.OnClickListener() {
             @Override public void onClick(View v) { openEdit(true); }
         });
         k.setTextSize(18);
@@ -776,37 +776,37 @@ public class VeraImeService extends InputMethodService {
 
     /**
      * Edit panel, same 4-row height as the letters so nothing moves on the panel:
-     *   全选 复制 剪切 粘贴 / 选择 行首 上移 行尾 / 撤销 左移 下移 右移 / 返回键盘 退格 回车
+     *   Select all, Copy, Cut, Paste / Select, Line start, Up, Line end / Undo, Left, Down, Right / Back to keyboard, Del, Enter
  *   (the system font has no arrow glyphs, so the labels are words)
      * Each tap is one local e-ink refresh; nothing animates.
      */
     private void buildEditPanel() {
         LinearLayout r1 = row();
-        editButton(r1, "全选", 1f, new View.OnClickListener() { @Override public void onClick(View v) { selectAll(); } });
-        editButton(r1, "复制", 1f, new View.OnClickListener() { @Override public void onClick(View v) { copy(false); } });
-        editButton(r1, "剪切", 1f, new View.OnClickListener() { @Override public void onClick(View v) { copy(true); } });
-        editButton(r1, "粘贴", 1f, new View.OnClickListener() { @Override public void onClick(View v) { paste(); } });
+        editButton(r1, L.s("Select all", "全选"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { selectAll(); } });
+        editButton(r1, L.s("Copy", "复制"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { copy(false); } });
+        editButton(r1, L.s("Cut", "剪切"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { copy(true); } });
+        editButton(r1, L.s("Paste", "粘贴"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { paste(); } });
         keyboard.addView(r1, rowParams());
 
         LinearLayout r2 = row();
-        selectKey = editButton(r2, "选择", 1.3f, new View.OnClickListener() { @Override public void onClick(View v) { toggleSelect(); } });
+        selectKey = editButton(r2, L.s("Select", "选择"), 1.3f, new View.OnClickListener() { @Override public void onClick(View v) { toggleSelect(); } });
         selectKey.setSelected(selecting);
-        editButton(r2, "行首", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveLine(false); } });
-        editButton(r2, "上移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { arrow(KeyEvent.KEYCODE_DPAD_UP); } });
-        editButton(r2, "行尾", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveLine(true); } });
+        editButton(r2, L.s("Line start", "行首"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveLine(false); } });
+        editButton(r2, L.s("Up", "上移"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { arrow(KeyEvent.KEYCODE_DPAD_UP); } });
+        editButton(r2, L.s("Line end", "行尾"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveLine(true); } });
         keyboard.addView(r2, rowParams());
 
         LinearLayout r3 = row();
-        editButton(r3, "撤销", 1.3f, new View.OnClickListener() { @Override public void onClick(View v) { undo(); } });
-        editButton(r3, "左移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(-1); } });
-        editButton(r3, "下移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { arrow(KeyEvent.KEYCODE_DPAD_DOWN); } });
-        editButton(r3, "右移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(1); } });
+        editButton(r3, L.s("Undo", "撤销"), 1.3f, new View.OnClickListener() { @Override public void onClick(View v) { undo(); } });
+        editButton(r3, L.s("Left", "左移"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(-1); } });
+        editButton(r3, L.s("Down", "下移"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { arrow(KeyEvent.KEYCODE_DPAD_DOWN); } });
+        editButton(r3, L.s("Right", "右移"), 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(1); } });
         keyboard.addView(r3, rowParams());
 
         LinearLayout r4 = row();
-        editButton(r4, "返回键盘", 2f, new View.OnClickListener() { @Override public void onClick(View v) { openEdit(false); } });
-        editButton(r4, "退格", 1.1f, new View.OnClickListener() { @Override public void onClick(View v) { backspace(); } });
-        editButton(r4, "回车", 1.2f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } });
+        editButton(r4, L.s("Back to keyboard", "返回键盘"), 2f, new View.OnClickListener() { @Override public void onClick(View v) { openEdit(false); } });
+        editButton(r4, L.s("Del", "退格"), 1.1f, new View.OnClickListener() { @Override public void onClick(View v) { backspace(); } });
+        editButton(r4, L.s("Enter", "回车"), 1.2f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } });
         keyboard.addView(r4, rowParams());
     }
 
@@ -839,7 +839,7 @@ public class VeraImeService extends InputMethodService {
             else { c.sendKeyEvent(keyEv(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON));
                    c.sendKeyEvent(keyEv(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON)); }
         }
-        status("已全选");
+        status(L.s("All selected", "已全选"));
     }
 
     /** Copy (or cut) the selection.  We put the text on the clipboard ourselves when the app tells us what is
@@ -861,11 +861,11 @@ public class VeraImeService extends InputMethodService {
                 c.performContextMenuAction(cut ? android.R.id.cut : android.R.id.copy);
             }
             if (cut) c.commitText("", 1);
-            status((cut ? "已剪切 " : "已复制 ") + sel.length() + " 字");
+            status(String.format(cut ? L.s("Cut %d characters", "已剪切 %d 字") : L.s("Copied %d characters", "已复制 %d 字"), sel.length()));
         } else if (sel == null && c.performContextMenuAction(cut ? android.R.id.cut : android.R.id.copy)) {
-            status(cut ? "已剪切" : "已复制");
+            status(cut ? L.s("Cut", "已剪切") : L.s("Copied", "已复制"));
         } else {
-            status("请先选中文字（全选，或 选择 + 方向键）");
+            status(L.s("Select text first (Select all, or Select + arrow keys)", "请先选中文字（全选，或 选择 + 方向键）"));
             return;
         }
         selecting = false; selAnchor = -1;
@@ -896,11 +896,11 @@ public class VeraImeService extends InputMethodService {
         }
         if (text != null && text.length() > 0) {
             c.commitText(text.toString(), 1);
-            status("已粘贴 " + text.length() + " 字");
+            status(String.format(L.s("Pasted %d characters", "已粘贴 %d 字"), text.length()));
         } else if (c.performContextMenuAction(android.R.id.paste)) {
-            status("已粘贴");
+            status(L.s("Pasted", "已粘贴"));
         } else {
-            status("剪贴板是空的");
+            status(L.s("Clipboard is empty", "剪贴板是空的"));
         }
         selecting = false; selAnchor = -1;
         if (selectKey != null) selectKey.setSelected(false);
@@ -913,7 +913,7 @@ public class VeraImeService extends InputMethodService {
         int meta = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
         c.sendKeyEvent(keyEv(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, meta));
         c.sendKeyEvent(keyEv(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, meta));
-        status("撤销");
+        status(L.s("Undo", "撤销"));
     }
 
     private void toggleSelect() {
@@ -924,7 +924,7 @@ public class VeraImeService extends InputMethodService {
             if (et != null) selAnchor = et.startOffset + Math.min(et.selectionStart, et.selectionEnd);
         }
         if (selectKey != null) selectKey.setSelected(selecting);
-        status(selecting ? "编辑 · 选择中：用方向键扩大选区" : "编辑");
+        status(selecting ? L.s("Edit · selecting: extend with the arrow keys", "编辑 · 选择中：用方向键扩大选区") : L.s("Edit", "编辑"));
     }
 
     private KeyEvent keyEv(int action, int code, int meta) {
@@ -1042,7 +1042,7 @@ public class VeraImeService extends InputMethodService {
     private void updateKeyLabels() {
         if (numeric) return;
         if (modeKey != null) modeKey.setText(chinese ? "中" : "EN");
-        if (spaceKey != null) spaceKey.setText(chinese ? "空格" : "space");
+        if (spaceKey != null) spaceKey.setText(chinese ? L.s("Space", "空格") : "space");
         if (shiftKey != null) shiftKey.setText(shift ? "shift" : "Shift");
         for (TextView b : letterKeys) {
             String s = String.valueOf(b.getText());
@@ -1101,7 +1101,7 @@ public class VeraImeService extends InputMethodService {
         dismiss();
         InputConnection c = ic();
         if (c == null) return;
-        // 选中了文字（全选 / 选择 + 方向键）：退格删掉选中的部分。deleteSurroundingText 只删选区前面的一个字
+        // text is selected (Select all / Select + arrow keys): backspace deletes the selection. deleteSurroundingText would only delete one character before the selection
         CharSequence sel = c.getSelectedText(0);
         if (sel != null && sel.length() > 0) c.commitText("", 1);
         else c.deleteSurroundingText(1, 0);

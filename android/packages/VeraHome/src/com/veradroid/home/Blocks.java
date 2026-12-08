@@ -17,11 +17,13 @@ import android.widget.TextView;
 import java.util.Locale;
 
 /**
- * “方块”界面风格的共用控件：直角黑框卡片、黑底白字的分组标题条、中文标题上面一行可关掉的英文小字、
- * 步进器“‹ 值 ›”（代替滑条）、方块格子的级别条、“‹ 1/4 ›”翻页条、底部四个标签的导航。
+ * Shared widgets of the "blocks" UI style: square black-framed cards, white-on-black group header bars, an optional
+ * small English caption above each title, the "‹ value ›" stepper (instead of sliders), a block level bar, the
+ * "‹ 1/4 ›" pager and the four-tab bottom navigation.
  *
- * 墨水屏规则和经典风格一样：没有动画、没有按下高亮（点按在抬手时生效，见 {@link Ui#fast}）、纯黑白、
- * 改一个值只重画那一个控件。尺寸都按 dp 算，四种屏幕（1072/1236/1264/1272 宽）和横屏都用同一套比例。
+ * E-ink rules are the same as the classic style: no animation, no pressed highlight (taps fire on finger-up, see
+ * {@link Ui#fast}), pure black and white, and changing a value redraws only that widget. All sizes are in dp, so the
+ * four screens (1072/1236/1264/1272 wide) and landscape share the same proportions.
  */
 final class Blocks {
     private Blocks() { }
@@ -37,18 +39,18 @@ final class Blocks {
     static boolean color(Context c) { return true; }
 
 
-    /** 英文小字（每个中文标题上面那一行）。默认开，设置里可以关；色彩风格默认不显示（更干净）。 */
+    /** Small English captions (the line above each title). On by default, can be turned off in Settings; the colour style hides them by default (cleaner). */
     static boolean caps(Context c) {
         try { return Store.prefs(c, "home").getBoolean(CAPS_KEY, !color(c)); } catch (Throwable t) { return !color(c); }
     }
 
     static int dp(Context c, int v) { return Ui.dp(c, v); }
 
-    // ------------------------------------------------------------------ 墨水屏动画（设置 → 显示与刷新 → 动画：关 / 简洁 / 完整）
+    // ------------------------------------------------------------------ e-ink animation (Settings → Display & refresh → Animation: off / simple / full)
 
     static final String ANIM_KEY = "ui_anim";
-    static final String[] ANIM_L = { "关", "简洁", "完整" };
-    /** 0 关，1 简洁（默认：换页 / 设置单用两三步硬件擦除），2 完整（再加按下反色、卡片加入时闪一下边框）。 */
+    static final String[] ANIM_L = L.a(new String[] { "Off", "Simple", "Full" }, new String[] { "关", "简洁", "完整" });
+    /** 0 off, 1 simple (default: two or three hardware wipe steps for page / settings changes), 2 full (adds press inversion and a frame flash when a card is added). */
     static int anim(Context c) {
         try { return Math.max(0, Math.min(2, Store.prefs(c, "home").getInt(ANIM_KEY, 1))); } catch (Throwable t) { return 1; }
     }
@@ -57,8 +59,9 @@ final class Blocks {
     static final int KIND_PAGE = 0, KIND_SHEET = 1, KIND_LIST = 2;
 
     /**
-     * 下一次画面变化用墨水屏控制器的硬件擦除（MTK swipe，显示桥的 SWIPE 一次性命令）：只有几步，不是连续动画；
-     * 中间帧是控制器自己的快刷，最后一帧是 REAGL（GLR16），不闪、不留残影。i.MX 的机型没有这个功能，桥会直接照常刷新。
+     * The next screen change uses the EPD controller's hardware wipe (MTK swipe, the display bridge's one-shot SWIPE
+     * command): only a few steps, not a continuous animation; the middle frames are the controller's own fast updates
+     * and the last frame is REAGL (GLR16), no flash and no ghosting. i.MX models lack this; the bridge just refreshes normally.
      */
     /** A full panel refresh after switching launcher pages: colour partial updates leave ghosting. */
     static void tabRefresh(Context c) {
@@ -69,13 +72,14 @@ final class Blocks {
         if (color(c)) return;   // colour refreshes ignore the swipe and the gray pre-pass only costs time
         int lv = anim(c);
         if (lv == 0) return;
-        int steps = kind == KIND_LIST ? lv : lv + 1;   // 简洁：翻列表 1 步、换页 / 设置单 2 步；完整：2 / 3 步
+        int steps = kind == KIND_LIST ? lv : lv + 1;   // simple: 1 step for list pages, 2 for page / sheet changes; full: 2 / 3 steps
         HostLink.epd("SWIPE " + dir + " " + steps);
     }
 
     /**
-     * 和 {@link Ui#fast} 一样抬手时才生效；动画选“完整”时，按下的那一刻把这个方块反色（墨水屏上是一次很快的小块 DU 刷新），
-     * 抬手时还原，像 Kobo 原生的按下反馈。其余档位不画按下状态（少一次刷新）。
+     * Like {@link Ui#fast}, fires on finger-up. With animation set to "full", the block is inverted while pressed (a quick
+     * small DU update on e-ink) and restored on release, like Kobo's native press feedback. Other levels draw no pressed
+     * state (one refresh fewer).
      */
     static void fast(final View v) {
         final int slop = android.view.ViewConfiguration.get(v.getContext()).getScaledTouchSlop();
@@ -114,7 +118,7 @@ final class Blocks {
         });
     }
 
-    /** 直角黑框（墨水屏上圆角边缘会抖成灰点，方块风格全部用直角）。 */
+    /** Square black frame (rounded edges dither into gray dots on e-ink, so the blocks style uses square corners only). */
     static GradientDrawable box(Context c, int strokePx, boolean filled) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(filled ? Color.BLACK : Color.WHITE);
@@ -122,14 +126,15 @@ final class Blocks {
         return g;
     }
 
-    /** 外框线宽：屏幕越密越粗一点（PW6 上 3 像素）。 */
+    /** Frame stroke width: a little thicker on denser screens (3 px on the PW6). */
     static int stroke(Context c) { return Math.max(2, Math.round(c.getResources().getDisplayMetrics().density * 1.5f)); }
-    /** 硬投影的宽度：框的右边和下边多一条实心黑边，看起来是“压”在纸上的方块。 */
+    /** Hard shadow width: an extra solid black edge on the right and bottom, so the block looks "pressed" onto the paper. */
     static int shade(Context c) { return color(c) ? 0 : Math.max(3, dp(c, 3)); }
 
     /**
-     * 方块风格的主框：直角黑框 + 右下方实心投影（不是灰色渐变，墨水屏上是纯黑），可选一圈内框（双线）。
-     * 框画在 [0, w-投影) × [0, h-投影)，投影在右边和下边；放内容的控件要在右边和下边多留出投影的宽度（见 {@link #framePad}）。
+     * Main frame of the blocks style: square black frame + solid shadow at the bottom right (not a gray gradient; pure
+     * black on e-ink), with an optional inner frame (double line). The frame is drawn in [0, w-shadow) × [0, h-shadow) and
+     * the shadow on the right and bottom; content views must leave the shadow width free on those sides (see {@link #framePad}).
      */
     static final class Frame extends android.graphics.drawable.Drawable {
         private final Paint p = new Paint();
@@ -187,15 +192,17 @@ final class Blocks {
     }
 
     /**
-     * 首页有壁纸时卡片里面的白底有多“实”（255 = 实心白，壁纸只在卡片之间露出来）。只有首页画在壁纸上，
-     * 别的页面底下是白纸，半透明的白和实心白画出来一样，所以用一个全局值就够了（HomeActivity.blocksWall 设）。
+     * How solid the white inside cards is when the home page has a wallpaper (255 = solid white; the wallpaper only shows
+     * between cards). Only the home page draws over the wallpaper; other pages sit on white paper where translucent and
+     * solid white look the same, so one global value is enough (set by HomeActivity.blocksWall).
      */
     static volatile int veil = 255;
     static final String WALLCARD_KEY = "blk_wallcard";
-    static final String[] WALLCARD_L = { "实心白卡片", "半透明", "通透" };
+    static final String[] WALLCARD_L = L.a(new String[] { "Solid white cards", "Translucent", "See-through" }, new String[] { "实心白卡片", "半透明", "通透" });
     /**
-     * 半透明不用半透明的白（墨水屏的“对比度”会把淡灰拉成白，半透明和实心看起来一样），而是“纱窗”：
-     * 4×4 里 12 个（半透明）/ 8 个（通透）像素涂白，其余露出壁纸。值 = 涂白的像素数，16 = 实心。
+     * Translucency does not use translucent white (the e-ink "contrast" setting pushes light gray to white, so it would
+     * look solid) but a "screen": 12 (translucent) / 8 (see-through) of every 4×4 pixels are painted white and the rest show
+     * the wallpaper. Value = number of white pixels, 16 = solid.
      */
     private static final int[] WALLCARD_A = { 16, 12, 8 };
     static int wallCardAlpha(Context c) {
@@ -204,7 +211,7 @@ final class Blocks {
         return WALLCARD_A[m < 0 || m >= WALLCARD_A.length ? 0 : m] >= 16 ? 255 : WALLCARD_A[m];
     }
     private static final android.util.SparseArray<android.graphics.BitmapShader> SCREENS = new android.util.SparseArray<android.graphics.BitmapShader>();
-    /** 按 veil 填白：255 = 实心；否则用“纱窗”网点。 */
+    /** Fill white according to veil: 255 = solid; otherwise the "screen" dot pattern. */
     static void fillWhite(Canvas c, int l, int t, int r, int b, Paint p) {
         int v = veil;
         p.setColor(Color.WHITE);
@@ -223,7 +230,7 @@ final class Blocks {
         p.setShader(null);
     }
 
-    /** 没有框的一块白底，跟着 {@link #veil}（首页标题行压在壁纸上时用）。 */
+    /** A frameless white background following {@link #veil} (for the home title row over the wallpaper). */
     static final class Veil extends android.graphics.drawable.Drawable {
         private final Paint p = new Paint();
         @Override public void draw(Canvas c) { android.graphics.Rect r = getBounds(); fillWhite(c, r.left, r.top, r.right, r.bottom, p); }
@@ -237,14 +244,14 @@ final class Blocks {
     static Frame plain(Context c) { return new Frame(c, false, false, false); }
     static Frame plainFilled(Context c) { return new Frame(c, false, false, true); }
 
-    /** 给带投影的框设内边距：四边 pad，右边和下边再加投影宽度。 */
+    /** Padding for a shadowed frame: pad on all sides, plus the shadow width on the right and bottom. */
     static void framePad(View v, int padDp) {
         Context c = v.getContext();
         int p = dp(c, padDp), s = shade(c);
         v.setPadding(p, p, p + s, p + s);
     }
 
-    /** 小号英文大写字（关掉英文小字时返回 GONE 的控件，调用方不用判断）。 */
+    /** Small uppercase English caption (returns a GONE view when captions are off, so callers need not check). */
     static TextView cap(Context c, String en) {
         TextView t = Ui.text(c, en == null ? "" : en.toUpperCase(Locale.US), 10, true);
         t.setLetterSpacing(0.08f);
@@ -255,11 +262,16 @@ final class Blocks {
         return t;
     }
 
-    /** 英文小字 + 中文标题，竖着两行。 */
+    /** In the English UI the title is often the same words as the English caption: don't show them twice. */
+    static boolean sameText(String en, String title) {
+        return en != null && title != null && en.trim().equalsIgnoreCase(title.trim());
+    }
+
+    /** English caption + title, stacked in two lines. */
     static LinearLayout titled(Context c, String en, String zh, float sp, boolean bold) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.addView(cap(c, en));
+        l.addView(cap(c, sameText(en, zh) ? null : en));
         TextView t = Ui.text(c, zh, sp, bold);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
@@ -267,7 +279,7 @@ final class Blocks {
         return l;
     }
 
-    /** 黑底白字的分组标题条。 */
+    /** Group header bar, white on black. */
     static TextView header(Context c, String zh) {
         TextView t = Ui.text(c, zh, 15, true);
         if (color(c)) {
@@ -289,7 +301,7 @@ final class Blocks {
         return t;
     }
 
-    /** 竖排的卡片：2 像素直角黑框。 */
+    /** Vertical card: 2 px square black frame. */
     static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -299,14 +311,14 @@ final class Blocks {
     }
 
     /**
-     * 空状态 / 读取中：居中一个带框的图标、一行粗体标题、一行说明；读取中再加一条方块进度（静止的，不做动画）。
-     * 用来代替一句孤零零的提示文字。
+     * Empty / loading state: a centred framed icon, a bold title line and a hint line; loading adds a block progress bar
+     * (static, not animated). Used instead of a lone line of hint text.
      */
     static LinearLayout empty(Context c, Icons.Kind icon, String title, String hint, boolean loading) {
         return empty(c, icon, 30, title, hint, loading);
     }
 
-    /** 图标尺寸可调的版本（边框和图标一起缩）。 */
+    /** Variant with adjustable icon size (frame and icon scale together). */
     static LinearLayout empty(Context c, Icons.Kind icon, int iconDp, String title, String hint, boolean loading) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -340,7 +352,7 @@ final class Blocks {
         return l;
     }
 
-    /** 黑底白字的小标签（“继续阅读”）。 */
+    /** Small white-on-black label ("Continue reading"). */
     static TextView chip(Context c, String s) {
         TextView t = Ui.text(c, s, 13, true);
         t.setTextColor(Color.WHITE);
@@ -355,7 +367,7 @@ final class Blocks {
         return t;
     }
 
-    /** 文件类型角标：细框里的 TXT / EPUB / JPG。 */
+    /** File type badge: TXT / EPUB / JPG in a thin frame. */
     static TextView badge(Context c, String s) {
         TextView t = Ui.text(c, s, 9, true);
         t.setBackground(plain(c));
@@ -370,7 +382,7 @@ final class Blocks {
     static LinearLayout.LayoutParams match() { return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); }
     static LinearLayout.LayoutParams gap(Context c, int topDp) { LinearLayout.LayoutParams p = match(); p.topMargin = dp(c, topDp); return p; }
 
-    /** 设置行：左边中文 + 英文小字，右边一个控件；下面一条细线。 */
+    /** Settings row: title + English caption on the left, a control on the right; a thin rule below. */
     static LinearLayout row(Context c, String zh, String en, View control) {
         LinearLayout r = new LinearLayout(c);
         r.setOrientation(LinearLayout.HORIZONTAL);
@@ -381,17 +393,17 @@ final class Blocks {
         left.setOrientation(LinearLayout.VERTICAL);
         TextView t = Ui.text(c, zh, 17, true);
         left.addView(t);
-        left.addView(cap(c, en));
+        left.addView(cap(c, sameText(en, zh) ? null : en));
         r.addView(left, weight(1));
         if (control != null) r.addView(control);
         return r;
     }
 
-    /** 竖排列表里两行之间的细线。 */
+    /** Thin rule between two rows of a vertical list. */
     static View hair(Context c) { return Ui.rule(c, 1, color(c) ? Palette.LINE : Color.BLACK); }
     static View vrule(Context c) { View v = new View(c); v.setBackgroundColor(color(c) ? Palette.LINE : Color.BLACK); return v; }
 
-    /** 统计小方块：英文小字、中文名、右下大数字。 */
+    /** Small stat tile: English caption, name, big number at the bottom right. */
     static LinearLayout tile(Context c, String en, String zh, String value) {
         LinearLayout t = new LinearLayout(c);
         t.setOrientation(LinearLayout.HORIZONTAL);
@@ -413,7 +425,7 @@ final class Blocks {
         return t;
     }
 
-    /** 竖排的统计格：大数字在上，名字在下（“我的”页三格一排）。 */
+    /** Vertical stat cell: big number on top, name below (three per row on the Me page). */
     static LinearLayout stat(Context c, String value, String zh, String en) {
         LinearLayout t = new LinearLayout(c);
         t.setOrientation(LinearLayout.VERTICAL);
@@ -430,7 +442,7 @@ final class Blocks {
         return t;
     }
 
-    /** 列表里一行可以点的条目：居中的中文 + 小字说明，右边一个 ›（“我的”页的设置分类）。 */
+    /** A tappable list row: title + small hint, with a › on the right (settings categories on the Me page). */
     static LinearLayout navRow(Context c, String zh, String hint, View.OnClickListener l) {
         LinearLayout r = new LinearLayout(c);
         r.setOrientation(LinearLayout.HORIZONTAL);
@@ -452,7 +464,7 @@ final class Blocks {
         }
         r.addView(mid, weight(1));
         Icons.IconView chev = new Icons.IconView(c, Icons.Kind.CHEV_R);
-        if (color(c)) chev.setColor(Palette.INK);   // 行尾箭头统一黑色
+        if (color(c)) chev.setColor(Palette.INK);   // row-end arrows are always black
         r.addView(chev, lp(dp(c, 18), dp(c, 18)));
         r.setClickable(true);
         r.setOnClickListener(l);
@@ -460,7 +472,7 @@ final class Blocks {
         return r;
     }
 
-    /** 方框里的图标按钮（页面右上角的“⋯”、设置页的返回）。 */
+    /** Icon button in a square frame (the "⋯" at a page's top right, Back on settings pages). */
     static View squareButton(Context c, Icons.Kind k, View.OnClickListener l) {
         FrameLayout f = new FrameLayout(c);
         f.setBackground(frame(c));
@@ -476,7 +488,7 @@ final class Blocks {
         return f;
     }
 
-    /** 文字按钮：直角黑框，filled = 黑底白字。 */
+    /** Text button: square black frame; filled = white on black. */
     static TextView button(Context c, String s, boolean filled, View.OnClickListener l) {
         TextView t = Ui.text(c, s, 16, true);
         t.setGravity(Gravity.CENTER);
@@ -495,7 +507,7 @@ final class Blocks {
         return t;
     }
 
-    /** 页面最上面的标题区：英文小字一行（可以带数字，如 “LIBRARY / 12 BOOKS”）、大标题、右边一个方框按钮。 */
+    /** Page title area: an English caption line (may include numbers, e.g. "LIBRARY / 12 BOOKS"), a big title, and a square button on the right. */
     static LinearLayout pageHead(Context c, String en, String zh, View right) {
         LinearLayout h = new LinearLayout(c);
         h.setOrientation(LinearLayout.HORIZONTAL);
@@ -509,8 +521,8 @@ final class Blocks {
 
 
     /**
-     * 单独一个 Activity（Wi-Fi、蓝牙、存储空间、统计……）在方块风格下的页头：英文小字 + 大标题，右边是 extra（可以没有）和一个返回方块。
-     * 和“我的”下面的设置页同一个样子。
+     * Page header for a standalone Activity (Wi-Fi, Bluetooth, Storage, Stats…) in the blocks style: English caption + big
+     * title, with extra (optional) and a Back block on the right. Same look as the settings pages under Me.
      */
     static LinearLayout activityHead(final android.app.Activity a, String en, String zh, View extra) {
         LinearLayout right = new LinearLayout(a);
@@ -527,8 +539,8 @@ final class Blocks {
     }
 
     /**
-     * 别的应用上面的状态栏（StatusBarService，18dp 高，盖在窗口上面）在这一页会不会显示：显示的话内容从它下面开始。
-     * 这几页自己在 onResume 里把状态栏藏起来了（setSuppressed），不用让。
+     * Whether the status bar shown over other apps (StatusBarService, 18dp tall, drawn over the window) appears on this page;
+     * if so, content starts below it. These pages hide the status bar themselves in onResume (setSuppressed), so no inset.
      */
     static int statusInset(android.app.Activity a) {
         if (a instanceof StatsActivity || a instanceof StorageActivity || a instanceof BackupActivity || a instanceof TransferActivity || a instanceof HomeActivity) return 0;
@@ -537,8 +549,8 @@ final class Blocks {
     }
 
     /**
-     * 在已经有左右边距的根布局里加方块页头（根布局的边距改成 16dp，页头自己不再留左右边距）。
-     * 给那些整页是一个竖排 LinearLayout 的 Activity 用：只换页头，下面的内容照旧。
+     * Adds a blocks page header into a root layout that already has side padding (the root padding becomes 16dp and the
+     * header itself has no side padding). For Activities whose page is one vertical LinearLayout: only the header changes.
      */
     static LinearLayout headInto(android.app.Activity a, LinearLayout root, String en, String zh, View extra) {
         Ui.noOverlay(a);
@@ -550,8 +562,8 @@ final class Blocks {
     }
 
     /**
-     * 只能整页翻的内容区（PageScrollView）+ 下面的翻页条“‹ 1/3 ›”（只有一页时不占地方）。
-     * 翻页停在条目的边上（见 PageScrollView.page），一次只换一次画面。
+     * Content area that only turns whole pages (PageScrollView) + the "‹ 1/3 ›" pager below (takes no space with one page).
+     * Pages stop at item edges (see PageScrollView.page), one screen update per turn.
      */
     static LinearLayout paged(Context c, View content) {
         LinearLayout box = new LinearLayout(c);
@@ -580,9 +592,10 @@ final class Blocks {
     }
 
     /**
-     * 老样子的简单页（大标题、中间一个列表、最下面一排“返回 / 刷新…”）在方块风格下换装：
-     * 大标题换成方块页头（右边返回方块），最下面那排去掉“返回”、其余按钮等宽；能拖着滚的 ScrollView 换成整页翻 + 翻页条。
-     * 经典风格什么都不做。actions 的第一个按钮必须是“返回”。
+     * Restyles an old simple page (big title, a list, a bottom row of "Back / Refresh…") for the blocks style: the title
+     * becomes a blocks page header (Back block on the right), the bottom row loses "Back" and the remaining buttons get equal
+     * width; a drag-scrolling ScrollView becomes whole-page turning + pager. Does nothing in the classic style. The first
+     * button in actions must be "Back".
      */
     static void restyle(android.app.Activity a, LinearLayout page, TextView title, LinearLayout actions, String en) {
         if (!on(a)) return;
@@ -612,8 +625,8 @@ final class Blocks {
     }
 
     /**
-     * 老样子的“‹ 标题”顶栏（+ 下面一条线）在方块风格下换成方块页头；extra 是原来顶栏右边的按钮（可以为 null，会从顶栏里拿出来）。
-     * 经典风格什么都不做。
+     * Replaces the old "‹ Title" top bar (+ the rule below it) with a blocks page header; extra is the button that was on the
+     * right of the old bar (may be null; it is taken out of the bar). Does nothing in the classic style.
      */
     static void restyleTop(android.app.Activity a, LinearLayout page, View top, View rule, String en, String zh, View extra) {
         if (!on(a)) return;
@@ -623,7 +636,7 @@ final class Blocks {
         headInto(a, page, en, zh, extra);
     }
 
-    /** 把几个控件从原来的父布局里拿出来，放进一个带投影的双线框（方块风格的主卡片）。 */
+    /** Moves views out of their parents into a shadowed double-line frame (the main card of the blocks style). */
     static LinearLayout boxed(Context c, View... views) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -634,7 +647,7 @@ final class Blocks {
         return l;
     }
 
-    /** 列表里的小标题：方块风格是黑底白字的标题条，经典风格是粗体字。 */
+    /** List subheading: a white-on-black header bar in the blocks style, bold text in the classic style. */
     static TextView sectionTitle(Context c, String s, float classicSp) {
         if (on(c)) {
             TextView h = header(c, s);
@@ -648,16 +661,16 @@ final class Blocks {
         return h;
     }
 
-    /** 列表里两行之间的线：方块风格是黑色细线，经典风格是浅灰线。 */
+    /** Rule between list rows: thin black in the blocks style, light gray in the classic style. */
     static View sep(Context c) { return on(c) ? hair(c) : Ui.rule(c, 1, Color.LTGRAY); }
 
     /**
-     * 盖在别的页面上的单子（切换应用、每个应用的显示效果）：双线框 + 投影，左右上下留 16dp 透明的边，框整个看得见。
-     * 返回给 setContentView 用的外层。
+     * A sheet over another page (app switcher, per-app display settings): double frame + shadow with a 16dp transparent
+     * margin all round so the whole frame is visible. Returns the outer view for setContentView.
      */
     static View sheet(android.app.Activity a, LinearLayout root) { return sheet(a, root, true); }
 
-    /** see-through = 单子以外透明（下面的应用看得见，主题是悬浮窗口时）；否则单子以外白色（不透明的 Activity 下面不画，透明会是黑的）。 */
+    /** see-through = transparent outside the sheet (the app below shows, for floating-window themes); otherwise white outside (nothing is drawn below an opaque Activity, so transparent would be black). */
     static View sheet(android.app.Activity a, LinearLayout root, boolean seeThrough) {
         int ip = dp(a, 14) + stroke(a);
         root.setBackground(frameDouble(a));
@@ -670,7 +683,7 @@ final class Blocks {
         return wrap;
     }
 
-    /** 分组框：黑底标题条（title 为 null 时没有）+ 带投影的外框，里面的行用 {@link #addRow} 加（行之间细线）。 */
+    /** Group box: header bar (none if title is null) + shadowed frame; add rows with {@link #addRow} (thin rules between rows). */
     static LinearLayout group(Context c, String title) {
         LinearLayout g = new LinearLayout(c);
         g.setOrientation(LinearLayout.VERTICAL);
@@ -688,7 +701,7 @@ final class Blocks {
         g.addView(row, match());
     }
 
-    /** 页面最下面的一排按钮（返回 / 刷新……）：上面一条粗黑线，按钮等宽。 */
+    /** Bottom row of page buttons (Back / Refresh…): a thick black rule above, equal-width buttons. */
     static LinearLayout bottomBar(Context c) {
         LinearLayout b = new LinearLayout(c);
         b.setOrientation(LinearLayout.HORIZONTAL);
@@ -698,9 +711,10 @@ final class Blocks {
     }
 
     /**
-     * 分页列表（和“文件”页一样）：双线框里一页放整数行，下面翻页条；划一下或点箭头翻页，一次只换一页的行（墨水屏一次刷新）。
-     * 行高固定（rowDp），所以每页正好放整行，不会有半行。调用方给行数和每一行的控件，数据变了调 {@link #refresh()}。
-     * 没有数据时显示 empty（可以为 null）。
+     * Paged list (like the Files page): a whole number of rows per page in a double frame, pager below; swipe or tap the
+     * arrows to turn, one page of rows at a time (one e-ink refresh). Row height is fixed (rowDp), so pages hold whole rows,
+     * never half a row. The caller supplies the row count and each row view and calls {@link #refresh()} when data changes.
+     * Shows empty (may be null) when there is no data.
      */
     static final class PagedList extends LinearLayout {
         interface Rows { int count(); View row(int i); }
@@ -768,12 +782,12 @@ final class Blocks {
         }
     }
 
-    /** 列表里常用的一行：左边图标（可以没有）、中间粗体名字和一行说明，右边一个控件（可以没有）。 */
+    /** Common list row: icon on the left (optional), bold name and a hint line in the middle, a control on the right (optional). */
     static LinearLayout listRow(Context c, Icons.Kind icon, String name, String hint, View right) {
         return listRow(c, icon, 26, name, hint, right);
     }
 
-    /** 图标尺寸可调的版本：Wi-Fi 列表用 22dp，比默认的 26dp 收一点。 */
+    /** Variant with adjustable icon size: the Wi-Fi list uses 22dp, a little smaller than the default 26dp. */
     static LinearLayout listRow(Context c, Icons.Kind icon, int iconDp, String name, String hint, View right) {
         LinearLayout r = new LinearLayout(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -799,7 +813,7 @@ final class Blocks {
         }
         r.addView(mid, weight(1));
         if (right != null) {
-            LinearLayout.LayoutParams rp = right instanceof Icons.IconView ? lp(dp(c, 18), dp(c, 18))   // 图标没有自己的大小，不给定宽会占满一行
+            LinearLayout.LayoutParams rp = right instanceof Icons.IconView ? lp(dp(c, 18), dp(c, 18))   // icons have no intrinsic size; without a fixed width they fill the row
                 : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rp.leftMargin = dp(c, 8);
             r.addView(right, rp);
@@ -807,9 +821,9 @@ final class Blocks {
         return r;
     }
 
-    // ------------------------------------------------------------------ switch（方块开关）
+    // ------------------------------------------------------------------ switch (block toggle)
 
-    /** 方框开关：开 = 右半边一个实心黑方块，关 = 左半边一个空心小方块。点一下切换，只重画它自己。 */
+    /** Framed switch: on = a solid black block on the right half, off = a small hollow block on the left. Tap to toggle; only it redraws. */
     static final class Switch extends View {
         private boolean on;
         private final Icons.Toggle.Listener l;
@@ -850,9 +864,9 @@ final class Blocks {
         }
     }
 
-    // ------------------------------------------------------------------ stepper “‹ 值 ›”
+    // ------------------------------------------------------------------ stepper "‹ value ›"
 
-    /** 步进器：两边是方框箭头，中间是框起来的当前值。一次走一格；改了只重画中间那格字。 */
+    /** Stepper: framed arrows on both sides, the current value framed in the middle. One step at a time; a change redraws only the middle text. */
     static final class Stepper extends LinearLayout {
         interface Listener { void onStep(int index); }
         private final String[] labels;
@@ -886,10 +900,10 @@ final class Blocks {
             syncArrows();
         }
 
-        /** 走到头以后从另一头接着（选项不分大小时用，比如字体、开关类）。 */
+        /** Wrap around at the ends (for unordered options such as fonts or on/off choices). */
         Stepper wrap() { wrap = true; syncArrows(); return this; }
 
-        /** 到第一项时左箭头变灰不可点，到最后一项时右箭头变灰不可点；循环模式下两端都可用。 */
+        /** At the first item the left arrow is grayed out and disabled, at the last item the right arrow; both stay enabled in wrap mode. */
         private void syncArrows() {
             setArrowEnabled(leftArrow, wrap || index > 0);
             setArrowEnabled(rightArrow, wrap || index < labels.length - 1);
@@ -899,10 +913,10 @@ final class Blocks {
             if (v == null) return;
             v.setEnabled(on);
             v.setClickable(on);
-            v.setAlpha(on ? 1f : 0.3f);   // 灰掉：墨水屏上约 30% 黑，和可用状态区分明显
+            v.setAlpha(on ? 1f : 0.3f);   // grayed: about 30% black on e-ink, clearly distinct from enabled
         }
 
-        /** 点中间的值：给“字体”这种选项多的打开一张选择表。 */
+        /** Tapping the middle value: opens a picker for options with many choices, such as fonts. */
         Stepper onValueTap(View.OnClickListener l) { value.setClickable(true); value.setOnClickListener(l); Blocks.fast(value); return this; }
 
         void setValueWidth(int dpw) { value.getLayoutParams().width = dp(getContext(), dpw); }
@@ -938,11 +952,12 @@ final class Blocks {
         int index() { return index; }
     }
 
-    // ------------------------------------------------------------------ block bar（方块级别条）
+    // ------------------------------------------------------------------ block bar (level in blocks)
 
     /**
-     * 一排方块表示级别（亮度 / 色温）：支持点按与按住左右拖动实时预览，抬手（或轻偏移触发 cancel）时生效；
-     * 点当前最后一格亮着的方块可退一格（能点回 0），点右侧百分比区域映射为满格。
+     * A row of blocks showing a level (brightness / warmth): tap, or hold and drag sideways for a live preview; it applies on
+     * finger-up (or on a cancel caused by slight movement). Tapping the last lit block steps back one (down to 0); tapping
+     * the percentage area on the right means full.
      */
     static final class BlockBar extends View {
         interface Listener { void onCommit(int level); }
@@ -963,7 +978,7 @@ final class Blocks {
         }
 
         void setListener(Listener l) { listener = l; setClickable(l != null); }
-        /** 真实值的范围（亮度 0..100 / 色温 0..24）；格子数不变，按比例换算。 */
+        /** Range of the real value (brightness 0..100 / warmth 0..24); the block count stays, values are scaled. */
         void setMax(int m) { max = Math.max(1, m); invalidate(); }
         void setValue(int v) { int nv = Math.max(0, Math.min(max, v)); if (nv != level || shown >= 0) { level = nv; shown = -1; invalidate(); } }
         int value() { return level; }
@@ -1013,7 +1028,7 @@ final class Blocks {
 
         private int xToTapValue(float x, int w) {
             if (x <= 0) return 0;
-            if (x >= w) return max;   // 右侧百分比区域映射到满格，不再丢触控
+            if (x >= w) return max;   // the percentage area on the right maps to full, so touches there are not lost
             int cell = Math.min(blocks - 1, (int) (x * blocks / Math.max(1, w)));
             int filled = Math.round(level * blocks / (float) max);
             int nb = cell + 1 == filled ? cell : cell + 1;
@@ -1049,7 +1064,7 @@ final class Blocks {
                 return true;
             }
             case MotionEvent.ACTION_CANCEL: {
-                // 手指轻偏移被父容器取消时，如果已经拖出有效预览值就提交，避免误取消回弹
+                // when the parent cancels after a slight finger movement, commit a valid preview value instead of snapping back
                 int nv = dragging && shown >= 0 ? shown : -1;
                 shown = -1;
                 dragging = false;
@@ -1064,7 +1079,7 @@ final class Blocks {
 
     // ------------------------------------------------------------------ segmented tabs
 
-    /** 连在一起的几格，选中的那格黑底白字（文件页的“最近 / 书籍 / 图片 / 笔记”、刷新档位）。 */
+    /** Joined segments, the selected one white on black (Files page "Recent / Books / Images / Notes", refresh profile). */
     static final class SegBar extends LinearLayout {
         interface Listener { void onPick(int i); }
         private final TextView[] cells;
@@ -1116,9 +1131,9 @@ final class Blocks {
         int selected() { return selected; }
     }
 
-    // ------------------------------------------------------------------ pager “‹ 1/4 ›”
+    // ------------------------------------------------------------------ pager "‹ 1/4 ›"
 
-    /** 翻页条：左右两个方框箭头，中间“第几页 / 共几页”（当前页码黑底）。 */
+    /** Pager: framed arrows left and right, "page / pages" in the middle (current page number on black). */
     static final class Pager extends LinearLayout {
         interface Listener { void onPage(int dir); }
         private final TextView cur, total;
@@ -1156,7 +1171,7 @@ final class Blocks {
             return f;
         }
 
-        /** 点中间的页码（目录：输入第几条）。 */
+        /** Tap on the middle page number (table of contents: enter an entry number). */
         void onMidTap(OnClickListener l) { View mid = getChildAt(2); mid.setClickable(true); mid.setOnClickListener(l); }
 
         void set(int page1, int pages) {
@@ -1168,7 +1183,7 @@ final class Blocks {
 
     // ------------------------------------------------------------------ bottom navigation
 
-    /** 底部四个标签：图标 + 名字，当前的那个上面压一条粗黑线、名字加粗。 */
+    /** Four bottom tabs: icon + name; the current one gets a thick black bar above and a bold name. */
     static final class Nav extends LinearLayout {
         interface Listener { void onTab(int i); }
         private final View[] marks;
@@ -1197,7 +1212,7 @@ final class Blocks {
                 LinearLayout pill = new LinearLayout(c);
                 pill.setOrientation(HORIZONTAL);
                 pill.setGravity(Gravity.CENTER);
-                // 药丸：白底 + 彩虹描边；彩虹斜纹只放在选中的那一枚上
+                // pill: white fill + rainbow border; the rainbow stripes are only on the selected tab
                 pill.setBackground(Palette.gradientBorder(c, Palette.PAPER,
                         new int[] { Palette.SKY, Palette.TEAL, Palette.BLUE, Palette.AMBER, Palette.PLUM }, 4, 31));
                 pill.setPadding(dp(c, 7), dp(c, 6), dp(c, 7), dp(c, 6));
@@ -1264,9 +1279,9 @@ final class Blocks {
             active = i;
             for (int k = 0; k < names.length; k++) {
                 boolean on = k == i;
-                Fonts.apply(names[k], floating || on);   // 底部 tab 文字始终加粗
+                Fonts.apply(names[k], floating || on);   // bottom tab labels are always bold
                 if (colored && floating) {
-                    // 选中页：白底 + 彩虹细斜纹 + 墨色描边，独立成一枚小贴纸
+                    // selected tab: white + thin rainbow stripes + ink border, a sticker of its own
                     cells[k].setBackground(on ? Palette.candy(getContext(), new int[] {
                             Palette.blend(Palette.CORAL, Palette.PAPER, 0.42f),
                             Palette.blend(Palette.AMBER, Palette.PAPER, 0.34f),

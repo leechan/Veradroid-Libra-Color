@@ -24,17 +24,17 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 蓝牙翻页器：扫描、配对、连接、取消配对，选翻页键发成什么键。
- * 蓝牙芯片和协议栈归 Kobo（com.lab126.btfd），Android 里没有蓝牙服务（BluetoothAdapter 扫不到任何东西），
- * 所以这里只是界面：命令经 FIFO 发给宿主（"bt scan" / "bt bond MAC" …，见 host/boot/lib/bt.sh），
- *   ctl/bt.list    名字\tMAC\t已配对\t已连接，一行一个（宿主扫描时每 3 秒重写一次）
- *   ctl/bt.result  这次操作：state=running|done，op，mac，ok，error，secs
- *   ctl/status     btsupported、bton、bt（按键桥在跑）、btdev、btmap、btswap、btbridge
- * 不轮询：inotify 等文件被替换。列表只在内容变了时整块重搭（一帧）。
+ * Bluetooth page turner: scan, pair, connect, unpair, and choose which key the page-turn buttons send.
+ * The Bluetooth chip and stack belong to Kobo (com.lab126.btfd); Android has no Bluetooth service (BluetoothAdapter finds nothing),
+ * so this is only a UI: commands go to the host via the FIFO ("bt scan" / "bt bond MAC" …, see host/boot/lib/bt.sh),
+ *   ctl/bt.list    name\tMAC\tpaired\tconnected, one per line (rewritten every 3 s while the host scans)
+ *   ctl/bt.result  current operation: state=running|done, op, mac, ok, error, secs
+ *   ctl/status     btsupported, bton, bt (key bridge running), btdev, btmap, btswap, btbridge
+ * No polling: inotify waits for the files to be replaced. The list is rebuilt as a whole (one frame) only when its content changed.
  */
 public class BluetoothActivity extends Activity {
     private static final String[] MAP_V = { "volume", "page", "dpad", "raw" };
-    private static final String[] MAP_L = { "音量键", "翻页键", "方向键", "原样" };
+    private static final String[] MAP_L = L.a(new String[] { "Volume keys", "Page keys", "D-pad", "As is" }, new String[] { "音量键", "翻页键", "方向键", "原样" });
     private static final java.util.regex.Pattern MAC = java.util.regex.Pattern.compile("^([0-9A-F]{2}:){5}[0-9A-F]{2}$");
 
     private final Handler handler = new Handler();
@@ -44,7 +44,7 @@ public class BluetoothActivity extends Activity {
     private Seg map, swap;
     private CtlWatch.Listener watch;
     private String lastList = null, lastStatus = null, lastResult = null;
-    private boolean busy;              // 宿主正在做一个蓝牙操作
+    private boolean busy;              // the host is running a Bluetooth operation
     private long busySince;
     private int busySecs;
     private String busyOp = "", busyName = "";
@@ -56,7 +56,7 @@ public class BluetoothActivity extends Activity {
         c.startActivity(i);
     }
 
-    /** 宿主报告这台机器有 Kobo 的蓝牙栈（旧宿主没有这个键：当没有）。 */
+    /** The host reports this device has Kobo's Bluetooth stack (older hosts lack this key: treated as no). */
     static boolean supported() {
         return "1".equals(HostLink.kv(HostLink.CTL + "status").get("btsupported"));
     }
@@ -73,7 +73,7 @@ public class BluetoothActivity extends Activity {
         root.setBackgroundColor(Color.WHITE);
         root.setPadding(dp(18), dp(12), dp(18), dp(12));
         blk = Blocks.on(this);
-        if (blk) Blocks.headInto(this, root, "Bluetooth / page turner", "蓝牙翻页器", Blocks.button(this, "扫描", true, new View.OnClickListener() {
+        if (blk) Blocks.headInto(this, root, "Bluetooth / page turner", L.s("Page turner", "蓝牙翻页器"), Blocks.button(this, L.s("Scan", "扫描"), true, new View.OnClickListener() {
             @Override public void onClick(View v) { scan(); }
         }));
         else {
@@ -82,31 +82,31 @@ public class BluetoothActivity extends Activity {
         hd.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         }));
-        TextView t = Ui.text(this, "蓝牙翻页器", 24, true); t.setPadding(dp(10), 0, 0, 0);
+        TextView t = Ui.text(this, L.s("Bluetooth page turner", "蓝牙翻页器"), 24, true); t.setPadding(dp(10), 0, 0, 0);
         hd.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        hd.addView(Ui.button(this, "扫描", 16, true, new View.OnClickListener() {
+        hd.addView(Ui.button(this, L.s("Scan", "扫描"), 16, true, new View.OnClickListener() {
             @Override public void onClick(View v) { scan(); }
         }));
         root.addView(hd);
         root.addView(Ui.rule(this, 2, Color.BLACK));
         }
 
-        // 蓝牙开关
+        // Bluetooth on/off
         LinearLayout pr = new LinearLayout(this);
         pr.setOrientation(LinearLayout.HORIZONTAL); pr.setGravity(Gravity.CENTER_VERTICAL);
         pr.setPadding(0, dp(8), 0, dp(4));
         power = Ui.text(this, "", 16, true);
         pr.addView(power, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        powerBtn = Ui.button(this, "打开蓝牙", 15, false, new View.OnClickListener() {
+        powerBtn = Ui.button(this, L.s("Turn on Bluetooth", "打开蓝牙"), 15, false, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean on = "1".equals(HostLink.kv(HostLink.CTL + "status").get("bton"));
-                send(on ? "disable" : "enable", null, on ? "正在关闭蓝牙…" : "正在打开蓝牙…（最多 15 秒）");
+                send(on ? "disable" : "enable", null, on ? L.s("Turning Bluetooth off…", "正在关闭蓝牙…") : L.s("Turning Bluetooth on… (up to 15 s)", "正在打开蓝牙…（最多 15 秒）"));
             }
         });
         pr.addView(powerBtn);
         root.addView(pr);
 
-        status = Ui.text(this, "正在读取…", 15, false); status.setPadding(0, dp(6), 0, dp(6));
+        status = Ui.text(this, L.s("Reading…", "正在读取…"), 15, false); status.setPadding(0, dp(6), 0, dp(6));
         root.addView(status);
         root.addView(Ui.rule(this, 1, Color.BLACK));
 
@@ -116,9 +116,9 @@ public class BluetoothActivity extends Activity {
         sv.addView(list, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        // 按键映射（宿主 bt map / bt swap，写进 settings.conf，按键桥立即换，不用重启）
+        // Key mapping (host bt map / bt swap, written to settings.conf; the key bridge switches at once, no restart needed)
         root.addView(Ui.rule(this, 1, Color.BLACK));
-        TextView ml = Ui.text(this, "翻页器的“下一页 / 上一页”发给应用的是", 15, true); ml.setPadding(0, dp(10), 0, dp(6));
+        TextView ml = Ui.text(this, L.s("The page turner's \"next / previous page\" is sent to apps as", "翻页器的“下一页 / 上一页”发给应用的是"), 15, true); ml.setPadding(0, dp(10), 0, dp(6));
         root.addView(ml);
         map = new Seg(this, MAP_L, 15, new Seg.Listener() {
             @Override public void onPick(int i) { HostLink.cmd("bt map " + MAP_V[i]); }
@@ -127,13 +127,14 @@ public class BluetoothActivity extends Activity {
         LinearLayout sr = new LinearLayout(this);
         sr.setOrientation(LinearLayout.HORIZONTAL); sr.setGravity(Gravity.CENTER_VERTICAL);
         sr.setPadding(0, dp(8), 0, 0);
-        sr.addView(Ui.text(this, "方向", 15, true), new LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT));
-        swap = new Seg(this, new String[] { "正常", "反过来" }, 15, new Seg.Listener() {
+        sr.addView(Ui.text(this, L.s("Direction", "方向"), 15, true), new LinearLayout.LayoutParams(dp(L.zh() ? 56 : 84), ViewGroup.LayoutParams.WRAP_CONTENT));
+        swap = new Seg(this, L.a(new String[] { "Normal", "Reversed" }, new String[] { "正常", "反过来" }), 15, new Seg.Listener() {
             @Override public void onPick(int i) { HostLink.cmd("bt swap " + i); }
         });
         sr.addView(swap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         root.addView(sr);
-        TextView mh = Ui.text(this, "微信读书等阅读应用：在阅读设置里打开“音量键翻页”。应用不认音量键时改成“翻页键”或“方向键”。", 13, false);
+        TextView mh = Ui.text(this, L.s("WeRead and other reading apps: turn on \"turn pages with volume keys\" in their reading settings. If an app ignores volume keys, switch to \"Page keys\" or \"D-pad\".",
+            "微信读书等阅读应用：在阅读设置里打开“音量键翻页”。应用不认音量键时改成“翻页键”或“方向键”。"), 13, false);
         mh.setPadding(0, dp(6), 0, dp(2));
         root.addView(mh);
         LinearLayout br = new LinearLayout(this);
@@ -141,7 +142,7 @@ public class BluetoothActivity extends Activity {
         br.setPadding(0, dp(4), 0, 0);
         bridge = Ui.text(this, "", 14, false);
         br.addView(bridge, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        bridgeBtn = Ui.button(this, "打开", 14, false, new View.OnClickListener() {
+        bridgeBtn = Ui.button(this, L.s("Turn on", "打开"), 14, false, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("bt bridge auto"); }
         });
         br.addView(bridgeBtn);
@@ -159,14 +160,14 @@ public class BluetoothActivity extends Activity {
             }
         };
         CtlWatch.add(watch);
-        // 上次没做完的操作（比如扫描中退出又进来）：接着显示进度
+        // An operation still unfinished (e.g. left during a scan and came back): keep showing its progress
         File rf = new File(HostLink.CTL + "bt.result");
         Map<String, String> r = HostLink.kv(rf.getPath());
         if ("running".equals(r.get("state")) && System.currentTimeMillis() - rf.lastModified() < (HostLink.num(r, "secs", 30) + 5) * 1000L) result();
         else status.setText("");
         HostLink.cmd("status");
         HostLink.cmd("bt list");
-        // 宿主没回 status（旧版宿主）：几秒后按现有文件判断
+        // Host did not answer status (older host): judge from the existing files after a few seconds
         handler.postDelayed(new Runnable() { @Override public void run() { renderStatus(true); } }, 5000);
     }
 
@@ -183,7 +184,7 @@ public class BluetoothActivity extends Activity {
         else renderStatus(false);
     }
 
-    // ---- 宿主状态：蓝牙开关、按键桥、映射 ----
+    // ---- host status: Bluetooth on/off, key bridge, mapping ----
     private void renderStatus(boolean initial) {
         Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         String key = new java.util.TreeMap<String, String>(st).toString();
@@ -191,19 +192,19 @@ public class BluetoothActivity extends Activity {
         lastStatus = key;
         String sup = st.get("btsupported");
         if (sup == null) {
-            power.setText("宿主程序太旧，不支持在这里配对");
+            power.setText(L.s("The host is too old to pair from here", "宿主程序太旧，不支持在这里配对"));
             powerBtn.setVisibility(View.GONE);
-            status.setText("请先更新 VeraDroid；或回到 Kobo，在“设置 → 蓝牙设备”里配对。");
+            status.setText(L.s("Please update VeraDroid first, or go back to Kobo and pair in \"Settings → Bluetooth devices\".", "请先更新 VeraDroid；或回到 Kobo，在“设置 → 蓝牙设备”里配对。"));
             return;
         }
         if (!"1".equals(sup)) {
-            power.setText("这台 Kobo 没有蓝牙");
+            power.setText(L.s("This Kobo has no Bluetooth", "这台 Kobo 没有蓝牙"));
             powerBtn.setVisibility(View.GONE);
             return;
         }
         boolean on = "1".equals(st.get("bton"));
-        set(power, on ? "蓝牙：已打开" : "蓝牙：已关闭");
-        ((android.widget.Button) powerBtn).setText(on ? "关闭" : "打开蓝牙");
+        set(power, on ? L.s("Bluetooth: on", "蓝牙：已打开") : L.s("Bluetooth: off", "蓝牙：已关闭"));
+        ((android.widget.Button) powerBtn).setText(on ? L.s("Turn off", "关闭") : L.s("Turn on Bluetooth", "打开蓝牙"));
         powerBtn.setVisibility(View.VISIBLE);
         String m = st.get("btmap");
         int mi = 0;
@@ -215,24 +216,25 @@ public class BluetoothActivity extends Activity {
             for (String d : dev.split(",")) {
                 int c = d.indexOf(':');
                 String n = c >= 0 ? d.substring(c + 1) : d;
-                if (n.equals("kindle-input-pt")) n = "Kobo 翻页器";
-                names += (names.length() > 0 ? "、" : "") + n;
+                if (n.equals("kindle-input-pt")) n = L.s("Kobo page turner", "Kobo 翻页器");
+                names += (names.length() > 0 ? L.s(", ", "、") : "") + n;
             }
         }
         String bb = st.get("btbridge");
         if ("1".equals(st.get("bt"))) {
-            set(bridge, names.length() > 0 ? "按键转发：运行中，正在接收 " + names : "按键转发：运行中，等翻页器连上（按一下它的键）");
+            set(bridge, names.length() > 0 ? L.s("Key forwarding: running, receiving from ", "按键转发：运行中，正在接收 ") + names
+                : L.s("Key forwarding: running, waiting for the page turner (press one of its keys)", "按键转发：运行中，等翻页器连上（按一下它的键）"));
             bridgeBtn.setVisibility(View.GONE);
         } else if ("0".equals(bb)) {
-            set(bridge, "按键转发：已关闭");
+            set(bridge, L.s("Key forwarding: off", "按键转发：已关闭"));
             bridgeBtn.setVisibility(View.VISIBLE);
         } else {
-            set(bridge, "按键转发：未启动（配对或连上翻页器后自动启动）");
+            set(bridge, L.s("Key forwarding: not started (starts automatically after pairing or connecting a page turner)", "按键转发：未启动（配对或连上翻页器后自动启动）"));
             bridgeBtn.setVisibility(View.GONE);
         }
     }
 
-    // ---- 设备列表 ----
+    // ---- device list ----
     private void renderList(String raw) {
         if (raw.equals(lastList)) return;
         lastList = raw;
@@ -245,13 +247,15 @@ public class BluetoothActivity extends Activity {
         list.removeAllViews();
         int np = 0, nn = 0;
         for (String[] d : devices) if ("1".equals(d[2])) np++; else nn++;
-        header("已配对");
-        if (np == 0) hint("还没有配对过的设备。");
+        header(L.s("Paired", "已配对"));
+        if (np == 0) hint(L.s("No paired devices yet.", "还没有配对过的设备。"));
         for (String[] d : devices) if ("1".equals(d[2])) list.addView(row(d));
-        header("附近的设备");
-        if (nn == 0) hint(busy && "scan".equals(busyOp) ? "正在找…" : "让翻页器进入配对模式（多数是长按开关键或配对键几秒，指示灯快闪），再点右上角“扫描”。");
+        header(L.s("Nearby devices", "附近的设备"));
+        if (nn == 0) hint(busy && "scan".equals(busyOp) ? L.s("Searching…", "正在找…")
+            : L.s("Put the page turner in pairing mode (usually hold the power or pair key for a few seconds until the light blinks fast), then tap \"Scan\" at top right.",
+                "让翻页器进入配对模式（多数是长按开关键或配对键几秒，指示灯快闪），再点右上角“扫描”。"));
         for (String[] d : devices) if (!"1".equals(d[2])) list.addView(row(d));
-        hint("点设备：配对 / 连接；点已连接的设备：断开；长按已配对的设备：取消配对。");
+        hint(L.s("Tap a device to pair / connect; tap a connected device to disconnect; long-press a paired device to unpair.", "点设备：配对 / 连接；点已连接的设备：断开；长按已配对的设备：取消配对。"));
     }
 
     private boolean blk;
@@ -292,25 +296,26 @@ public class BluetoothActivity extends Activity {
         col.addView(tn);
         col.addView(Ui.text(this, mac, 13, false));
         line.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        line.addView(Ui.text(this, conn ? "已连接" : paired ? "未连接 · 点击连接" : "点击配对", 16, conn));
+        line.addView(Ui.text(this, conn ? L.s("Connected", "已连接") : paired ? L.s("Not connected · tap to connect", "未连接 · 点击连接") : L.s("Tap to pair", "点击配对"), 16, conn));
         r.addView(line);
         r.addView(blk ? Blocks.hair(this) : Ui.rule(this, 1, Color.BLACK));
         if (blk) Blocks.fast(r);
         r.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (!paired) send("bond " + mac, name, "正在配对 " + name + "…（最多 45 秒；有的翻页器要先按一下键）");
-                else if (!conn) send("connect " + mac, name, "正在连接 " + name + "…（没反应就按一下翻页器的键）");
-                else new VeraDialog.Builder(BluetoothActivity.this).title(name).message("已连接。断开后按翻页器的键通常会自己再连上。")
-                        .negative("取消", null)
-                        .positive("断开", new Runnable() { @Override public void run() { send("disconnect " + mac, name, "正在断开 " + name + "…"); } })
+                if (!paired) send("bond " + mac, name, L.s("Pairing ", "正在配对 ") + name + L.s("… (up to 45 s; some page turners need a key press first)", "…（最多 45 秒；有的翻页器要先按一下键）"));
+                else if (!conn) send("connect " + mac, name, L.s("Connecting ", "正在连接 ") + name + L.s("… (if nothing happens, press a key on the page turner)", "…（没反应就按一下翻页器的键）"));
+                else new VeraDialog.Builder(BluetoothActivity.this).title(name).message(L.s("Connected. After disconnecting, pressing a key on the page turner usually reconnects it.", "已连接。断开后按翻页器的键通常会自己再连上。"))
+                        .negative(L.s("Cancel", "取消"), null)
+                        .positive(L.s("Disconnect", "断开"), new Runnable() { @Override public void run() { send("disconnect " + mac, name, L.s("Disconnecting ", "正在断开 ") + name + "…"); } })
                         .show();
             }
         });
         if (paired) r.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) {
-                new VeraDialog.Builder(BluetoothActivity.this).title("取消配对").message("取消和“" + name + "”的配对？以后要用得重新配对（翻页器要再进入配对模式）。")
-                        .negative("不了", null)
-                        .positive("取消配对", new Runnable() { @Override public void run() { send("unbond " + mac, name, "正在取消配对 " + name + "…"); } })
+                new VeraDialog.Builder(BluetoothActivity.this).title(L.s("Unpair", "取消配对"))
+                        .message(L.s("Unpair \"", "取消和“") + name + L.s("\"? To use it again you must pair again (the page turner has to enter pairing mode again).", "”的配对？以后要用得重新配对（翻页器要再进入配对模式）。"))
+                        .negative(L.s("No", "不了"), null)
+                        .positive(L.s("Unpair", "取消配对"), new Runnable() { @Override public void run() { send("unbond " + mac, name, L.s("Unpairing ", "正在取消配对 ") + name + "…"); } })
                         .show();
                 return true;
             }
@@ -318,21 +323,21 @@ public class BluetoothActivity extends Activity {
         return r;
     }
 
-    // ---- 操作 ----
+    // ---- operations ----
     private void scan() {
         Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
-        if (st.get("btsupported") == null) { status.setText("宿主程序太旧，不支持扫描。请先更新 VeraDroid。"); return; }
-        if (!"1".equals(st.get("bton"))) { status.setText("蓝牙没有打开：先点上面的“打开蓝牙”。"); return; }
-        send("scan", null, "正在扫描附近的设备…");
+        if (st.get("btsupported") == null) { status.setText(L.s("The host is too old to scan. Please update VeraDroid first.", "宿主程序太旧，不支持扫描。请先更新 VeraDroid。")); return; }
+        if (!"1".equals(st.get("bton"))) { status.setText(L.s("Bluetooth is off: tap \"Turn on Bluetooth\" above first.", "蓝牙没有打开：先点上面的“打开蓝牙”。")); return; }
+        send("scan", null, L.s("Scanning for nearby devices…", "正在扫描附近的设备…"));
     }
 
     private void send(String cmd, String name, String msg) {
         if (busy && System.currentTimeMillis() - busySince < (busySecs + 10) * 1000L) {
-            status.setText("请等当前操作做完（" + opName(busyOp) + "）");
+            status.setText(L.s("Please wait for the current operation to finish (", "请等当前操作做完（") + opName(busyOp) + L.s(")", "）"));
             return;
         }
         String[] p = cmd.split(" ");
-        if (p.length > 1 && !MAC.matcher(p[1]).matches()) { status.setText("设备地址不对"); return; }
+        if (p.length > 1 && !MAC.matcher(p[1]).matches()) { status.setText(L.s("Invalid device address", "设备地址不对")); return; }
         busy = true; busySince = System.currentTimeMillis(); busySecs = "scan".equals(p[0]) ? 18 : 45;
         busyOp = p[0]; busyName = name == null ? "" : name;
         status.setText(msg);
@@ -340,20 +345,20 @@ public class BluetoothActivity extends Activity {
         tick();
     }
 
-    /** 进度：每 3 秒改一次状态行的秒数（墨水屏只刷这一行）；宿主写回结果就停。 */
+    /** Progress: update the seconds in the status line every 3 s (e-ink refreshes only that line); stops when the host writes the result. */
     private final Runnable ticker = new Runnable() { @Override public void run() { tick(); } };
     private void tick() {
         handler.removeCallbacks(ticker);
         if (!busy) return;
         int s = (int) ((System.currentTimeMillis() - busySince) / 1000);
-        if (s > busySecs + 15) {   // 宿主一直没回：放弃等
+        if (s > busySecs + 15) {   // the host never answered: stop waiting
             busy = false;
-            status.setText(opName(busyOp) + "没有回应。宿主程序可能太旧，或 Kobo 的蓝牙服务没响应。");
+            status.setText(opName(busyOp) + L.s(": no response. The host may be too old, or Kobo's Bluetooth service is not responding.", "没有回应。宿主程序可能太旧，或 Kobo 的蓝牙服务没响应。"));
             return;
         }
         if (s >= 3) {
-            String base = status.getText().toString().replaceAll("（已等 \\d+ 秒）$", "");
-            status.setText(base + "（已等 " + (s / 3 * 3) + " 秒）");
+            String base = status.getText().toString().replaceAll("(（已等 \\d+ 秒）| \\(waited \\d+ s\\))$", "");
+            status.setText(base + L.s(" (waited ", "（已等 ") + (s / 3 * 3) + L.s(" s)", " 秒）"));
         }
         handler.postDelayed(ticker, 3000);
     }
@@ -366,8 +371,8 @@ public class BluetoothActivity extends Activity {
         String op = r.get("op") == null ? "" : r.get("op");
         String name = nameOf(r.get("mac"));
         if ("running".equals(r.get("state"))) {
-            // 宿主开始做了（也可能是进页面前别人发起的）：按宿主给的预计时长等
-            if (!busy) { busy = true; busySince = System.currentTimeMillis(); busyOp = op; status.setText(opName(op) + "中…"); }
+            // The host has started (possibly started by someone else before this page opened): wait for the duration the host gives
+            if (!busy) { busy = true; busySince = System.currentTimeMillis(); busyOp = op; status.setText(opName(op) + L.s(" in progress…", "中…")); }
             busySecs = HostLink.num(r, "secs", busySecs);
             tick();
             return;
@@ -378,22 +383,23 @@ public class BluetoothActivity extends Activity {
         boolean ok = "1".equals(r.get("ok"));
         String e = r.get("error") == null ? "" : r.get("error");
         String msg;
-        if ("busy".equals(e)) { msg = "宿主正在做另一项蓝牙操作，请稍等再试。"; busy = wasBusy; }
-        else if ("off".equals(e)) msg = "蓝牙没有打开：先点上面的“打开蓝牙”。";
-        else if ("unsupported".equals(e)) msg = "这台 Kobo 没有蓝牙。";
-        else if ("lipc".equals(e)) msg = "Kobo 的蓝牙服务没有响应，请稍后再试；一直不行就回 Kobo 的设置里关开一次蓝牙。";
-        else if ("badmac".equals(e)) msg = "设备地址不对。";
-        else if ("scan".equals(op)) msg = ok ? "扫描完成：找到 " + devices.size() + " 个设备。没看到翻页器就让它重新进入配对模式再扫一次。" : "扫描失败。";
+        if ("busy".equals(e)) { msg = L.s("The host is busy with another Bluetooth operation; please wait and try again.", "宿主正在做另一项蓝牙操作，请稍等再试。"); busy = wasBusy; }
+        else if ("off".equals(e)) msg = L.s("Bluetooth is off: tap \"Turn on Bluetooth\" above first.", "蓝牙没有打开：先点上面的“打开蓝牙”。");
+        else if ("unsupported".equals(e)) msg = L.s("This Kobo has no Bluetooth.", "这台 Kobo 没有蓝牙。");
+        else if ("lipc".equals(e)) msg = L.s("Kobo's Bluetooth service is not responding; please try again later. If it keeps failing, turn Bluetooth off and on in Kobo's settings.", "Kobo 的蓝牙服务没有响应，请稍后再试；一直不行就回 Kobo 的设置里关开一次蓝牙。");
+        else if ("badmac".equals(e)) msg = L.s("Invalid device address.", "设备地址不对。");
+        else if ("scan".equals(op)) msg = ok ? L.s("Scan finished: found ", "扫描完成：找到 ") + devices.size() + L.s(" devices. If the page turner is missing, put it in pairing mode again and scan again.", " 个设备。没看到翻页器就让它重新进入配对模式再扫一次。") : L.s("Scan failed.", "扫描失败。");
         else if ("bond".equals(op)) {
-            if (ok) msg = "已配对并连接：" + name + "。打开阅读应用按翻页器试试。";
-            else if ("notconnected".equals(e)) msg = "已配对：" + name + "。按一下翻页器的键让它连上。";
-            else if ("failed".equals(e)) msg = "配对失败：" + name + " 拒绝了配对。让它重新进入配对模式再点一次。";
-            else msg = "配对超时：确认 " + name + " 在配对模式（指示灯快闪），再点一次。";
+            if (ok) msg = L.s("Paired and connected: ", "已配对并连接：") + name + L.s(". Open a reading app and try the page turner.", "。打开阅读应用按翻页器试试。");
+            else if ("notconnected".equals(e)) msg = L.s("Paired: ", "已配对：") + name + L.s(". Press a key on the page turner to connect it.", "。按一下翻页器的键让它连上。");
+            else if ("failed".equals(e)) msg = L.s("Pairing failed: ", "配对失败：") + name + L.s(" refused to pair. Put it in pairing mode again and tap once more.", " 拒绝了配对。让它重新进入配对模式再点一次。");
+            else msg = L.s("Pairing timed out: make sure ", "配对超时：确认 ") + name + L.s(" is in pairing mode (light blinking fast) and tap again.", " 在配对模式（指示灯快闪），再点一次。");
         }
-        else if ("connect".equals(op)) msg = ok ? "已连接：" + name : "notpaired".equals(e) ? "还没配对，先点它配对。" : "没连上 " + name + "：按一下翻页器的键唤醒它，再点一次。";
-        else if ("disconnect".equals(op)) msg = ok ? "已断开：" + name : "断开超时。";
-        else if ("unbond".equals(op)) msg = ok ? "已取消配对：" + name : "取消配对超时，请再试一次。";
-        else if ("power".equals(op)) msg = ok ? ("1".equals(r.get("on")) ? "蓝牙已打开。" : "蓝牙已关闭。") : "蓝牙开关没有响应，请回 Kobo 的设置里试试。";
+        else if ("connect".equals(op)) msg = ok ? L.s("Connected: ", "已连接：") + name : "notpaired".equals(e) ? L.s("Not paired yet: tap it to pair first.", "还没配对，先点它配对。")
+            : L.s("Could not connect ", "没连上 ") + name + L.s(": press a key on the page turner to wake it, then tap again.", "：按一下翻页器的键唤醒它，再点一次。");
+        else if ("disconnect".equals(op)) msg = ok ? L.s("Disconnected: ", "已断开：") + name : L.s("Disconnect timed out.", "断开超时。");
+        else if ("unbond".equals(op)) msg = ok ? L.s("Unpaired: ", "已取消配对：") + name : L.s("Unpairing timed out; please try again.", "取消配对超时，请再试一次。");
+        else if ("power".equals(op)) msg = ok ? ("1".equals(r.get("on")) ? L.s("Bluetooth is on.", "蓝牙已打开。") : L.s("Bluetooth is off.", "蓝牙已关闭。")) : L.s("Bluetooth on/off did not respond; please try in Kobo's settings.", "蓝牙开关没有响应，请回 Kobo 的设置里试试。");
         else msg = "";
         status.setText(msg);
         HostLink.cmd("status");
@@ -406,13 +412,13 @@ public class BluetoothActivity extends Activity {
     }
 
     private static String opName(String op) {
-        if ("scan".equals(op)) return "扫描";
-        if ("bond".equals(op)) return "配对";
-        if ("connect".equals(op)) return "连接";
-        if ("disconnect".equals(op)) return "断开";
-        if ("unbond".equals(op)) return "取消配对";
-        if ("enable".equals(op) || "disable".equals(op) || "power".equals(op)) return "开关蓝牙";
-        return "蓝牙操作";
+        if ("scan".equals(op)) return L.s("Scan", "扫描");
+        if ("bond".equals(op)) return L.s("Pairing", "配对");
+        if ("connect".equals(op)) return L.s("Connecting", "连接");
+        if ("disconnect".equals(op)) return L.s("Disconnecting", "断开");
+        if ("unbond".equals(op)) return L.s("Unpairing", "取消配对");
+        if ("enable".equals(op) || "disable".equals(op) || "power".equals(op)) return L.s("Bluetooth on/off", "开关蓝牙");
+        return L.s("Bluetooth operation", "蓝牙操作");
     }
 
     private static void set(TextView t, String s) { if (!s.contentEquals(t.getText())) t.setText(s); }

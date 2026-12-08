@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/** EPUB/PDF 的封面、标题、作者，以及 Kobo 自带字体列表。 */
+/** EPUB/PDF cover, title and author, plus the list of Kobo's built-in fonts. */
 final class Books {
     private Books() { }
 
@@ -199,24 +199,24 @@ final class Books {
 
     static List<Font> fonts() {
         List<Font> out = new ArrayList<Font>();
-        out.add(new Font("系统默认", null));
-        addFont(out, "/system/fonts/DroidSansFallback.ttf", "系统黑体");
-        addFont(out, "/system/fonts/DroidSansMono.ttf", "等宽");
+        out.add(new Font(L.s("System default", "系统默认"), null));
+        addFont(out, "/system/fonts/DroidSansFallback.ttf", L.s("System Heiti", "系统黑体"));
+        addFont(out, "/system/fonts/DroidSansMono.ttf", L.s("Monospace", "等宽"));
         for (String dir : new String[] { "/data/media/0/KindleFonts", "/data/media/0/Fonts" }) {
             File[] fs = new File(dir).listFiles();
             if (fs == null) continue;
             for (File f : fs) {
                 String n = f.getName().toLowerCase(Locale.US);
                 if (n.startsWith(".") || !(n.endsWith(".ttf") || n.endsWith(".otf") || n.endsWith(".ttc"))) continue;
-                // Kobo 自带的字体有几十个文件（各种字重、各国文字）：只挑常用的几种。
-                // 用户自己导入的字体（Fonts，传书网页上传进来的）一个不漏地列出来——以前这里也套了同一个过滤，
-                // 文件名里没有 song / heiti / kai 的导入字体在“系统字体”里看不到。
+                // Kobo's built-in fonts are dozens of files (all weights, many scripts): pick only the common ones.
+                // Fonts the user imported (Fonts, uploaded via the Transfer web page) are all listed -- this used to
+                // apply the same filter, so imported fonts without song / heiti / kai in the file name were missing from "System font".
                 if (dir.endsWith("/KindleFonts") && !wanted(n)) continue;
-                if (f.length() < 1024) continue;   // 空文件 / 没传完
-                String label = FontMeta.of(f);                 // 优先显示字体内部名字
-                if (label == null) label = label(f.getName()); // 读不出来再退回文件名
-                // 两个文件名里都带 “wenkai”（自带霞鹭文楷 + 用户上传的霞鹭其它字重）会得到同一个中文标签：
-                // 以前在这里按标签去重，后一个被直接丢掉。重名时退回文件名，再重名才加序号。
+                if (f.length() < 1024) continue;   // Empty file / incomplete upload
+                String label = FontMeta.of(f);                 // Prefer the font's internal name
+                if (label == null) label = label(f.getName()); // Fall back to the file name if unreadable
+                // Two file names both containing "wenkai" (built-in LXGW WenKai + another LXGW weight the user uploaded) get the same label:
+                // this used to dedupe by label and silently drop the second. On a clash use the file name, and only then add a number.
                 String base = f.getName();
                 int dot = base.lastIndexOf('.');
                 if (dot > 0) base = base.substring(0, dot);
@@ -250,12 +250,12 @@ final class Books {
 
     private static String label(String file) {
         String n = file.toLowerCase(Locale.US);
-        if (n.contains("stsong")) return n.contains("tc") ? "宋体（繁）" : "宋体（Kobo）";
-        if (n.contains("stheiti")) return n.contains("tc") ? "黑体（繁）" : "黑体（Kobo）";
-        if (n.contains("wenkai")) return "楷书（霞鹜文楷）";
-        if (n.contains("kaiti")) return "楷体";
-        if (n.startsWith("bookerly")) return "Bookerly（英文）";
-        if (n.startsWith("baskerville")) return "Baskerville（英文）";
+        if (n.contains("stsong")) return n.contains("tc") ? L.s("Songti (TC)", "宋体（繁）") : L.s("Songti (Kobo)", "宋体（Kobo）");
+        if (n.contains("stheiti")) return n.contains("tc") ? L.s("Heiti (TC)", "黑体（繁）") : L.s("Heiti (Kobo)", "黑体（Kobo）");
+        if (n.contains("wenkai")) return L.s("Kaishu (LXGW WenKai)", "楷书（霞鹜文楷）");
+        if (n.contains("kaiti")) return L.s("Kaiti", "楷体");
+        if (n.startsWith("bookerly")) return L.s("Bookerly", "Bookerly（英文）");
+        if (n.startsWith("baskerville")) return L.s("Baskerville", "Baskerville（英文）");
         int dot = file.lastIndexOf('.');
         return dot > 0 ? file.substring(0, dot) : file;
     }

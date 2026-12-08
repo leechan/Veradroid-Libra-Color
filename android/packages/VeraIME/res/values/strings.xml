@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Vera 输入法</string>
+    <string name="app_name">Vera Keyboard</string>
+    <string name="test_name">Keyboard test</string>
+    <string name="subtype_pinyin">Chinese (Pinyin)</string>
 </resources>

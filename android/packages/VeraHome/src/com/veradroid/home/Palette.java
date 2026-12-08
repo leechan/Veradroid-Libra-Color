@@ -18,13 +18,13 @@ import android.graphics.drawable.GradientDrawable;
 import java.util.Calendar;
 
 /**
- * The colour palette of the "色彩" launcher style.
+ * The colour palette of the "Colour" launcher style.
  *
  * Kaleido 3 is a subtractive CFA panel: dark, saturated colours survive, very light tints
  * wash out to white and neon colours turn muddy. So the palette uses deep inks for text,
  * mid-dark saturated accents for blocks of colour, and only a few gentle tints as card mats.
  *
- * The accent follows the time of day ("晨光 / 午后 / 黄昏 / 夜色"): the home changes colour
+ * The accent follows the time of day ("morning / afternoon / dusk / night"): the home changes colour
  * through the day instead of being one fixed theme.
  */
 final class Palette {
@@ -70,7 +70,7 @@ final class Palette {
     /** The five-colour ribbon at the top of the home: the brand mark of the colour style. */
     static final int[] RIBBON = { CORAL, AMBER, TEAL, SKY, PLUM };
 
-    private static final String[] MOOD_NAME = { "夜色", "晨光", "午后", "黄昏" };
+    private static final String[] MOOD_NAME = L.a(new String[] { "Night", "Morning", "Afternoon", "Dusk" }, new String[] { "夜色", "晨光", "午后", "黄昏" });
 
     /** Fixed warm highlight for the selected bottom tab (the mood teal read as muddy green). */
     static final int ACCENT = CORAL;
@@ -107,12 +107,12 @@ final class Palette {
 
     static String greeting() {
         int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        if (h >= 6 && h < 8) return "早上好";
-        if (h >= 8 && h < 12) return "上午好";
-        if (h >= 12 && h < 14) return "中午好";
-        if (h >= 14 && h < 18) return "下午好";
-        if (h >= 18 && h < 22) return "晚上好";
-        return "夜深了";
+        if (h >= 6 && h < 8) return L.s("Good morning", "早上好");
+        if (h >= 8 && h < 12) return L.s("Good morning", "上午好");
+        if (h >= 12 && h < 14) return L.s("Good afternoon", "中午好");
+        if (h >= 14 && h < 18) return L.s("Good afternoon", "下午好");
+        if (h >= 18 && h < 22) return L.s("Good evening", "晚上好");
+        return L.s("Late night", "夜深了");
     }
 
     /** muted accent for a given tab: home / library / apps / me. */
@@ -190,7 +190,7 @@ final class Palette {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
-    /** 圆角填充 + 细边框（空状态卡片用）。strokePx 为物理像素，1 = 1px 细线。 */
+    /** Rounded fill + thin border (for empty-state cards). strokePx is in physical pixels, 1 = a 1px hairline. */
     static Drawable roundFillBorder(Context c, int fill, int border, int strokePx, int radiusDp) {
         return new RoundFillBorder(c, fill, border, strokePx, radiusDp);
     }
@@ -220,7 +220,7 @@ final class Palette {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
-    /** 纯色（可半透明）圆角填充：空状态卡片底。 */
+    /** Solid (possibly translucent) rounded fill: empty-state card background. */
     static Drawable roundFill(Context c, int color, int radiusDp) {
         return new RoundFill(c, color, radiusDp);
     }
@@ -242,7 +242,7 @@ final class Palette {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
-    /** 彩色圆点底 + 圆点彩虹描边：空状态卡片。 */
+    /** Coloured dot background + dotted rainbow outline: empty-state card. */
     static Drawable dottedField(Context c, int base, int[] colors, int[] edge, int strokeDp, int radiusDp, int gapDp) {
         return new DottedField(c, base, colors, edge, strokeDp, radiusDp, gapDp);
     }
@@ -282,19 +282,19 @@ final class Palette {
             c.clipPath(clip);
             fillP.setColor(base);
             c.drawRect(b, fillP);
-            float pad = Math.max(6f, Ui.dp(ctx, 11));   // 气泡离边框留出内边距
+            float pad = Math.max(6f, Ui.dp(ctx, 11));   // inner padding between bubbles and the frame
             float x0 = r.left + pad, x1 = r.right - pad, y0 = r.top + pad, y1 = r.bottom - pad;
             int cols = (int) ((x1 - x0) / period) + 2;
             int rows = (int) ((y1 - y0) / period) + 2;
             for (int row = 0; row < rows; row++) {
                 float y = y0 + period * 0.5f + row * period;
                 if (y > y1) break;
-                float off = (row % 2 == 0) ? 0f : period * 0.5f;   // 交错半格：间距完全均匀
+                float off = (row % 2 == 0) ? 0f : period * 0.5f;   // staggered by half a cell: perfectly even spacing
                 for (int i = 0; i < cols; i++) {
                     float x = x0 + period * 0.5f + off + i * period;
                     if (x > x1) break;
                     int col = colors[(row * cols + i) % colors.length];
-                    // 气泡：半透明的彩色圆 + 左上角一小块高光
+                    // bubble: a translucent coloured circle + a small highlight at the top left
                     dotP.setColor((col & 0x00FFFFFF) | 0xB0000000);
                     c.drawCircle(x, y, dot, dotP);
                     dotP.setColor(0xE6FFFFFF);
@@ -315,7 +315,7 @@ final class Palette {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
-    /** 糖果斜纹底 + 圆点彩虹描边：空状态卡片（和底部标签同一套底纹）。 */
+    /** Candy diagonal-stripe background + dotted rainbow outline: empty-state card (same pattern as the bottom tabs). */
     static Drawable dottedCandy(Context c, int base, int[] stripes, int[] edge, int strokeDp, int radiusDp, int gapDp) {
         return new DottedCandy(c, base, stripes, edge, strokeDp, radiusDp, gapDp);
     }
@@ -342,7 +342,7 @@ final class Palette {
             strokeP.setStyle(Paint.Style.STROKE);
             strokeP.setStrokeWidth(stroke);
             strokeP.setStrokeCap(Paint.Cap.ROUND);
-            if (gapDp > 0) strokeP.setPathEffect(new android.graphics.DashPathEffect(new float[] { 0.01f, gap }, 0));   // gap<=0: 实线
+            if (gapDp > 0) strokeP.setPathEffect(new android.graphics.DashPathEffect(new float[] { 0.01f, gap }, 0));   // gap<=0: solid line
         }
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
@@ -374,7 +374,7 @@ final class Palette {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
-    /** 彩色虚线描边（圆角）：空状态卡片用。 */
+    /** Coloured dashed outline (rounded): for empty-state cards. */
     static Drawable dashedBorder(Context c, int fill, int[] colors, int strokeDp, int radiusDp, int dashDp, int gapDp) {
         return new DashedBorder(c, fill, colors, strokeDp, radiusDp, dashDp, gapDp);
     }
@@ -417,7 +417,7 @@ final class Palette {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
-    /** 面板后面的遮罩：淡白底 + 细斜线（45°）。用一张小位图平铺，整屏只有两次绘制。 */
+    /** Scrim behind panels: pale white + thin diagonal lines (45°). A small tiled bitmap, so the whole screen takes only two draws. */
     static Drawable scrim(Context c) { return new Scrim(c); }
 
     static final class Scrim extends Drawable {
@@ -432,7 +432,7 @@ final class Palette {
             tp.setStyle(Paint.Style.STROKE);
             tp.setStrokeWidth(w);
             tp.setColor(0xB3000000);
-            tc.drawLine(-1, p + 1, p + 1, -1, tp);   // 45° 线，平铺后接成斜纹
+            tc.drawLine(-1, p + 1, p + 1, -1, tp);   // 45° line; tiled, these join into stripes
             line.setShader(new BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
             base.setColor(0x59FFFFFF);
         }
@@ -446,12 +446,12 @@ final class Palette {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
-    /** 斜条纹底：糖果色斜纹 + 可选的彩虹描边。edge 传 null 就只画斜纹。 */
+    /** Diagonal-stripe background: candy stripes + optional rainbow outline. Pass null as edge for stripes only. */
     static Drawable candy(Context c, int[] stripes, int[] edge, int strokeDp, int radiusDp, int periodDp, int bandDp) {
         return new Candy(c, PAPER, stripes, edge, strokeDp, radiusDp, periodDp, bandDp);
     }
 
-    /** 实色圆角块 + 斜纹（选中标签用）。 */
+    /** Solid rounded block + stripes (for the selected tab). */
     static Drawable stripeFill(Context c, int base, int[] stripes, int radiusDp, int periodDp, int bandDp) {
         return new Candy(c, base, stripes, null, 0, radiusDp, periodDp, bandDp);
     }

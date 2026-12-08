@@ -167,14 +167,14 @@ kobo_light_init() {
 }
 kobo_light_init
 
-# 亮度持久化：/tmp 掉电即失，电源循环后靠这里恢复（写卡只在值变化时发生）
+# Brightness persistence: /tmp is lost on power-off; restore from here after a power cycle (the card is only written when the value changes)
 kobo_light_state() {
     _d="${VD:-/mnt/onboard/.adds/Veradroid-LibraColour}/state"
     [ -d "$_d" ] || mkdir -p "$_d" 2>/dev/null
     echo "$_d/fl.last"
 }
 
-# 节点探测（每个工作会话一次）：面板亮度显示 0 时用来判断是不是节点/读数问题
+# Node probe (once per working session): used to tell whether a node / reading problem is behind the panel showing brightness 0
 kobo_light_probe() {
     [ -n "$W" ] || return 0
     [ -f "$W/light.probe.v2" ] && return 0
@@ -206,7 +206,7 @@ kobo_light_set() {
     [ "$v" -gt "$KOBO_BL_MAX" ] && v=$KOBO_BL_MAX
     [ -w "$KOBO_BL_BRIGHT" ] && printf '%d\n' "$v" > "$KOBO_BL_BRIGHT" 2>/dev/null
     t "light: set $v (node=$KOBO_BL_BRIGHT)"
-    # 记住最后一次非零亮度：唤醒时驱动偶尔会把亮度清成 0，靠它兜底
+    # Remember the last non-zero brightness: on wake the driver occasionally clears brightness to 0; this is the fallback
     if [ "$v" -gt 0 ]; then
         [ -n "$W" ] && echo "$v" > "$W/fl.last" 2>/dev/null
         _sf=$(kobo_light_state)
@@ -215,7 +215,7 @@ kobo_light_set() {
     return 0
 }
 
-# 开机/重启后：节点读到 0（掉电后驱动归零）时，用记住的亮度恢复
+# After boot / restart: when the node reads 0 (driver resets to zero after power loss), restore the remembered brightness
 kobo_light_restore() {
     [ "$(kobo_light_get)" = 0 ] || return 0
     for _f in "$W/fl.last" "$(kobo_light_state)" "$W/sleep.fl"; do
@@ -226,7 +226,7 @@ kobo_light_restore() {
             return 0
         fi
     done
-    # 都没有记录时，用 Kobo 自己的前光设置（Nickel 的 FrontLightLevel）
+    # With no record at all, use Kobo's own front light setting (Nickel's FrontLightLevel)
     _cfg=/mnt/onboard/.kobo/Kobo/Kobo\ eReader.conf
     if [ -r "$_cfg" ]; then
         _v=$(sed -n 's/^FrontLightLevel=//p' "$_cfg" | tail -n 1 | tr -cd '0-9')
@@ -264,21 +264,21 @@ kobo_warmth_set() {
 # Wi-Fi helpers (wlan0 + wpa_cli)
 kobo_wifi_if() { echo "${WIFI_IF:-wlan0}"; }
 
-# wpa_cli 有上限：supplicant 卡住时它会一直等，把 status/list_networks 和连接收尾一起拖死几分钟
+# Cap wpa_cli: when supplicant hangs it waits forever, dragging status/list_networks and connection wrap-up down for minutes
 kobo_wpa() {
     if type vd_timeout >/dev/null 2>&1; then vd_timeout 2 wpa_cli "$@"; else wpa_cli "$@"; fi
 }
 
 kobo_wifi_ip() {
     dev=$(kobo_wifi_if)
-    # 唤醒/重启后 wlan0 上常留着上一次的地址，但 oper=down / supplicant=SCANNING。
-    # 以前这里直接回退 ifconfig，会把旧地址当成当前 IP：boot ensure/面板就误以为
-    # 已经连上，跳过自动选网，实际没有默认路由、上不了网。
+    # After wake / restart wlan0 often still carries the previous address, but oper=down / supplicant=SCANNING.
+    # This used to fall back to ifconfig and took the old address as the current IP: boot ensure / the panel then thought
+    # it was already connected and skipped auto network selection, while there was no default route and no internet.
     [ "$(cat /sys/class/net/$dev/operstate 2>/dev/null)" = up ] || return 1
-    # 没有默认路由时同样不算“有网”（DHCP 还没完成或路由还没恢复）。
+    # No default route doesn't count as "online" either (DHCP not finished yet or route not restored yet).
     ip route 2>/dev/null | awk '$1 == "default" { f = 1 } END { exit !f }' || return 1
-    # 先问内核：默认路由实际用哪个源地址。重装/换租约后 wlan0 上可能还留着旧地址
-    #（例如旧 .109 还在，新 DHCP 是 .108），ifconfig 取第一条会把旧地址当成当前 IP。
+    # Ask the kernel first which source address the default route actually uses. After a reinstall / new lease wlan0 may still carry the old address
+    # (e.g. the old .109 is still there and the new DHCP one is .108); ifconfig takes the first entry and would treat the old address as the current IP.
     src=$(ip route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit } }')
     [ -n "$src" ] && { printf '%s\n' "$src"; return 0; }
     ifconfig "$dev" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -n 1
@@ -286,12 +286,12 @@ kobo_wifi_ip() {
 
 kobo_wifi_enabled() {
     dev=$(kobo_wifi_if)
-    # 用户在面板里关掉 Wi-Fi 时写的是 wifi.off；接口/驱动可能还留着 up，必须以此为准，
-    # 否则状态下发回 1，面板开关会自己弹回“开”。
+    # When the user turns Wi-Fi off in the panel, wifi.off is written; the interface / driver may still be up, so this must take precedence,
+    # otherwise the status goes back as 1 and the panel switch flips back to "on" by itself.
     [ -n "${SYS:-}" ] && [ -f "$SYS/wifi.off" ] && { echo 0; return 0; }
     [ -d "/sys/class/net/$dev" ] || { echo 0; return 0; }
-    # “开/关”是用户意图，不是“有没有连上”：接口在、且没被用户关掉就算开。
-    # 以前这里按 operstate/IP 判断，正在连接时会返回 0，面板开关就自己弹回“关”。
+    # "On / off" is the user's intent, not "connected or not": interface present and not turned off by the user counts as on.
+    # This used to go by operstate/IP, returning 0 while connecting, so the panel switch flipped back to "off" by itself.
     echo 1
 }
 
@@ -349,7 +349,7 @@ kobo_wifi_set() { # $1 = 0|1
             done
             sleep 1
         fi
-        # MTK：深睡/关 Wi-Fi 后 wlan0 不存在，先把芯片重新上电，否则后面 supplicant 必然起不来
+        # MTK: after deep sleep / Wi-Fi off wlan0 doesn't exist; power the chip back up first, otherwise supplicant can never start afterwards
         if [ ! -d "/sys/class/net/$dev" ] && [ -e /dev/wmtWifi ]; then
             wifi_interface_recover || true
             dev=$(kobo_wifi_if)
@@ -400,9 +400,9 @@ kobo_wifi_set() { # $1 = 0|1
 }
 
 kobo_wpa_conf() {
-    # Kobo 的 /etc 在只读 rootfs 上：wpa_cli save_config 写不进去，新输入的密码只在内存里，
-    # supplicant 一重启（唤醒 / 射频循环 / 重启）就没了，表现为“连过一次，之后不记住也不自动重连”。
-    # 改用 VeraDroid 自己可写的配置（/mnt/onboard 可写）；第一次运行时从系统/Nickel 的配置复制，保留已有网络。
+    # Kobo's /etc is on a read-only rootfs: wpa_cli save_config can't write it, a newly entered password lives only in memory,
+    # and is gone as soon as supplicant restarts (wake / radio cycle / reboot), showing up as "connected once, then not remembered and no auto-reconnect".
+    # Use VeraDroid's own writable config instead (/mnt/onboard is writable); on first run copy it from the system / Nickel config, keeping existing networks.
     own=$VD/state/wpa_supplicant.conf
     if [ ! -s "$own" ]; then
         mkdir -p "$VD/state" 2>/dev/null || true
@@ -412,10 +412,10 @@ kobo_wpa_conf() {
                 [ -s "$own" ] && break
             fi
         done
-        # 没有任何旧配置：建一个最小可写的配置，supplicant 才能 save_config
+        # No old config at all: create a minimal writable config so supplicant can save_config
         [ -s "$own" ] || printf 'ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\n' > "$own" 2>/dev/null || true
     fi
-    # save_config 需要 update_config=1；旧配置里没有就补上，否则新密码还是存不进去
+    # save_config needs update_config=1; add it if the old config lacks it, otherwise new passwords still can't be saved
     if [ -f "$own" ] && ! grep -q '^[[:space:]]*update_config=1' "$own" 2>/dev/null; then
         echo 'update_config=1' >> "$own" 2>/dev/null || true
     fi
@@ -454,7 +454,7 @@ kobo_wpa_ensure() {
     return 1
 }
 
-# 连不上时留一份现场：模块、固件消息、supplicant 状态都记到 logs/wifi-diag.txt
+# When connecting fails, keep a snapshot: modules, firmware messages and supplicant state all go to logs/wifi-diag.txt
 wifi_diag() {
     f="$VD/logs/wifi-diag.txt"
     mkdir -p "$VD/logs" 2>/dev/null || true
@@ -495,27 +495,27 @@ wifi_diag() {
     } >> "$f" 2>/dev/null
 }
 
-# MTK 组合芯片的射频电源：/dev/wmtWifi 写 0 = 关，写 1 = 开（Android 的 wifi HAL 也是这么做的）。
-# 这一步不动内核模块，可以反复用：唤醒后/连接失败时先试它。
+# RF power of the MTK combo chip: writing 0 to /dev/wmtWifi = off, 1 = on (Android's Wi-Fi HAL does the same).
+# This step doesn't touch kernel modules and can be repeated: try it first after wake / when connecting fails.
 wifi_wmt_off() {
     [ -e /dev/wmtWifi ] || return 1
     ( printf '0' > /dev/wmtWifi ) 2>/dev/null || return 1
     sleep 1
     return 0
 }
-# 唤醒后 wlan0 消失、只能重启才能恢复的根因（dmesg 实测）：
-#   深睡 echo mem 时内核 wmt_core_suspend 自己 "Turning off WIFI / BT"，整颗 MTK 芯片断电，
-#   但 wmt_chrdev_wifi 里的“已上电”标志没有清零。之后单写 1 会被当成“已经开着”直接忽略，
-#   芯片也不会被重新拉起来，wlan0 就再也回不来。
-# 修法照 Nickel（KOReader 的 enable-wifi.sh 有同样记录）：
-#   1) 接口不在时先写 0，把 chrdev 的标志复位；
-#   2) 用 wmt_dbg 的 LPBK 功能关/开一次，把整颗芯片重新上电并加载固件；
-#   3) 最后写 1 打开 Wi-Fi 功能，驱动重新注册 wlan0。
+# Root cause of wlan0 disappearing after wake and only a reboot bringing it back (measured with dmesg):
+#   on deep sleep (echo mem) the kernel's wmt_core_suspend does "Turning off WIFI / BT" itself and the whole MTK chip loses power,
+#   but the "powered on" flag in wmt_chrdev_wifi is not cleared. A plain write of 1 afterwards is taken as "already on" and ignored,
+#   the chip is never brought back up, and wlan0 never returns.
+# The fix follows Nickel (KOReader's enable-wifi.sh has the same notes):
+#   1) when the interface is missing, write 0 first to reset the chrdev flag;
+#   2) use wmt_dbg's LPBK function to power off / on once, re-powering the whole chip and loading firmware;
+#   3) finally write 1 to enable the Wi-Fi function; the driver registers wlan0 again.
 wifi_wmt_chip_on() {
     [ -w /proc/driver/wmt_dbg ] || return 1
     ( echo 0xDB9DB9 > /proc/driver/wmt_dbg; echo "7 9 0" > /proc/driver/wmt_dbg ) 2>/dev/null
     sleep 1
-    # 这一步会阻塞约 1.3 秒（芯片上电 + 回环测试）
+    # This step blocks for about 1.3 s (chip power-up + loopback test)
     ( echo 0xDB9DB9 > /proc/driver/wmt_dbg; echo "7 9 1" > /proc/driver/wmt_dbg ) 2>/dev/null
     return 0
 }
@@ -532,8 +532,8 @@ wifi_wmt_on() {
     return 0
 }
 
-# 以前每次恢复都 killall -KILL wmt_launcher。如果它是开机就跑的那个守护进程，杀掉后
-# 芯片再也无法上电（固件下载要靠它），只能重启整机。现在只清掉多出来的副本，保留最早的一个。
+# Every recovery used to killall -KILL wmt_launcher. If that was the daemon started at boot, after killing it
+# the chip can never power up again (firmware download depends on it); only a full reboot helps. Now only extra copies are cleared, the oldest one is kept.
 wifi_wmt_launcher_dedupe() {
     _wl=$(pidof wmt_launcher 2>/dev/null | tr ' ' '\n' | grep . | sort -n)
     [ "$(printf '%s\n' "$_wl" | grep -c .)" -gt 1 ] || return 0
@@ -541,8 +541,8 @@ wifi_wmt_launcher_dedupe() {
     t "wifi: removed duplicate wmt_launcher (kept $(printf '%s\n' "$_wl" | head -n 1))"
 }
 
-# 射频/模块恢复只允许一个在跑：唤醒后的后台恢复和用户点 Wi-Fi 页经常同时触发，
-# 两个 WMT off/on 叠在一起会把刚起来的 supplicant 又打断。
+# Only one radio / module recovery may run at a time: the background recovery after wake and the user tapping the Wi-Fi page often trigger together,
+# and two overlapping WMT off/on cycles interrupt the supplicant that just came up.
 wifi_recover_lock() {
     [ "${WIFI_RECOVER_HELD:-0}" = 1 ] && return 0
     _i=0
@@ -563,7 +563,7 @@ wifi_recover_lock() {
 }
 wifi_recover_unlock() { WIFI_RECOVER_HELD=0; rm -rf "$W/wifi.recover.lock" 2>/dev/null; }
 
-# 只做射频断电/上电 + 重启 supplicant，不卸模块：能救「射频卡住/扫不到」的大多数情况。
+# Only radio power off / on + supplicant restart, no module unload: rescues most "radio stuck / scan finds nothing" cases.
 wifi_radio_cycle() {
     dev=$(kobo_wifi_if)
     wifi_recover_lock || { t "wifi: radio cycle skipped (another recovery running)"; return 0; }
@@ -572,8 +572,8 @@ wifi_radio_cycle() {
     killall -q -TERM wpa_supplicant 2>/dev/null || true
     usleep 300000
     killall -q -KILL wpa_supplicant 2>/dev/null || true
-    # 多个 wmt_launcher 会互相抢设备（dmesg: WMT_open wait_event_timeout -EIO）；
-    # 只清掉多余的副本，绝不杀光（杀光后芯片无法再上电）。
+    # Multiple wmt_launcher instances fight over the device (dmesg: WMT_open wait_event_timeout -EIO);
+    # only clear the extra copies, never kill them all (after killing all, the chip can't power up again).
     wifi_wmt_launcher_dedupe
     usleep 300000
     ifconfig "$dev" down 2>/dev/null || true
@@ -589,8 +589,8 @@ wifi_radio_cycle() {
     wifi_recover_unlock
 }
 
-# 长时间休眠后 MTK 组合 Wi-Fi 有时整个卡住：supplicant 起得来，但扫不到 / 连不上、拿不到地址。
-# 把接口彻底 down/up 一次、清掉旧 socket 再重启 supplicant，多数情况下能救回来。
+# After a long sleep the MTK combo Wi-Fi sometimes hangs entirely: supplicant starts, but scans find nothing / can't connect / get no address.
+# Taking the interface fully down/up once, clearing old sockets and restarting supplicant rescues it in most cases.
 wifi_hard_recover() {
     dev=$(kobo_wifi_if)
     wifi_recover_lock || { t "wifi: hard recover skipped (another recovery running)"; return 0; }
@@ -609,7 +609,7 @@ wifi_hard_recover() {
     sleep 1
     kobo_wpa_ensure >/dev/null 2>&1 || t "wifi: hard recover: supplicant restart failed"
     command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$dev" reconnect >/dev/null 2>&1 || true
-    # 唤醒后 nl80211 有时扫不到任何 AP（scan 一直超时），换 wext 再试一次
+    # After wake nl80211 sometimes finds no AP at all (scan keeps timing out); try once more with wext
     sleep 2
     if ! wifi_scan_ok; then
         t "wifi: hard recover: no scan results, retrying supplicant with wext"
@@ -621,7 +621,7 @@ wifi_hard_recover() {
     wifi_recover_unlock
 }
 
-# 唤醒后这个 MTK 驱动经常只能扫到 5GHz：如果同名 -5G 网络已经保存过，就直接切过去
+# After wake this MTK driver often only sees 5 GHz: if a same-name -5G network is already saved, switch to it directly
 wifi_try_saved_5g() {
     dev=$(kobo_wifi_if)
     command -v wpa_cli >/dev/null 2>&1 || return 1
@@ -637,8 +637,8 @@ wifi_try_saved_5g() {
     wpa_cli -i "$dev" select_network "$nid" >/dev/null 2>&1
 }
 
-# 彻底重启 MTK 组合 Wi-Fi：按依赖顺序卸掉 4 个模块（含蓝牙那个，否则 wmt_drv 卸不掉），
-# 再按依赖顺序装回来。中途任何一步失败就回滚（把已卸的装回去），不会把 wlan0 弄丢。
+# Full restart of the MTK combo Wi-Fi: unload the 4 modules in dependency order (including the Bluetooth one, otherwise wmt_drv won't unload),
+# then load them back in dependency order. If any step fails midway, roll back (reload what was unloaded) so wlan0 is never lost.
 WIFI_KO_DIR_MTK=/drivers/mt8113t-ntx/mt66xx
 wifi_stack_load_missing() {
     for m in wmt_drv wmt_chrdev_wifi wmt_cdev_bt wlan_drv_gen4m; do
@@ -650,12 +650,12 @@ wifi_stack_load_missing() {
 }
 
 wifi_stack_restart() {
-    # !!! 危险：这台 MTK 机器上 rmmod 后 wlan0 不会再出现，系统会退回 Kobo（用户实测 2026-12-05）。
-    # 不要在任何自动恢复路径里调用。保留函数只作调试参考；默认走 wifi_interface_recover /
-    # wifi_radio_cycle（不卸模块）。
-    # 只有在 wlan0 真的不见了（模块加载失败）时才走这里。
-    # 关键顺序：先经 WMT 把射频断电（释放 consys 电源 GPIO），再卸模块；
-    # 否则重装后会出现 "WMT turn on WIFI fail / pwr_on fail(-3)"，只能重启整机。
+    # !!! Dangerous: on this MTK device wlan0 never reappears after rmmod, and the system falls back to Kobo (user test 2026-12-05).
+    # Never call this from any automatic recovery path. The function is kept only as a debugging reference; the default is wifi_interface_recover /
+    # wifi_radio_cycle (no module unload).
+    # Only taken when wlan0 has really disappeared (module load failed).
+    # Key order: first power the radio off via WMT (releasing the consys power GPIO), then unload the modules;
+    # otherwise after reloading you get "WMT turn on WIFI fail / pwr_on fail(-3)" and only a full reboot helps.
     dev=$(kobo_wifi_if)
     for m in wlan_drv_gen4m wmt_chrdev_wifi wmt_cdev_bt wmt_drv; do
         [ -f "$WIFI_KO_DIR_MTK/$m.ko" ] || { t "wifi restart: $m.ko missing"; return 1; }
@@ -702,8 +702,8 @@ wifi_stack_restart() {
     return 0
 }
 
-# 接口整个不见了：只把 WMT 射频重新上电，等驱动把 wlan0 带回来。
-# 绝不 rmmod/insmod：这台 MTK 机器上重载后 wlan0 不再出现，系统会退回 Kobo（用户实测）。
+# The interface is gone entirely: only re-power the WMT radio and wait for the driver to bring wlan0 back.
+# Never rmmod/insmod: on this MTK device wlan0 doesn't reappear after a reload and the system falls back to Kobo (user test).
 wifi_interface_recover() {
     dev=$(kobo_wifi_if)
     [ -d "/sys/class/net/$dev" ] && return 0
@@ -726,13 +726,13 @@ wifi_interface_recover() {
     [ -d "/sys/class/net/$dev" ]
 }
 
-# “强恢复”= 干净的射频循环（清掉泄漏的 wmt_launcher，再 WMT off/on）+ 重启 supplicant。
-# 不重载内核模块。名字保留是为了兼容其余调用点。
+# "Hard recovery" = clean radio cycle (clear leaked wmt_launcher copies, then WMT off/on) + supplicant restart.
+# No kernel module reload. The name is kept for compatibility with the other call sites.
 wifi_full_recover() {
     wifi_radio_cycle
 }
 
-# 扫一次：3 秒内有任何 AP（scan_results 的表头之外还有行）就算射频正常
+# Scan once: any AP within 3 s (rows in scan_results beyond the header) means the radio works
 wifi_scan_ok() {
     dev=$(kobo_wifi_if)
     command -v wpa_cli >/dev/null 2>&1 || return 1
@@ -742,7 +742,7 @@ wifi_scan_ok() {
     [ "${n:-0}" -gt 0 ]
 }
 
-# wpa_cli 的混合转义（\xNN + 原样字符）还原成原始字节，用来显示当前网络名。
+# Turn wpa_cli's mixed escaping (\xNN + literal characters) back into raw bytes, for displaying the current network name.
 kobo_ssid_unescape() {
     printf '%s' "$1" | awk '
         BEGIN { for (i = 0; i < 256; i++) d[sprintf("%02x", i)] = i }
@@ -763,7 +763,7 @@ kobo_wifi_current() {
     dev=$(kobo_wifi_if); cur=
     if [ -S "/var/run/wpa_supplicant/$dev" ] && command -v wpa_cli >/dev/null 2>&1; then
         _wst=$(kobo_wpa -i "$dev" status 2>/dev/null)
-        # 断开时 supplicant 仍会留着上一个 ssid=：只有 COMPLETED 才算“当前网络”
+        # When disconnected supplicant still keeps the previous ssid=: only COMPLETED counts as the "current network"
         case "$_wst" in
             *"wpa_state=COMPLETED"*) ;;
             *) return 0 ;;
@@ -801,25 +801,25 @@ kobo_wifi_select() { # $1 = ssid
     kobo_wifi_enable_others "$dev" "$nid"
 }
 
-# select_network 会把其它已保存网络全部 disable（disabled=1），换到公司/家另一个网络时 supplicant 就再也
-# 不会自己连它，表现是“回到家连不上、还要重新输密码”。连上选中的那个后，把其它保存的网络重新 enable。
-kobo_wifi_enable_others() { # $1 = dev, $2 = 保持选中的 nid
+# select_network disables all other saved networks (disabled=1), so when switching to another network at work / home supplicant never
+# connects to it by itself again, showing up as "can't connect back home, have to re-enter the password". After connecting the selected one, re-enable the other saved networks.
+kobo_wifi_enable_others() { # $1 = dev, $2 = nid to keep selected
     for _n in $(kobo_wpa -i "$1" list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $1 ~ /^[0-9]+$/ { print $1 }'); do
         [ "$_n" = "$2" ] || kobo_wpa -i "$1" enable_network "$_n" >/dev/null 2>&1 || true
     done
 }
 
-# ------------------------------------------------------------------ Wi-Fi：串行化 / 扫描 / 连接（宿主）
+# ------------------------------------------------------------------ Wi-Fi: serialisation / scan / connect (host)
 
-# 扫描和连接互斥：连点“附近 / 切换”时不会两个 wpa_cli 抢 supplicant（抢不到就 FAIL-BUSY / 空结果）。
+# Scan and connect are mutually exclusive: tapping "Nearby / Switch" repeatedly won't have two wpa_cli fighting over supplicant (the loser gets FAIL-BUSY / empty results).
 WIFI_LOCK=${W:-/tmp/veradroid}/wifi.lock
-wifi_lock() { # $1 = owner  $2 = 最多等几秒
+wifi_lock() { # $1 = owner  $2 = max seconds to wait
     _i=0
     while ! mkdir "$WIFI_LOCK" 2>/dev/null; do
         _t0=$(cat "$WIFI_LOCK/t" 2>/dev/null)
         _now=$(date +%s)
         case "$_t0" in
-            ''|*[!0-9]*) rm -rf "$WIFI_LOCK" 2>/dev/null ;;   # 半截锁
+            ''|*[!0-9]*) rm -rf "$WIFI_LOCK" 2>/dev/null ;;   # half-written lock
             *) [ $((_now - _t0)) -gt 150 ] && { t "wifi: stale lock ($1), cleared"; rm -rf "$WIFI_LOCK" 2>/dev/null; } ;;
         esac
         _i=$((_i + 1))
@@ -832,8 +832,8 @@ wifi_lock() { # $1 = owner  $2 = 最多等几秒
 }
 wifi_unlock() { rm -rf "$WIFI_LOCK" 2>/dev/null; }
 
-# 唤醒后 wifi_resume 在后台修网络：等它把 supplicant 弄稳再扫，但最多等 8 秒。
-# 它后半段还要等 DHCP / 自动连接，可能拖几十秒；扫描不需要等那些。
+# After wake wifi_resume repairs the network in the background: wait for it to settle supplicant before scanning, but at most 8 s.
+# Its second half also waits for DHCP / auto-connect, which can take tens of seconds; a scan doesn't need to wait for that.
 wifi_wait_resume() {
     _i=0
     while [ -f "$W/wifi.resuming" ] && [ "$_i" -lt 32 ]; do
@@ -846,8 +846,8 @@ wifi_wait_resume() {
     done
 }
 
-# 十六进制 → 原始字节（SSID / 密码）。走八进制转义：busybox 的 printf 对 \xNN 支持不一致，
-# 中文 SSID / ASCII 密码都可能被解成字面量，导致“附近没有这个网络”或密码错误。
+# Hex → raw bytes (SSID / password). Uses octal escapes: busybox printf handles \xNN inconsistently,
+# Chinese SSIDs / ASCII passwords could both be decoded as literals, causing "network not nearby" or a wrong password.
 wifi_hex2str() {
     _h=$1; _fmt=
     while [ -n "$_h" ]; do
@@ -858,9 +858,9 @@ wifi_hex2str() {
     [ -n "$_fmt" ] && printf "$_fmt"
 }
 
-# 把 wpa_cli 输出的 SSID 字段统一成小写十六进制。
-# 这个字段是“混合”的：非 ASCII 输出成 \xNN，可打印字符保持原样（例如 \xe5\xa5\xbd...-2.4G），
-# 所以不能简单去掉 \x 前缀，要逐字节转换。
+# Normalise the SSID field of wpa_cli output to lowercase hex.
+# This field is "mixed": non-ASCII is printed as \xNN, printable characters stay as is (e.g. \xe5\xa5\xbd...-2.4G),
+# so the \x prefix can't simply be stripped; convert byte by byte.
 kobo_ssid_hex() {
     printf '%s' "$1" | awk '
         BEGIN { for (i = 1; i < 128; i++) ord[sprintf("%c", i)] = i }
@@ -878,7 +878,7 @@ kobo_ssid_hex() {
         }'
 }
 
-# 接口 up + supplicant 就绪（socket 和进程都要在）
+# Interface up + supplicant ready (both socket and process must exist)
 kobo_wifi_up() {
     dev=$(kobo_wifi_if)
     [ -d "/sys/class/net/$dev" ] || return 1
@@ -886,11 +886,11 @@ kobo_wifi_up() {
     kobo_wpa_ensure >/dev/null 2>&1
 }
 
-# 触发一次扫描，等它真正扫完：
-#  - supplicant 打 CTRL-EVENT-SCAN-RESULTS 就以它为准；
-#  - 没打日志的固件，用“结果数量连续稳定 1.5 秒”判断。
-# 不能“看到第一个 BSS 就返回”：扫描按信道推进，先出来的是 5G，2.4G 还没扫到。
-kobo_wifi_scan_wait() { # $1 = 最多等几秒
+# Trigger a scan and wait until it has really finished:
+#  - if supplicant logs CTRL-EVENT-SCAN-RESULTS, go by that;
+#  - for firmware that doesn't log it, use "result count stable for 1.5 s in a row".
+# Can't "return on the first BSS seen": the scan proceeds channel by channel, 5G comes first and 2.4G isn't scanned yet.
+kobo_wifi_scan_wait() { # $1 = max seconds to wait
     dev=$(kobo_wifi_if)
     command -v wpa_cli >/dev/null 2>&1 || return 1
     _lm=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
@@ -905,7 +905,7 @@ kobo_wifi_scan_wait() { # $1 = 最多等几秒
     _i=0; _lim=$((${1:-12} * 4)); _last=-1; _stable=0; _n=0
     while [ "$_i" -lt "$_lim" ]; do
         _n=$(kobo_wpa -i "$dev" scan_results 2>/dev/null | awk 'NR > 1 { c++ } END { print c + 0 }')
-        # 事件每秒看一次（少起两个进程）；有结果就立刻返回
+        # Check events once per second (two fewer processes); return as soon as there are results
         if [ "$_i" -gt 0 ] && [ $((_i % 4)) -eq 0 ] && [ "${_n:-0}" -gt 0 ] \
             && tail -n +"$((_lm + 1))" /var/log/messages 2>/dev/null | grep -q 'CTRL-EVENT-SCAN-RESULTS'; then
             t "wifi: scan complete (event) $_n BSS"
@@ -913,7 +913,7 @@ kobo_wifi_scan_wait() { # $1 = 最多等几秒
         fi
         if [ "${_n:-0}" -gt 0 ]; then
             if [ "$_n" = "$_last" ]; then _stable=$((_stable + 1)); else _last=$_n; _stable=0; fi
-            # 至少扫 1.5 秒、结果稳定 1.5 秒就返回（以前是 5 秒 + 2.5 秒稳定，附近列表明显慢）
+            # Return after at least 1.5 s of scanning and 1.5 s of stable results (used to be 5 s + 2.5 s stable; the nearby list was noticeably slow)
             if [ "$_stable" -ge 6 ] && [ "$_i" -ge 6 ]; then
                 t "wifi: scan settled at $_n BSS after $((_i / 4))s"
                 return 0
@@ -929,8 +929,8 @@ kobo_wifi_scan_wait() { # $1 = 最多等几秒
     return 1
 }
 
-# ---------------------------------------------------------------- Wi-Fi 状态机
-# supplicant 是否真的可用（socket + 进程 + 能 ping 通控制口）
+# ---------------------------------------------------------------- Wi-Fi state machine
+# Whether supplicant is really usable (socket + process + control interface answers ping)
 wifi_supplicant_ok() {
     dev=$(kobo_wifi_if)
     [ -S "/var/run/wpa_supplicant/$dev" ] || return 1
@@ -938,7 +938,7 @@ wifi_supplicant_ok() {
     kobo_wpa -i "$dev" ping 2>/dev/null | grep -q PONG
 }
 
-wifi_state_write() { # key=value...（内容没变就不写，避免界面无谓重绘）
+wifi_state_write() { # key=value... (not written when unchanged, to avoid needless UI redraws)
     _new=$(printf '%s\n' "$@")
     [ -f "$X/ctl/wifi.state" ] && [ "$_new" = "$(cat "$X/ctl/wifi.state" 2>/dev/null)" ] && return 0
     _tp="$X/ctl/wifi.state.tmp.$$"
@@ -947,10 +947,10 @@ wifi_state_write() { # key=value...（内容没变就不写，避免界面无谓
     mv -f "$_tp" "$X/ctl/wifi.state" 2>/dev/null
 }
 
-# 自动连一个“当前可见的已保存网络”：优先信号最强的；都不可见就 reconnect 最后选中的
+# Auto-connect a "currently visible saved network": strongest signal first; if none is visible, reconnect the last selected one
 wifi_autoconnect() {
     dev=$(kobo_wifi_if)
-    # 已关联并且有地址：不要因为网关 ping 一时不通就重新选网，否则会把正在用的连接打断
+    # Associated with an address: don't reselect the network just because a gateway ping failed once, or the connection in use gets interrupted
     if [ -n "$(kobo_wifi_ip)" ] && { [ -n "$(kobo_wifi_current)" ] || wifi_net_ok; }; then return 0; fi
     if ! kobo_wifi_scan_wait 8 >/dev/null 2>&1; then
         t "wifi: autoconnect: no APs, radio cycle then rescan"
@@ -980,8 +980,8 @@ wifi_autoconnect() {
     return 0
 }
 
-# 忽略一个已保存网络：删掉它的密码/配置（和系统设置里“忘记网络”一样）
-wifi_forget() { # $1 = SSID 的十六进制
+# Ignore a saved network: delete its password / config (same as "Forget network" in system settings)
+wifi_forget() { # $1 = SSID in hex
     hex=$1
     case "$hex" in ''|*[!0-9a-f]*) wifi_result ok=0 "error=bad name"; return 1 ;; esac
     dev=$(kobo_wifi_if)
@@ -996,11 +996,11 @@ wifi_forget() { # $1 = SSID 的十六进制
     wpa_cli -i "$dev" save_config >/dev/null 2>&1 || true
     t "wifi: forgot saved network (id $nid)"
     wifi_result ok=1 "essid=$hex"
-    wifi_list; status_write   # status_write 会按当前真实连接重算 wifi.state，不能在这里硬写 offline
+    wifi_list; status_write   # status_write recomputes wifi.state from the real current connection; don't hard-write offline here
     return 0
 }
 
-# 统一入口：确保接口 + supplicant 可用，再自动连接；失败时写 wifi.state 供界面显示原因
+# Single entry point: make sure interface + supplicant are usable, then auto-connect; on failure write wifi.state for the UI to show the reason
 wifi_prepare() {
     dev=$(kobo_wifi_if)
     if [ -f "$SYS/wifi.off" ]; then wifi_state_write state=off; return 2; fi
@@ -1043,8 +1043,8 @@ wifi_prepare() {
     return 1
 }
 
-# 只保证接口 + supplicant 可用（给“附近网络”快扫用），不做自动连接。
-# wifi_prepare 会先自动连一个已保存网络，扫描前可能要多花几十秒；打开 Wi-Fi 页时不能等它。
+# Only make sure interface + supplicant are usable (for the quick "Nearby networks" scan), no auto-connect.
+# wifi_prepare first auto-connects a saved network, which can add tens of seconds before the scan; opening the Wi-Fi page can't wait for that.
 wifi_prepare_scan() {
     dev=$(kobo_wifi_if)
     if [ -f "$SYS/wifi.off" ]; then wifi_state_write state=off; return 2; fi
@@ -1073,7 +1073,7 @@ wifi_prepare_scan() {
         wifi_state_write state=nosupp
         return 1
     fi
-    # 未连接时才把已保存网络全部 enable（换公司/家时自动连）；已经连着就不要动，避免重新选网把连接打断
+    # Only enable all saved networks when not connected (auto-connect when switching between work / home); when already connected leave them alone, so reselecting doesn't break the connection
     if [ -z "$(kobo_wifi_ip)" ]; then
         for _n in $(kobo_wpa -i "$dev" list_networks 2>/dev/null | awk -F'\t' 'NR > 1 && $1 ~ /^[0-9]+$/ { print $1 }'); do
             kobo_wpa -i "$dev" enable_network "$_n" >/dev/null 2>&1 || true
@@ -1096,7 +1096,7 @@ kobo_wifi_scan() {
 
     _wpa=0
     if command -v wpa_cli >/dev/null 2>&1 && [ -d "/sys/class/net/$dev" ]; then
-        # supplicant 不可用先救一次（射频循环，不动模块），再扫
+        # supplicant unusable: rescue it once first (radio cycle, modules untouched), then scan
         if ! kobo_wifi_up; then
             t "wifi: scan: supplicant not ready, radio cycle then retry"
             type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
@@ -1105,8 +1105,8 @@ kobo_wifi_scan() {
             if kobo_wifi_scan_wait 10; then
                 _wpa=1
             elif [ -n "$(kobo_wifi_ip)" ]; then
-                # 已经连着：不重启 supplicant（会断网），让驱动重新关联一次再扫
-                # 已连接：扫描失败也别 reassociate（会短暂断开，慢的 AP 可能就回不来）
+                # Already connected: don't restart supplicant (drops the connection); let the driver reassociate once, then scan
+                # Connected: even if the scan fails, don't reassociate (brief disconnect; a slow AP may never come back)
                 t "wifi: scan: no results while connected, retry scan (keep connection)"
                 kobo_wifi_scan_wait 8 && _wpa=1
             else
@@ -1116,11 +1116,11 @@ kobo_wifi_scan() {
             fi
         else
             t "wifi: scan: still no supplicant (iface=$([ -d /sys/class/net/$dev ] && echo yes || echo no) socket=$([ -S /var/run/wpa_supplicant/$dev ] && echo yes || echo no) pid=$(pidof wpa_supplicant 2>/dev/null) oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null))"
-            # 射频循环也起不来 supplicant：长休眠后固件卡死，重载模块栈
+            # Even the radio cycle can't bring supplicant up: firmware hung after a long sleep, reload the module stack
             type wifi_full_recover >/dev/null 2>&1 && wifi_full_recover
             kobo_wifi_up && kobo_wifi_scan_wait 15 && _wpa=1
         fi
-        # 还是 0 个 AP（不是“只扫到 5G”，而是什么都没有）：驱动/固件卡死了，重载模块栈再扫
+        # Still 0 APs (not "only 5G", but nothing at all): driver / firmware hung, reload the module stack and scan again
         if [ "$_wpa" != 1 ] && [ -z "$(kobo_wifi_ip)" ]; then
             t "wifi: scan: still no BSS, full stack reload + rescan"
             type wifi_full_recover >/dev/null 2>&1 && wifi_full_recover
@@ -1131,8 +1131,8 @@ kobo_wifi_scan() {
     if [ "$_wpa" = 1 ]; then
         _has24=$(kobo_wpa -i "$dev" scan_results 2>/dev/null | awk -F'\t' 'NR > 1 && $2 + 0 > 0 && $2 + 0 < 2500 { f = 1 } END { print f + 0 }')
         if [ "$_has24" = 0 ] && [ -z "$(kobo_wifi_ip)" ]; then
-            # 只扫到 5G：先把结果等全（再扫一轮）；不再直接 hard recover —— 重启 supplicant + 20 秒重扫
-            # 是“附近网络非常慢”的主要来源。仍有 5G 结果就照常显示。
+            # Only 5G seen: first wait for complete results (one more scan round); no more direct hard recover — restarting supplicant + a 20 s rescan
+            # was the main reason "Nearby networks" was so slow. If there are still 5G results, show them as usual.
             t "wifi: scan has no 2.4G yet, rescan once (no hard recover)"
             kobo_wifi_scan_wait 8 || true
         fi
@@ -1188,9 +1188,9 @@ kobo_wifi_scan() {
         }' | sort -t"$(printf '\t')" -k3,3nr
 }
 
-# 这个 SSID 现在在不在附近：先看现有扫描缓存，没有就再扫一次（最多 8 秒）。
-# 主要用来避免对着一个已经不在范围的 5G 名字死等、然后误触发硬恢复/重载模块。
-kobo_wifi_scan_has_ssid() { # $1 = ssid（原始字节）；输出 yes/no
+# Whether this SSID is nearby right now: check the existing scan cache first, otherwise scan once more (at most 8 s).
+# Mainly to avoid waiting forever on a 5G name that is already out of range and then falsely triggering hard recovery / a module reload.
+kobo_wifi_scan_has_ssid() { # $1 = ssid (raw bytes); prints yes/no
     dev=$(kobo_wifi_if)
     _want=$(printf '%s' "$1" | hexdump -v -e '1/1 "%02x"')
     kobo_wpa -i "$dev" scan_results 2>/dev/null | tail -n +2 | cut -f5- | while IFS= read -r _s; do
@@ -1199,14 +1199,14 @@ kobo_wifi_scan_has_ssid() { # $1 = ssid（原始字节）；输出 yes/no
     done
 }
 
-kobo_wifi_ssid_near() { # $1 = ssid（原始字节）
+kobo_wifi_ssid_near() { # $1 = ssid (raw bytes)
     [ "$(kobo_wifi_scan_has_ssid "$1")" = yes ] && return 0
     kobo_wifi_scan_wait 8 >/dev/null 2>&1 || true
     [ "$(kobo_wifi_scan_has_ssid "$1")" = yes ]
 }
 
-# 等关联：输出 completed / auth / timeout；返回 0 / 2 / 1
-kobo_wifi_wait_assoc() { # $1 = 最多等几秒
+# Wait for association: prints completed / auth / timeout; returns 0 / 2 / 1
+kobo_wifi_wait_assoc() { # $1 = max seconds to wait
     dev=$(kobo_wifi_if); _i=0; _st=
     while [ "$_i" -lt "${1:-20}" ]; do
         _st=$(kobo_wpa -i "$dev" status 2>/dev/null)
@@ -1223,13 +1223,13 @@ kobo_wifi_wait_assoc() { # $1 = 最多等几秒
     echo timeout; return 1
 }
 
-# 切网后必须重新拿地址：旧租约属于上一个网络，不清掉新网络永远没有 IP
-kobo_wifi_dhcp() { # 输出 ok / noip
+# After switching networks a new address is mandatory: the old lease belongs to the previous network; unless it is cleared the new network never gets an IP
+kobo_wifi_dhcp() { # prints ok / noip
     dev=$(kobo_wifi_if)
     _old=$(kobo_wifi_ip)
-    # 切网必须把上一个网络的租约/地址/路由彻底清掉再要地址。
-    # 以前只 dhcpcd -k，旧 IP 没清干净时这里会立刻把旧地址当成新地址返回，
-    # 界面显示“已连上”，但那个 IP 属于上一个网络，电脑当然打不开。
+    # When switching networks, the previous network's lease / address / route must be fully cleared before requesting an address.
+    # This used to only dhcpcd -k; when the old IP wasn't fully cleared, it was immediately returned here as the new address,
+    # the UI showed "connected", but that IP belonged to the previous network, so of course the computer couldn't open it.
     if [ -x /sbin/dhcpcd ]; then /sbin/dhcpcd -k "$dev" >/dev/null 2>&1 || true; fi
     killall -q -TERM udhcpc 2>/dev/null || true
     usleep 300000
@@ -1237,7 +1237,7 @@ kobo_wifi_dhcp() { # 输出 ok / noip
     ip route flush dev "$dev" 2>/dev/null || true
     usleep 200000
     if [ -x /sbin/dhcpcd ]; then
-        # 不加 -w：dhcpcd 自己转后台，下面轮询地址。加 -w 时它偶尔会卡死好几分钟，把连接锁一直占着。
+        # No -w: dhcpcd backgrounds itself and the address is polled below. With -w it occasionally hung for minutes, holding the connection lock all along.
         /sbin/dhcpcd -t 15 "$dev" >/dev/null 2>&1 || true
     else
         udhcpc -S -i "$dev" -s /etc/udhcpc.d/default.script -b -q >/dev/null 2>&1 || true
@@ -1254,8 +1254,8 @@ kobo_wifi_dhcp() { # 输出 ok / noip
     echo noip; return 1
 }
 
-# 在 list_networks 里按“解码后的 SSID”找网络 id：wpa_cli 会把中文 SSID 输出成 \xNN，直接比字符串会找不到
-kobo_wifi_find_network() { # $1 = ssid（原始字节）
+# Find the network id in list_networks by "decoded SSID": wpa_cli prints Chinese SSIDs as \xNN, so a direct string compare finds nothing
+kobo_wifi_find_network() { # $1 = ssid (raw bytes)
     dev=$(kobo_wifi_if)
     command -v wpa_cli >/dev/null 2>&1 || return 1
     _want=$(printf '%s' "$1" | hexdump -v -e '1/1 "%02x"')
@@ -1266,7 +1266,7 @@ kobo_wifi_find_network() { # $1 = ssid（原始字节）
 }
 
 wifi_route_ok() {
-    # 默认路由必须真的走 wlan0：不然可能还挂着上一个网络/别的接口的旧路由
+    # The default route must really go via wlan0: otherwise an old route of the previous network / another interface may still be in place
     dev=$(kobo_wifi_if)
     ip route 2>/dev/null | awk -v d="$dev" '$1 == "default" && $0 ~ ("dev " d) { f = 1 } END { exit !f }'
 }
@@ -1282,10 +1282,10 @@ kobo_wifi_connect_new() { # $1 = ssid  $2 = psk (optional)
         [ -n "$nid" ] || return 1
     fi
     wpa_cli -i "$dev" set_network "$nid" ssid "\"$1\"" >/dev/null 2>&1 || return 1
-    # 隐藏网络也要能连：扫描不到 SSID 时 supplicant 需要主动探测
+    # Hidden networks must be connectable too: when the SSID isn't seen in scans, supplicant needs to probe actively
     wpa_cli -i "$dev" set_network "$nid" scan_ssid 1 >/dev/null 2>&1 || true
     if [ -n "$2" ]; then
-        # 显式设 key_mgmt：以前这个网络可能被当成开放网络存过，只改 psk 会连不上
+        # Set key_mgmt explicitly: this network may have been saved as an open network before; changing only psk won't connect
         wpa_cli -i "$dev" set_network "$nid" key_mgmt WPA-PSK >/dev/null 2>&1 || return 1
         wpa_cli -i "$dev" set_network "$nid" psk "\"$2\"" >/dev/null 2>&1 || return 1
     else
@@ -1295,7 +1295,7 @@ kobo_wifi_connect_new() { # $1 = ssid  $2 = psk (optional)
     kobo_wpa -i "$dev" set_network "$nid" priority 10 >/dev/null 2>&1 || true
     kobo_wpa -i "$dev" enable_network "$nid" >/dev/null 2>&1 || return 1
     kobo_wpa -i "$dev" select_network "$nid" >/dev/null 2>&1 || return 1
-    # 其它已保存网络重新 enable：公司/家之间切换时能自己连上，不用重新输密码
+    # Re-enable the other saved networks: switching between work / home connects by itself without re-entering the password
     kobo_wifi_enable_others "$dev" "$nid"
     kobo_wpa -i "$dev" save_config >/dev/null 2>&1 || t "wifi: save_config failed (network kept in memory only)"
     return 0

@@ -8,6 +8,13 @@ local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local _ = require("gettext")
 
+-- Menu texts follow KOReader's UI language: Chinese when it starts with "zh", English otherwise.
+local function T(en, zh)
+    local lang = G_reader_settings and G_reader_settings:readSetting("language") or ""
+    if type(lang) == "string" and lang:sub(1, 2) == "zh" then return zh end
+    return en
+end
+
 local VeraDroidLibra2Dev = WidgetContainer:extend {
     name = "veradroid_libra2_dev",
     is_doc_only = false,
@@ -47,30 +54,30 @@ function VeraDroidLibra2Dev:addToMainMenu(menu_items)
         sorting_hint = "tools",
         sub_item_table = {
             {
-                text = _("启动 VeraDroid Dev (Android)"),
+                text = T("Start VeraDroid Dev (Android)", "启动 VeraDroid Dev (Android)"),
                 callback = function()
                     self:startVeraDroid()
                 end,
             },
             {
-                text = _("停止 VeraDroid Dev"),
+                text = T("Stop VeraDroid Dev", "停止 VeraDroid Dev"),
                 callback = function()
                     os.execute("/bin/sh " .. STOP .. " </dev/null >/dev/null 2>&1 &")
                     UIManager:show(InfoMessage:new {
-                        text = _("已发送停止指令。"),
+                        text = T("Stop command sent.", "已发送停止指令。"),
                         timeout = 2,
                     })
                 end,
             },
             {
-                text = _("查看运行状态"),
+                text = T("Status", "查看运行状态"),
                 callback = function()
-                    local st = isRunning() and "运行中" or "未运行"
-                    local ver = readLine(VD .. "/VERSION") or "未知"
+                    local st = isRunning() and T("running", "运行中") or T("not running", "未运行")
+                    local ver = readLine(VD .. "/VERSION") or T("unknown", "未知")
                     UIManager:show(InfoMessage:new {
-                        text = "VeraDroid Dev 状态：" .. st
-                            .. "\n当前版本：" .. ver
-                            .. "\n安装目录：" .. VD,
+                        text = T("VeraDroid Dev status: ", "VeraDroid Dev 状态：") .. st
+                            .. T("\nVersion: ", "\n当前版本：") .. ver
+                            .. T("\nInstall folder: ", "\n安装目录：") .. VD,
                     })
                 end,
             },
@@ -81,12 +88,12 @@ end
 function VeraDroidLibra2Dev:startVeraDroid()
     if not fileExists(BOOT) then
         UIManager:show(InfoMessage:new {
-            text = "未找到开发版启动脚本：\n" .. BOOT,
+            text = T("Dev build launch script not found:\n", "未找到开发版启动脚本：\n") .. BOOT,
         })
         return
     end
     UIManager:show(InfoMessage:new {
-        text = _("正在启动 VeraDroid Dev，请稍候…"),
+        text = T("Starting VeraDroid Dev, please wait…", "正在启动 VeraDroid Dev，请稍候…"),
         timeout = 2,
     })
     pcall(function() UIManager:forceRePaint() end)

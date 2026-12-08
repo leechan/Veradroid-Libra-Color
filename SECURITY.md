@@ -1,30 +1,30 @@
-# 安全
+# Security
 
-## 报告漏洞
+## Reporting a vulnerability
 
-请不要在公开 issue 里报告安全问题。请用 GitHub 仓库的私密漏洞报告（Security → Report a vulnerability）联系维护者，写明：
+Please do not report security issues in public issues. Contact the maintainers through the GitHub repository's private vulnerability reporting (Security → Report a vulnerability) and include:
 
-- 影响的版本（PW6 / k49 / legacy 安装包版本号，或 VeraHome / VeraIME 版本）和机型；
-- 复现步骤，攻击者需要的条件（同一局域网？已知 PIN？物理接触？）；
-- 可能的影响。
+- the affected version (PW6 / k49 / legacy package version, or VeraHome / VeraIME version) and device model;
+- steps to reproduce, and what the attacker needs (same LAN? known PIN? physical access?);
+- the possible impact.
 
-维护者会尽快确认，修复发布后再公开细节。这是业余维护的项目，没有赏金。
+The maintainers will confirm as soon as possible and disclose details after a fix is released. This is a hobby project; there is no bounty.
 
-## 设计上需要知道的几点
+## Things to know about the design
 
-- **VeraDroid 以 root 权限运行。** 宿主脚本由越狱后的书库脚本启动，本身就是 root。Android 容器和 Kindle 共用内核，
-  容器隔离不是安全边界：能在 Android 里拿到 root 的应用，也能影响 Kindle。只安装你信任的应用。
-- **传书网页只在局域网内、且只在打开时可用。** 默认关闭；在设置或下拉面板里打开后，Android 在 8080 端口提供 HTTP 服务，
-  宿主只在这段时间把 Kindle Wi-Fi 上的端口转进容器，关掉时撤销。访问需要屏幕上显示的 4 位 PIN（每次打开随机生成）；
-  连续输错 5 次锁定 1 分钟；无人使用 15 / 30 / 60 分钟后自动关闭。网页不能上传、覆盖或删除书库里的启动脚本。
-  连接是明文 HTTP：请只在自己信任的网络里使用，不要把这个端口映射到公网。
-- **系统镜像和 VeraHome / VeraIME 使用 AOSP 公开的测试签名密钥（platform / test-keys）**，系统是 `userdebug` 构建。
-  任何人都能用同一把密钥签出“系统级”APK，所以不要从不可信来源安装 APK。改用自己的发布密钥是待办事项。
-- **在线更新**：宿主和 VeraHome 会通过 HTTPS 访问项目的更新服务器。安装包和 APK 按服务器给出的 SHA-256 校验，
-  但安装脚本和校验值来自同一台服务器，没有独立签名：更新服务器被攻破就等于设备被攻破。
-  关闭方法：宿主自动更新写 `0` 到 `/mnt/base-us/veradroid/autoupdate`；VeraHome 的自动更新由偏好项 `autoupdate` 控制（默认开）。
-- **SSH 调试包**不在主安装包里。它只允许密钥登录，开着时等于局域网内的 root shell，用完请关闭。
+- **VeraDroid runs as root.** The host scripts are started by the jailbroken library scripts and are root themselves. The Android container shares the kernel with the Kindle,
+  and container isolation is not a security boundary: an app that gets root inside Android can also affect the Kindle. Only install apps you trust.
+- **The transfer web page is only available on the LAN, and only while it is open.** It is off by default; once turned on in Settings or the pull-down panel, Android serves HTTP on port 8080,
+  and the host forwards that port on the Kindle's Wi-Fi into the container only for that time, removing it when turned off. Access requires the 4-digit PIN shown on screen (randomly generated each time it is opened);
+  5 wrong attempts in a row lock it for 1 minute; it closes automatically after 15 / 30 / 60 minutes unused. The web page cannot upload, overwrite or delete the boot scripts in the library.
+  The connection is plain HTTP: only use it on networks you trust, and do not expose this port to the internet.
+- **The system image and VeraHome / VeraIME use AOSP's public test signing keys (platform / test-keys)**, and the system is a `userdebug` build.
+  Anyone can sign a "system-level" APK with the same keys, so do not install APKs from untrusted sources. Switching to our own release keys is a to-do item.
+- **Online updates**: the host and VeraHome contact the project's update server over HTTPS. Packages and APKs are verified against the SHA-256 given by the server,
+  but the install scripts and the checksums come from the same server with no independent signature: a compromised update server means a compromised device.
+  To turn it off: for host auto-update write `0` to `/mnt/base-us/veradroid/autoupdate`; VeraHome's auto-update is controlled by the `autoupdate` preference (on by default).
+- **The SSH debugging package** is not part of the main package. It only allows key-based login; while it is on, it is a root shell on the LAN, so turn it off when done.
 
-## 支持的版本
+## Supported versions
 
-只修复最新发布版本。
+Only the latest release receives fixes.

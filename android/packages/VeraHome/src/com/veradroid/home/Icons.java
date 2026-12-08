@@ -100,7 +100,7 @@ final class Icons {
             poly(c, p, 15, 2.5f, 17.8f, 5.6f, 14, 7.8f);
             break; }
         case TRANSFER: {
-            // 传输：一架圆头小火箭（云端传输），比双向箭头更可爱
+            // transfer: a small round-nosed rocket (cloud transfer), cuter than a two-way arrow
             Path body = new Path();
             body.moveTo(12, 2.5f);
             body.quadTo(16.5f, 6.5f, 16.5f, 12);
@@ -120,7 +120,7 @@ final class Icons {
             c.drawLine(14, 17.2f, 13.8f, 20.2f, p);
             break; }
         case EDIT: {
-            // 铅笔：笔身 + 笔尖 + 底部一道短横线
+            // pencil: body + tip + a short line at the bottom
             Path b = new Path();
             b.moveTo(4.5f, 19.5f); b.lineTo(6, 14.5f); b.lineTo(15.5f, 5);
             b.lineTo(19, 8.5f); b.lineTo(9.5f, 18); b.close();
@@ -129,7 +129,7 @@ final class Icons {
             c.drawLine(4, 21.5f, 20, 21.5f, p);
             break; }
         case BROOM: {
-            // 扫帚：斜柄 + 刷头 + 几根刷毛
+            // broom: slanted handle + brush head + a few bristles
             c.drawLine(4.5f, 20, 13.5f, 7.5f, p);
             Path head = new Path();
             head.moveTo(10.5f, 6.5f); head.lineTo(17, 3.5f); head.lineTo(20.5f, 9.5f);
@@ -140,7 +140,7 @@ final class Icons {
             c.drawLine(9.2f, 12.8f, 14.0f, 18.8f, p);
             break; }
         case SPARKLE: {
-            // 清残影：一颗四角星 + 两个小点，比循环箭头更像“擦干净”
+            // clear ghosting: a four-pointed star + two small dots, more like "wiped clean" than a circular arrow
             Path star = new Path();
             star.moveTo(11, 2.5f); star.lineTo(13.4f, 9.6f); star.lineTo(21, 12);
             star.lineTo(13.4f, 14.4f); star.lineTo(11, 21.5f); star.lineTo(8.6f, 14.4f);
@@ -152,7 +152,7 @@ final class Icons {
             c.drawCircle(20.5f, 5.0f, 1.0f, sf);
             break; }
         case SHUFFLE: {
-            // 随机：一个骰子（圆角方框 + 点数）。原来的“照片 + 循环箭头”太杂，看起来像图标坏了
+            // shuffle: a die (rounded square + pips). The old "photo + circular arrow" was too busy and looked like a broken icon
             c.drawRoundRect(new RectF(4.5f, 4.5f, 19.5f, 19.5f), 4.5f, 4.5f, p);
             Paint dot = new Paint(p);
             dot.setStyle(Paint.Style.FILL);
@@ -174,7 +174,7 @@ final class Icons {
             c.drawCircle(15, 12.2f, 1.2f, f);
             break; }
         case RESTART: {
-            // 设备 + 环形箭头：重启 Android
+            // device + circular arrow: restart Android
             c.drawRoundRect(new RectF(8.2f, 7.2f, 15.8f, 20.5f), 2.2f, 2.2f, p);
             c.drawArc(new RectF(3.2f, 3.2f, 20.8f, 20.8f), -55, 250, false, p);
             poly(c, p, 15.6f, 1.8f, 18.4f, 4.8f, 14.6f, 6.9f);
@@ -199,19 +199,19 @@ final class Icons {
             c.drawCircle(12, 7.6f, 1.3f, f);
             break; }
         case CLOSE: c.drawLine(6, 6, 18, 18, p); c.drawLine(18, 6, 6, 18, p); break;
-        case CLEAN:   // 清后台：后面一摞应用（两个框的边），前面一个框里打叉
+        case CLEAN:   // clean background: a stack of apps behind (edges of two frames), a frame with a cross in front
             c.drawLine(8, 3.5f, 20.5f, 3.5f, p); c.drawLine(20.5f, 3.5f, 20.5f, 16, p);
             c.drawRoundRect(new RectF(3.5f, 8, 16, 20.5f), 2, 2, p);
             c.drawLine(7, 11.5f, 12.5f, 17, p); c.drawLine(12.5f, 11.5f, 7, 17, p);
             break;
         case PLUS: c.drawLine(12, 5, 12, 19, p); c.drawLine(5, 12, 19, 12, p); break;
-        case LOCK:     // 锁：锁身 + 合上的锁梁（切换应用里“全部关闭”不关它）
+        case LOCK:     // lock: body + closed shackle ("Close all" in the app switcher does not close it)
             c.drawRoundRect(new RectF(5, 10.5f, 19, 20.5f), 2, 2, p);
             c.drawArc(new RectF(8, 3.5f, 16, 11.5f), 180, 180, false, p);
             c.drawLine(8, 7.5f, 8, 10.5f, p); c.drawLine(16, 7.5f, 16, 10.5f, p);
             c.drawLine(12, 14, 12, 17, p);
             break;
-        case UNLOCK:   // 开着的锁：锁梁右边抬起来
+        case UNLOCK:   // open lock: shackle raised on the right
             c.drawRoundRect(new RectF(5, 10.5f, 19, 20.5f), 2, 2, p);
             c.drawArc(new RectF(8, 2.5f, 16, 10.5f), 180, 180, false, p);
             c.drawLine(8, 6.5f, 8, 10.5f, p);
@@ -269,7 +269,7 @@ final class Icons {
             c.drawLine(9, 3.5f, 9, 20.5f, p);
             c.drawLine(12, 8, 16, 8, p); c.drawLine(12, 11.5f, 16, 11.5f, p);
             break;
-        case EXIT:   // 回 Kobo：一扇门 + 向外的箭头
+        case EXIT:   // back to Kobo: a door + an outward arrow
             poly(c, p, 13, 4, 5, 4, 5, 20, 13, 20);
             c.drawLine(10, 12, 20.5f, 12, p);
             poly(c, p, 16.5f, 8, 20.5f, 12, 16.5f, 16);
@@ -452,7 +452,7 @@ final class Icons {
 
         private final boolean square = Blocks.on(getContext());
         @Override protected void onDraw(Canvas c) {
-            if (square) {   // 方块风格：和 Blocks.Switch 一样的方框开关
+            if (square) {   // block style: a square switch like Blocks.Switch
                 int w = getWidth(), h = getHeight(), st = Blocks.stroke(getContext()), g = Ui.dp(getContext(), 5);
                 p.setAntiAlias(false); p.setColor(Color.BLACK); p.setStyle(Paint.Style.FILL);
                 c.drawRect(0, 0, w, st, p); c.drawRect(0, h - st, w, h, p); c.drawRect(0, 0, st, h, p); c.drawRect(w - st, 0, w, h, p);

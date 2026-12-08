@@ -24,14 +24,14 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Kobo 风格的状态栏：顶部一条很窄的白条，左边时间、右边电量，点一下打开下拉面板。
- * 只在“设置 → 桌面 → 状态栏”打开时显示；桌面和面板自己已经有顶栏，所以它们在前台时隐藏。
- * 用 TYPE_PHONE 覆盖在别的 App 上；需要 SYSTEM_ALERT_WINDOW（安装后用 appops 放行）。
+ * Kobo-style status bar: a very thin white strip at the top, time on the left, battery on the right; a tap opens the pull-down panel.
+ * Shown only when "Settings → Home → Status bar" is on; Home and the panel have their own top bar, so it hides while they are in front.
+ * Uses TYPE_PHONE to overlay other apps; needs SYSTEM_ALERT_WINDOW (allowed with appops after install).
  */
 public class StatusBarService extends Service {
     private static final String TAG = "VeraStatusBar";
-    private static boolean suppressed = false;   // Home / Panel 在前台时为 true
-    private static boolean appSuppressed = false; // 自带顶栏的应用（如微信读书）在前台时为 true
+    private static boolean suppressed = false;   // true while Home / Panel is in front
+    private static boolean appSuppressed = false; // true while an app with its own top bar (e.g. WeRead) is in front
     private WindowManager wm;
     private View bar;
     private TextView clock, batt;
@@ -46,7 +46,7 @@ public class StatusBarService extends Service {
         }
     };
 
-    /** 系统的分钟广播 / 改时间 / 改时区 / 电量与充电变化：马上刷新。 */
+    /** System minute tick / time change / time zone change / battery and charging changes: refresh at once. */
     private final BroadcastReceiver timeReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             if (suppressed || appSuppressed) return;
@@ -63,7 +63,7 @@ public class StatusBarService extends Service {
     };
     private boolean timeReceiverOn;
 
-    /** 时间只显示到分钟：在整分钟后一点点更新。以前固定每 2 分钟一次，时间最多慢 2 分钟（应用里看到 04:13，其实已经 04:14 多）。 */
+    /** Time is shown to the minute: update just after each full minute. It used to be every 2 minutes, so the time could be up to 2 minutes behind (an app showed 04:13 when it was past 04:14). */
     private static long toNextMinute() { return 60000 - System.currentTimeMillis() % 60000 + 300; }
 
     public static void start(Context c) { c.startService(new Intent(c, StatusBarService.class)); }
@@ -112,9 +112,9 @@ public class StatusBarService extends Service {
 
     private void refreshNow() {
         if (!enabled() || suppressed || appSuppressed) { hide(); return; }
-        if (bar != null && builtBlocks != Blocks.on(this)) hide();   // 界面风格换了：按新风格重搭这一条
+        if (bar != null && builtBlocks != Blocks.on(this)) hide();   // UI style changed: rebuild this bar in the new style
         show();
-        // 主题：statusbar.json 可以关掉时间/电量、改时间格式、在左边加一段文字
+        // theme: statusbar.json can turn off time/battery, change the time format, add some text on the left
         org.json.JSONObject cfg = Theme.statusBar();
         if (clock != null) {
             String fmt = cfg.optString("clock_format", Ui.clockPattern(this));
@@ -151,7 +151,7 @@ public class StatusBarService extends Service {
                 } catch (Throwable ignored) { }
             }
             if (p > 100) p = 100;
-            String battText = p >= 0 ? (charging ? "充电中 " + p + "%" : p + "%") : "";
+            String battText = p >= 0 ? (charging ? L.s("Charging ", "充电中 ") + p + "%" : p + "%") : "";
             if (!battText.equals(String.valueOf(batt.getText()))) batt.setText(battText);
             Stats.sampleBattery(this, p, charging);
         }
@@ -172,8 +172,8 @@ public class StatusBarService extends Service {
         row.setPadding(dp(8), 0, dp(4), 0);
         clock = Ui.text(this, "", 13, true);
         batt = Ui.text(this, "", 11, false);
-        // 不抗锯齿：状态栏每分钟只刷时钟那一小块，用的是 DU（只有黑白两级）+ 抖动。抗锯齿字边上的灰点被抖成斜纹，
-        // 每分钟换一次图案，看起来就是“左上角斜着闪”（PW6 真机：每 60 s 一次 24x22 的 DU，就是分钟那一位）。纯黑白的字 DU 刷出来和原图一样。
+        // no anti-aliasing: the status bar refreshes only the small clock area each minute, with DU (black and white only) + dithering. The gray dots at anti-aliased glyph edges dither into diagonal stripes,
+        // the pattern changes each minute and looks like "a diagonal flicker at the top left" (PW6 device: a 24x22 DU every 60 s, the minute digit). Pure black-and-white glyphs come out of DU exactly as drawn.
         for (TextView tv : new TextView[] { clock, batt }) { tv.getPaint().setAntiAlias(false); tv.getPaint().setSubpixelText(false); }
         row.addView(clock, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
         wifiIcon = new Icons.IconView(this, Icons.Kind.WIFI);
@@ -182,10 +182,10 @@ public class StatusBarService extends Service {
         wifiIcon.setVisibility(View.GONE);
         row.addView(wifiIcon, wp);
         row.addView(batt, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
-        // 状态栏只有 20dp 高。以前用 14dp 的线条箭头（﹀）：线只有 2 像素，墨水屏抖动后又淡又细，看起来像残缺的，
-        // 还贴着屏幕右边。改成实心倒三角 ▼（14dp 宽、8dp 高），离右边 10dp；整行仍然都能点开面板。
+        // the status bar is only 20dp tall. It used to have a 14dp line arrow (﹀): the line is only 2 pixels, faint and thin after e-ink dithering, looking broken,
+        // and it hugged the right edge of the screen. Now a solid down triangle ▼ (14dp wide, 8dp tall), 10dp from the right; the whole row still opens the panel.
         View chev = new View(this) {
-            private final android.graphics.Paint fill = new android.graphics.Paint();   // 不抗锯齿，理由同上
+            private final android.graphics.Paint fill = new android.graphics.Paint();   // no anti-aliasing, same reason as above
             private final android.graphics.Path tri = new android.graphics.Path();
             @Override protected void onDraw(android.graphics.Canvas c) {
                 float w = getWidth(), h = getHeight();
@@ -202,7 +202,7 @@ public class StatusBarService extends Service {
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(12), dp(6));
         cp.leftMargin = dp(10); cp.rightMargin = dp(10);
         if (builtBlocks) {
-            // 方块风格：只有时间和电量（粗体），右边留出同样的边距；底下一条实心黑线（2 像素以上，不是会抖成虚线的 1 像素）
+            // block style: only time and battery (bold), with the same margin on the right; a solid black line below (2+ pixels, not 1 pixel which dithers into dashes)
             Fonts.apply(batt, true);
             batt.setTextSize(12);
             batt.setPadding(0, 0, dp(8), 0);

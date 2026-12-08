@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# 看门狗：每 10 秒看一次容器还在不在。桌面的命令走 lib/cmd.sh 的 FIFO（即时），这里只留旧的“命令文件”作后备：
-#   $X/ctl/exit 返回 Kindle   $X/ctl/stop 关机   $X/ctl/restart 只重启系统   $X/ctl/diag 存诊断日志
-# 诊断日志：存进 Android 存储的 Diagnostics/<时间>/，不含书的文件
+# Watchdog: checks every 10 seconds whether the container is still there. Launcher commands go through the FIFO in lib/cmd.sh (instant); only the old "command files" remain here as a fallback:
+#   $X/ctl/exit return to Kindle   $X/ctl/stop shut down   $X/ctl/restart restart the system only   $X/ctl/diag save diagnostic logs
+# Diagnostic logs: saved to Diagnostics/<time>/ in Android storage, without any book files
 diag_save() {
     d=$SYS/data/media/0/Diagnostics/$(date +%Y%m%d-%H%M%S)
     mkdir -p $d && chmod 777 $SYS/data/media/0/Diagnostics $d 2>/dev/null
@@ -21,10 +21,10 @@ diag_save() {
     cp $LOG $d/veradroid.log 2>/dev/null
     cp $W/epd.log $d/epd.log 2>/dev/null
     cp $W/input.log $d/input.log 2>/dev/null
-    # 停止 / 安装的记录不在 veradroid.log 里：用户诊断 里更新后有一次“启动后 10 秒被停掉、再点启动 20 分钟没反应”，
-    # 当时 stop.sh 和安装器写了什么没有带上来
+    # Stop / install records are not in veradroid.log: in a user diagnostic, after an update it once "got stopped 10 s after start, then tapping start did nothing for 20 minutes",
+    # and what stop.sh and the installer wrote at the time was not included
     tail -c 65536 /tmp/veradroid-stop.log > $d/stop.log 2>/dev/null
-    # 诊断包里的文件名照旧（veradroid-install.log 等）：新位置 veradroid/logs/ 没有就取根目录老版本写的那份   (root-legacy: 只是诊断包里的名字)
+    # File names in the diagnostic bundle stay the same (veradroid-install.log etc.): if the new location veradroid/logs/ lacks one, take the copy old versions wrote in the root   (root-legacy: just the name in the diagnostic bundle)
     for f in install install-detail uninstall autoupdate fsck localupdate; do
         dsl=$VD/logs/$f.log
         [ -f "$dsl" ] && tail -c 65536 "$dsl" | tr '\r' '\n' | grep -av '下载中' > "$d/veradroid-$f.log" 2>/dev/null
@@ -62,8 +62,8 @@ diag_save() {
         adb_sh 'export PATH=/system/bin:/system/xbin; logcat -b events -d -v threadtime' > $d/android-logcat-events.txt 2>&1
         adb_sh 'export PATH=/system/bin:/system/xbin; logcat -b crash -d -v threadtime' > $d/android-logcat-crash.txt 2>&1
         adb_sh 'export PATH=/system/bin:/system/xbin; getprop' > $d/android-getprop.txt 2>&1
-        # 没开机完成（system_server 起不来、binder 不通）时 dumpsys / settings / pm 每条都只会留下一行
-        # "Aborted"（用户诊断：几十个 23 字节的文件）。日志和属性上面已经有了，这里只记一句。
+        # Before boot completes (system_server won't start, binder down) every dumpsys / settings / pm only leaves a single line
+        # "Aborted" (user diagnostic: dozens of 23-byte files). Logs and properties are already above; just note one line here.
         if ! grep -q '^\[sys.boot_completed\]: \[1\]' $d/android-getprop.txt 2>/dev/null; then
             echo "android has not finished booting: dumpsys skipped (see android-logcat-all.txt and android-tombstones)" > $d/android-NOT-BOOTED.txt
         else
@@ -111,7 +111,7 @@ diag_save() {
     t "diagnostics saved: $d"
 }
 
-# 返回 Kobo：Kobo 默认完整停止以释放挂载供 USB 存储使用。
+# Return to Kobo: by default Kobo stops completely to release the mounts for USB storage.
 do_exit() {
     settings_load
     t "return to kobo requested"
@@ -135,8 +135,8 @@ do_exit() {
     log_release; sh $VD/boot/stop.sh >/dev/null 2>&1
     exit 0
 }
-# 调 stop.sh 之前先把自己的输出从系统盘上的 veradroid.log 挪开：stop.sh 不杀调用自己的进程，
-# 这个打开的文件会让 loop 系统盘卸不掉。
+# Before calling stop.sh, move our own output off veradroid.log on the system disk: stop.sh doesn't kill the process that called it,
+# and this open file would keep the loop system disk from unmounting.
 log_release() { t "releasing the log on the system image (stop follows)"; exec >>/tmp/veradroid-stop.log 2>&1; }
 do_stop() {
     t "stop requested (pid $$ ppid $PPID watchdog=$(cat $W/watchdog.pid 2>/dev/null) cmd=$(cat $W/cmd.pid 2>/dev/null))"
@@ -180,13 +180,13 @@ do_poweroff() {
     exit 0
 }
 
-# /tmp tmpfs 日志限额：显示桥每刷一次写一行，超过上限就留后一半
-log_cap() {   # log_cap <文件> <字节>
+# /tmp tmpfs log limit: the display bridge writes a line per refresh; over the limit, keep the second half
+log_cap() {   # log_cap <file> <bytes>
     sz=$(wc -c < "$1" 2>/dev/null || echo 0)
     [ "$sz" -gt "$2" ] 2>/dev/null || return 0
     tail -c $(($2 / 2)) "$1" > "$1.tmp" 2>/dev/null && cat "$1.tmp" > "$1"; rm -f "$1.tmp"
 }
-# Kobo 无 Kindle fastmetrics 遥测目录，保留空钩子兼容看门狗调用
+# Kobo has no Kindle fastmetrics telemetry directory; keep an empty hook for watchdog compatibility
 var_guard() { return 0; }
 
 helpers_supervise() {
@@ -206,13 +206,13 @@ helpers_supervise() {
             t "touch front end (pid $(cat $W/input.pid)) gone, restarting it ($((n + 1))/3); last log: $(tail -n 2 $W/input.log 2>/dev/null | tr '\n' ' ')"
             cp $W/input.log $W/input.log.crashed 2>/dev/null
             if input_touch_start; then
-                # 容器里的 /dev/input/event0、event1 是开机时绑进去的；Android 的 EventHub 在旧设备挂断时把它们删了，
-                # 只有目录里出现新文件（inotify）才会再打开。按新设备的设备号在容器的 /dev/input 里建两个新节点
-                ci=/proc/$(cat $W/pid 2>/dev/null)/root/dev/input   # 容器自己的 /dev（挂载命名空间里的 tmpfs），宿主的 $R/dev 看不到
+                # /dev/input/event0, event1 inside the container were bound in at boot; Android's EventHub deletes them when the old device hangs up,
+                # and only reopens when a new file appears in the directory (inotify). Create two new nodes in the container's /dev/input with the new device numbers
+                ci=/proc/$(cat $W/pid 2>/dev/null)/root/dev/input   # The container's own /dev (tmpfs in the mount namespace); the host's $R/dev can't see it
                 rm -f $ci/event1[0-9] 2>/dev/null
                 k=0; for d in $KFB_TOUCH $KFB_KEYS_VIRT; do
                     dn=$(cat /sys/class/input/${d##*/}/dev 2>/dev/null)
-                    [ -n "$dn" ] && mknod -m 666 $ci/event1$((n * 2 + k)) c ${dn%%:*} ${dn##*:} 2>/dev/null   # 建出来就要是 666：EventHub 收到 inotify 立刻打开，晚一步 chmod 就是 Permission denied
+                    [ -n "$dn" ] && mknod -m 666 $ci/event1$((n * 2 + k)) c ${dn%%:*} ${dn##*:} 2>/dev/null   # Must be 666 on creation: EventHub opens it as soon as inotify fires; chmod one step later is Permission denied
                     k=$((k + 1))
                 done
                 t "touch front end restarted: $KFB_TOUCH / $KFB_KEYS_VIRT handed to android as $(ls $ci | grep '^event1[0-9]' | tr '\n' ' ')"
@@ -262,8 +262,8 @@ host_oom_protect() {
     return 0
 }
 
-# 低频性能快照（每 5 分钟一行组，logs/perf.log）：CPU 频率、负载、内存、zram、前台应用、top。
-# 只写文件，不参与任何决策；用来在真机上找到“卡在哪”。
+# Low-frequency performance snapshot (one group of lines every 5 minutes, logs/perf.log): CPU frequency, load, memory, zram, foreground app, top.
+# Only writes a file, takes part in no decision; used to find "where it stalls" on the real device.
 perf_snapshot() {
     pf="$VD/logs/perf.log"
     mkdir -p "$VD/logs" 2>/dev/null || true
@@ -275,7 +275,7 @@ perf_snapshot() {
             [ -d "$c/cpufreq" ] || continue
             echo "cpu${c##*cpu} cur=$(cat "$c/cpufreq/scaling_cur_freq" 2>/dev/null) min=$(cat "$c/cpufreq/scaling_min_freq" 2>/dev/null) max=$(cat "$c/cpufreq/scaling_max_freq" 2>/dev/null) gov=$(cat "$c/cpufreq/scaling_governor" 2>/dev/null)"
         done
-        # 各频点累计时间（kHz 时间*10ms）：判断 CPU 是否一直停在最高频
+        # Accumulated time per frequency (kHz time*10ms): tells whether the CPU sits at the top frequency all the time
         _tis=/sys/devices/system/cpu/cpu0/cpufreq/stats/time_in_state
         [ -r "$_tis" ] && echo "time_in_state $(tr '\n' ' ' < "$_tis")"
         awk '/^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
@@ -288,16 +288,16 @@ perf_snapshot() {
         done
         echo "dstate=$_d compile_queue=$(wc -l < $W/compile.queue 2>/dev/null || echo 0) dex2oat=$(pidof dex2oat 2>/dev/null | wc -w)"
         top -n 2 -d 2 2>/dev/null | sed -n '/^Mem:/,$p' | tail -n 14
-        # 微信读书的 AOT 过滤器（interpret-only = 没编好，会一直解释执行）
+        # WeRead's AOT filter (interpret-only = not compiled, keeps interpreting)
         od=$(ls $SYS/data/app/com.tencent.weread.eink-*/oat/arm/base.odex 2>/dev/null | head -n 1)
         [ -n "$od" ] && echo "weread odex=$(du -h "$od" 2>/dev/null | cut -f1) filter=$(dd if="$od" bs=4096 count=4 2>/dev/null | tr '\0' '\n' | sed -n '/^compiler-filter$/{n;p;q;}')"
         echo
     } >> "$pf" 2>/dev/null
 }
 
-# ---------------------------------------------------------------- 性能 / 微信读书日志
-# 每分钟一行：前台、可用内存、zram、load、iowait、微信读书的 RSS/swap/adj/CPU。
-# 微信读书进程消失或换了 pid（被杀 / 崩溃 / 重启）时，把当时的 LMK、ANR、内核 OOM 现场抄进 logs/weread.log。
+# ---------------------------------------------------------------- Performance / WeRead log
+# One line per minute: foreground, free memory, zram, load, iowait, WeRead's RSS/swap/adj/CPU.
+# When the WeRead process disappears or changes pid (killed / crashed / restarted), copy the LMK, ANR and kernel OOM state at that moment into logs/weread.log.
 perf_minute() {
     [ -f "$W/booted" ] || return 0
     _now=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
@@ -334,7 +334,7 @@ perf_minute() {
         _wcpu=
         case "$_wc" in ''|*[!0-9]*) ;; *)
             _d=$(( _st - _wc ))
-            [ "$_d" -ge 0 ] && _wcpu=$(( _d * 100 / 100 / _pwin )) ;;   # 采样窗口秒数，HZ=100
+            [ "$_d" -ge 0 ] && _wcpu=$(( _d * 100 / 100 / _pwin )) ;;   # sampling window in seconds, HZ=100
         esac
         echo "${_st:-0}" > "$W/weread.cpu"
         _w="weread pid=$_wp rss=${_rss:-?}M swap=${_wsw:-?}M adj=${_adj:-?}${_wcpu:+ cpu=$_wcpu%}"
@@ -345,8 +345,8 @@ perf_minute() {
     awk -v v="$_l1" 'BEGIN { exit !(v >= 8) }' 2>/dev/null && type cpu_snapshot >/dev/null 2>&1 && cpu_snapshot
 }
 
-# ANR 现场：/data/anr/ 里的 traces 是判断“主线程卡在哪”的唯一直接证据（logcat 只有一行原因）。
-# 微信读书被 ANR 杀掉后、以及每次启动时各抄一次，避免下一次 ANR 把它覆盖掉。
+# ANR state: the traces in /data/anr/ are the only direct evidence of "where the main thread is stuck" (logcat has only a one-line reason).
+# Copy once after WeRead is killed by ANR and once at every start, so the next ANR doesn't overwrite it.
 anr_collect() {
     mkdir -p "$VD/logs" 2>/dev/null || return 0
     _i=0
@@ -362,11 +362,11 @@ anr_collect() {
     ls -t "$VD"/logs/anr-*.txt 2>/dev/null | tail -n +7 2>/dev/null | while read -r _o; do rm -f "$_o"; done
 }
 
-# 微信读书在前台时每 20 秒记一行：主进程 / :seg 的线程状态、wchan（在等什么）、adj、nice、可用内存、load。
-# 被 ANR 杀掉以后回看这几行，能区分“CPU 抢不到 / 等 binder / 等 IO / 等锁”。
+# While WeRead is in the foreground, one line every 20 seconds: thread states of the main process / :seg, wchan (what it waits on), adj, nice, free memory, load.
+# Looking back at these lines after an ANR kill tells apart "can't get CPU / waiting on binder / waiting on IO / waiting on a lock".
 weread_health() {
     [ "$(cat "$X/fg" 2>/dev/null)" = "com.tencent.weread.eink" ] || return 0
-    # 省电：默认 5 分钟一行（原来 20 秒一行，看书时不停唤醒 CPU 并写 FAT）
+    # Power saving: one line every 5 minutes by default (used to be every 20 s, constantly waking the CPU and writing FAT while reading)
     _whn=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
     _whl=$(cat "$W/weread.health.ts" 2>/dev/null || echo 0)
     case "$_whl" in ''|*[!0-9]*) _whl=0 ;; esac
@@ -376,7 +376,7 @@ weread_health() {
     [ -f "$_f" ] && [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -gt 262144 ] && mv -f "$_f" "$_f.1" 2>/dev/null || true
     _mp=$(pidof com.tencent.weread.eink 2>/dev/null | awk '{print $1}')
     _sp=$(pidof 'com.tencent.weread.eink:seg' 2>/dev/null | awk '{print $1}')
-    if [ -z "$_mp" ] || [ -z "$_sp" ]; then   # 宿主 pidof 认不出带 : 的长名字时再扫一遍
+    if [ -z "$_mp" ] || [ -z "$_sp" ]; then   # Scan again when the host's pidof doesn't recognise long names containing ':'
         for _d in /proc/[0-9]*; do
             { read -r _cm < "$_d/cmdline"; } 2>/dev/null || continue
             case "$_cm" in
@@ -397,8 +397,8 @@ weread_health() {
     echo "$(date '+%F %T') main=${_mp:-none} $(_one "$_mp") | seg=${_sp:-none} $(_one "$_sp") | avail=$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)M load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)" >> "$_f" 2>/dev/null
 }
 
-# 任何应用的 ANR：/data/anr 出现新 trace 就抄一份，并抓 logcat 里 ANR 的 CPU 占用块
-# （哪个进程、多少 CPU、谁在抢；微信读书以外的应用也能定位，例如多看 :eink）。
+# ANR of any app: when a new trace appears in /data/anr, copy it and grab the ANR CPU usage block from logcat
+# (which process, how much CPU, who competes; also pinpoints apps other than WeRead, e.g. Duokan :eink).
 anr_watch() {
     [ -d "$SYS/data/anr" ] || return 0
     _new=$(ls -t "$SYS"/data/anr/* 2>/dev/null | head -n 1)
@@ -419,8 +419,8 @@ anr_watch() {
     t "anr: new trace ${_new##*/} captured"
 }
 
-# load 高时（>8）用 /proc 差一次各进程 CPU（2 秒窗口），并列出 D 状态（卡 IO）的进程和 wchan。
-# 只在 perf_minute（60 秒一次）里调用；不依赖 top，2 核机型上也能看出谁在抢 CPU / 谁卡在 IO。
+# Under high load (>8), diff per-process CPU via /proc once (2 s window), and list processes in D state (stuck on IO) with wchan.
+# Only called from perf_minute (once per 60 s); doesn't depend on top, and still shows on 2-core models who hogs the CPU / who is stuck on IO.
 cpu_snapshot() {
     _cs1="$W/cpu1.$$"; _cs2="$W/cpu2.$$"
     awk '{
@@ -455,7 +455,7 @@ cpu_snapshot() {
     rm -f "$_cs1" "$_cs2"
 }
 
-weread_events() { # $1 = old pid  $2 = new pid（空 = 没了）
+weread_events() { # $1 = old pid  $2 = new pid (empty = gone)
     f="$VD/logs/weread.log"
     mkdir -p "$VD/logs" 2>/dev/null || true
     [ -f "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -gt 524288 ] && mv -f "$f" "$f.1" 2>/dev/null || true
@@ -485,13 +485,13 @@ weread_watch() {
     _old=$(cat "$W/weread.pid" 2>/dev/null)
     case "$_old" in ''|*[!0-9]*) _old= ;; esac
     if [ "$_wp" != "$_old" ]; then
-        # 只在之前确实跑过、或现在刚起来时记录（首次启动也记一条，便于对照）
+        # Only record when it really ran before or has just come up (the first start is recorded too, for comparison)
         [ -n "$_old" ] || [ -n "$_wp" ] && ( weread_events "$_old" "$_wp" ) </dev/null >>"$LOG" 2>&1 &
         [ -n "$_wp" ] && echo "$_wp" > "$W/weread.pid" || rm -f "$W/weread.pid"
     fi
 }
 
-dump_android_crash() {  # $1 = 旧 pid，$2 = 新 pid
+dump_android_crash() {  # $1 = old pid, $2 = new pid
     f="$VD/logs/android-crash.log"
     mkdir -p "$VD/logs" 2>/dev/null || true
     [ -f "$f" ] && [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -gt 524288 ] && mv -f "$f" "$f.1" 2>/dev/null || true
@@ -519,19 +519,19 @@ watchdog() {
         var_guard
         log_cap $W/epd.log 262144; log_cap $W/input.log 131072; log_cap $W/input.err 65536
         if [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ]; then
-            # 命令监听没了（FIFO 建不起来、被杀）：桌面的“返回 Kindle”、设置、手势全都没反应，只能重启 Kindle。重新起一个。
+            # Command listener gone (FIFO can't be created, killed): the launcher's "Return to Kindle", settings and gestures all stop responding, only a Kindle restart helps. Start a new one.
             alive $W/cmd.pid || { t "cmd listener gone, restarting it"; cmd_listen & echo $! > $W/cmd.pid; }
             alive $W/sleep.pid || { t "sleep_watch gone, restarting it"; sleep_watch & echo $! > $W/sleep.pid; }
-            # 显示桥 / 触摸前端没了（崩溃、被 OOM 杀掉）：以前没人管，屏幕永远停在最后一帧，或者 Android 再也收不到触摸，
-            # 只能重启 Kindle。重新起一个（每次开机各最多 3 次，再多就是程序本身起不来，留给诊断）。
+            # Display bridge / touch front end gone (crashed, OOM-killed): nobody handled this before; the screen froze on the last frame forever or Android never got touch again,
+            # only a Kindle restart helped. Start a new one (at most 3 times each per boot; more means the program itself can't start, left for diagnostics).
             helpers_supervise
-            # system_server 重启（Watchdog 杀掉后软重启）以后 ActivityManager 会把 lmkd 的门槛写回原厂的大屏手机档，
-            # 512 MB 机型上前台的微信读书又会被反复杀掉（用户诊断）。pid 变了就重新设一次。
+            # After a system_server restart (soft restart after a Watchdog kill), ActivityManager writes the lmkd thresholds back to the stock large-screen phone profile,
+            # and on 512 MB models WeRead in the foreground gets killed over and over again (user diagnostic). Set them again whenever the pid changes.
             ss=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
             if [ -n "$ss" ] && [ "$ss" != "$(cat $W/ss.pid 2>/dev/null)" ]; then
                 if [ -f $W/ss.pid ] && [ -f $W/booted ]; then
                     t "system_server restarted ($(cat $W/ss.pid) -> $ss): re-tuning lmkd"
-                    # 留一份 Android 的崩溃/Watchdog 记录，便于查“为什么又软重启了”
+                    # Keep a copy of Android's crash / Watchdog records, to find out "why it soft-restarted again"
                     ( dump_android_crash "$(cat $W/ss.pid 2>/dev/null)" "$ss" ) </dev/null >>"$LOG" 2>&1 &
                     ( sleep 20; lmk_tune; i=0; while [ $i -lt 30 ] && [ "$(adb_sh 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')" != 1 ]; do sleep 5; i=$((i+1)); done; trust_unlock ) &
                 fi
@@ -539,10 +539,10 @@ watchdog() {
             fi
         fi
         [ -f $W/saver_frozen ] || [ -f $W/frozen ] || { [ -f $X/ctl/settings.new ] && settings_apply; }
-        # Wi-Fi 省电（network.sh）、新装 / 更新的应用排队预编译（compile.sh）、电量记录（energy.sh）
+        # Wi-Fi power saving (network.sh), queued pre-compilation of newly installed / updated apps (compile.sh), battery log (energy.sh)
         if [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ]; then
             type wifi_ps_tick >/dev/null 2>&1 && wifi_ps_tick
-            [ -f $W/booted ] && type bgnice_tick >/dev/null 2>&1 && bgnice_tick     # 后台应用降优先级（bgnice.sh）
+            [ -f $W/booted ] && type bgnice_tick >/dev/null 2>&1 && bgnice_tick     # Lower the priority of background apps (bgnice.sh)
             type anr_watch >/dev/null 2>&1 && anr_watch
             type weread_health >/dev/null 2>&1 && weread_health
             type weread_watch >/dev/null 2>&1 && weread_watch
@@ -558,13 +558,13 @@ watchdog() {
             fi
         fi
         type bat_log >/dev/null 2>&1 && bat_log
-        # 底边上滑：运行中的手势配置可能还是旧的（只在开机/改设置时重写），这里直接纠正，不用重启也能生效
+        # Bottom-edge swipe up: the running gesture config may still be old (only rewritten at boot / on settings change); fix it directly here so it takes effect without a restart
         if [ -f $W/gestures ] && grep -q '^G_BACK_REVEAL=1' $W/gestures 2>/dev/null; then
             sed -i 's/^G_BACK_REVEAL=.*/G_BACK_REVEAL=0/' $W/gestures 2>/dev/null
             cp -f $W/gestures "$VD/logs/gestures.txt" 2>/dev/null || true
             t "gestures: forced G_BACK_REVEAL=0 (bottom swipe returns directly)"
         fi
-        # 手势诊断：把 input.log 里新增的“上滑 / 返回按钮”事件抄进主日志（查“上滑不出返回按钮”）
+        # Gesture diagnostics: copy new "swipe up / back button" events from input.log into the main log (to debug "swipe up shows no back button")
         if [ -f $W/input.log ]; then
             _isz=$(wc -c < $W/input.log 2>/dev/null || echo 0)
             _ioff=$(cat $W/input.log.off 2>/dev/null || echo 0)
@@ -585,7 +585,7 @@ watchdog() {
             fi
         fi
         if [ -f $W/saver_frozen ] || [ -f $W/frozen ]; then BAT_POKE_T=0; else bat_poke_tick; fi
-        # 系统盘快满了就自动扩（storage.sh）。冻结时不做。
+        # Auto-grow the system disk when it is nearly full (storage.sh). Not while frozen.
         [ -f $W/saver_frozen ] || [ -f $W/frozen ] || { type st_auto_tick >/dev/null 2>&1 && st_auto_tick; }
         if [ -f $X/ctl/diag ]; then rm -f $X/ctl/diag; ( diag_save; touch $X/ctl/diag.done ) & fi
         [ -f $X/ctl/stop ] && { t "ctl/stop file present (created outside cmd.sh)"; rm -f $X/ctl/stop; do_stop; }

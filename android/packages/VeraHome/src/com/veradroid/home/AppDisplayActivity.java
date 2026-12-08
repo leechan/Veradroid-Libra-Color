@@ -17,20 +17,20 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 应用优化（长按应用 → 刷新方式、全刷间隔、对比度、字号、后台保活）：每个应用单独一套设置，“跟随”= 用全局的。
+ * App optimisation (long-press app → refresh mode, full-refresh interval, contrast, font size, keep in background): a separate set of settings per app; "Default" = use the global one.
  *
- * 选项是一张表（{@link Knob}）：键、标题、可选值。宿主可以在 /dev/kfb/appknobs 里加选项或换掉内置的（同一个键），
- * 桌面不用改就能显示新的宿主设置。一行一个：
- * <pre>KEY|标题|标签=值,标签=值…</pre>
- * “跟随”自动加在最前面；“#”开头的行不看。保存时只改这页上有的键，profile 里这页不认识的键原样留着。
- * 保持后台不是显示设置，存在桌面自己的偏好里（Cleaner.keepAlive），这一页只是多一个入口；
- * 宿主要是在 appknobs 里声明了 KEEPALIVE 这个键，就交给宿主（存进 profile），不再用桌面的偏好。
+ * The options are a table ({@link Knob}): key, title, possible values. The host can add options or replace built-in ones (same key) in /dev/kfb/appknobs,
+ * so the launcher shows new host settings without changes. One per line:
+ * <pre>KEY|title|label=value,label=value…</pre>
+ * "Default" is added automatically in front; lines starting with "#" are ignored. Saving only changes keys shown on this page; keys in the profile this page doesn't know are left as they are.
+ * Keep in background is not a display setting; it's stored in the launcher's own prefs (Cleaner.keepAlive), this page is just another entry point;
+ * if the host declares a KEEPALIVE key in appknobs, it's handed to the host (stored in the profile) and the launcher's pref is no longer used.
  */
 public class AppDisplayActivity extends Activity {
     static final String KNOBS = HostLink.KFB + "appknobs";
     static final String KEEP_KEY = "KEEPALIVE";
 
-    /** 一个选项：labels[0] / values[0] 是“跟随”（值 null = 这个键不写）。 */
+    /** One option: labels[0] / values[0] is "Default" (value null = don't write this key). */
     static final class Knob {
         final String key, title;
         final String[] labels, values;
@@ -43,7 +43,7 @@ public class AppDisplayActivity extends Activity {
             return 0;
         }
 
-        /** "KEY|标题|标签=值,标签=值"；格式不对返回 null。 */
+        /** "KEY|title|label=value,label=value"; returns null if the format is wrong. */
         static Knob parse(String line) {
             if (line == null) return null;
             line = line.trim();
@@ -51,7 +51,7 @@ public class AppDisplayActivity extends Activity {
             String[] a = line.split("\\|", 3);
             if (a.length < 3 || !a[0].trim().matches("[A-Z][A-Z0-9_]{0,31}") || a[1].trim().length() == 0) return null;
             List<String> l = new ArrayList<String>(), v = new ArrayList<String>();
-            l.add("跟随"); v.add(null);
+            l.add(L.s("Default", "跟随")); v.add(null);
             for (String o : a[2].split(",")) {
                 int eq = o.lastIndexOf('=');
                 if (eq <= 0 || eq == o.length() - 1) continue;
@@ -64,26 +64,26 @@ public class AppDisplayActivity extends Activity {
         }
     }
 
-    static String[] withFollow(String... a) { String[] r = new String[a.length + 1]; r[0] = "跟随"; System.arraycopy(a, 0, r, 1, a.length); return r; }
+    static String[] withFollow(String... a) { String[] r = new String[a.length + 1]; r[0] = L.s("Default", "跟随"); System.arraycopy(a, 0, r, 1, a.length); return r; }
     static String[] vals(String... a) { String[] r = new String[a.length + 1]; System.arraycopy(a, 0, r, 1, a.length); return r; }
 
-    /** 内置的选项（宿主一直认得的 KFB_* 键）。hasScroll：老机型的显示桥没有快速滑动 / 图片灰度。 */
+    /** Built-in options (KFB_* keys the host has always understood). hasScroll: the display bridge on old models has no fast scrolling / image greyscale. */
     static List<Knob> builtinKnobs(boolean hasScroll) {
         List<Knob> k = new ArrayList<Knob>();
-        k.add(new Knob("KFB_MODE", "刷新方式", withFollow("均衡", "灰度最准", "最快"), vals("0", "1", "2")));
-        k.add(new Knob("KFB_FLASH", "每几页全刷", withFollow("每页", "3", "6", "10"), vals("1", "3", "6", "10")));
+        k.add(new Knob("KFB_MODE", L.s("Refresh mode", "刷新方式"), withFollow(L.s("Balanced", "均衡"), L.s("Best greyscale", "灰度最准"), L.s("Fastest", "最快")), vals("0", "1", "2")));
+        k.add(new Knob("KFB_FLASH", L.s("Full refresh every N pages", "每几页全刷"), withFollow(L.s("Every page", "每页"), "3", "6", "10"), vals("1", "3", "6", "10")));
         if (hasScroll) {
-            k.add(new Knob("KFB_SCROLLDU", "快速滑动（滚动时先黑白快刷，停下再补灰度）", withFollow("开", "关"), vals("300", "0")));
-            k.add(new Knob("KFB_IMG", "图片灰度（漫画 / 图片用 16 级灰，不用黑白点阵）", withFollow("开", "关"), vals("25", "0")));
+            k.add(new Knob("KFB_SCROLLDU", L.s("Fast scrolling (quick black-and-white refresh while scrolling, greyscale filled in when it stops)", "快速滑动（滚动时先黑白快刷，停下再补灰度）"), withFollow(L.s("On", "开"), L.s("Off", "关")), vals("300", "0")));
+            k.add(new Knob("KFB_IMG", L.s("Image greyscale (comics / images use 16 grey levels instead of black-and-white dithering)", "图片灰度（漫画 / 图片用 16 级灰，不用黑白点阵）"), withFollow(L.s("On", "开"), L.s("Off", "关")), vals("25", "0")));
         }
-        k.add(new Knob("KFB_CONTRAST", "对比度", withFollow("1.0", "1.3", "1.5", "2.0", "2.5"), vals("1.0", "1.3", "1.5", "2.0", "2.5")));
-        k.add(new Knob("KFB_LIGHTF", "浅色过滤（浅灰 / 米色底变纯白，闪刷少）", withFollow("关", "弱", "中", "强"), vals("0", "1", "2", "3")));
-        k.add(new Knob("KFB_DARKEN", "深色加深（浅灰字变黑）", withFollow("关", "开"), vals("0", "1")));
-        k.add(new Knob("KFB_ANIM_MODE", "翻页动画", withFollow("开", "关"), vals("1", "0")));
+        k.add(new Knob("KFB_CONTRAST", L.s("Contrast", "对比度"), withFollow("1.0", "1.3", "1.5", "2.0", "2.5"), vals("1.0", "1.3", "1.5", "2.0", "2.5")));
+        k.add(new Knob("KFB_LIGHTF", L.s("Light filter (light grey / beige backgrounds become pure white, fewer flashes)", "浅色过滤（浅灰 / 米色底变纯白，闪刷少）"), withFollow(L.s("Off", "关"), L.s("Weak", "弱"), L.s("Medium", "中"), L.s("Strong", "强")), vals("0", "1", "2", "3")));
+        k.add(new Knob("KFB_DARKEN", L.s("Darken (light grey text becomes black)", "深色加深（浅灰字变黑）"), withFollow(L.s("Off", "关"), L.s("On", "开")), vals("0", "1")));
+        k.add(new Knob("KFB_ANIM_MODE", L.s("Page-turn animation", "翻页动画"), withFollow(L.s("On", "开"), L.s("Off", "关")), vals("1", "0")));
         return k;
     }
 
-    /** 内置的 + 宿主声明的（同一个键宿主的盖住内置的，新键排在后面）。 */
+    /** Built-in + host-declared (for the same key the host's replaces the built-in one; new keys go at the end). */
     static List<Knob> knobs(boolean hasScroll, List<String> hostLines) {
         List<Knob> k = builtinKnobs(hasScroll);
         if (hostLines != null) for (String line : hostLines) {
@@ -96,7 +96,7 @@ public class AppDisplayActivity extends Activity {
         return k;
     }
 
-    /** 把这一页选的值写回 spec：这一页上有的键按选择写（“跟随”= 去掉），这一页不认识的键原样留着。 */
+    /** Write the values chosen on this page back into the spec: keys on this page are written per the choice ("Default" = removed), keys this page doesn't know are left as they are. */
     static String merge(String oldSpec, List<Knob> ks, int[] picked) {
         java.util.Map<String, String> m = AppProf.parse(oldSpec);
         for (int i = 0; i < ks.size(); i++) {
@@ -141,7 +141,7 @@ public class AppDisplayActivity extends Activity {
         w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
 
         newHost = AppProf.host();
-        // 老机型（legacy）的显示桥没有快速滑动 / 图片灰度：宿主发布的设置里没有这两个键就不显示
+        // The display bridge on old (legacy) models has no fast scrolling / image greyscale: hide them if the host's published settings lack these keys
         hasScroll = HostLink.kv(HostLink.KFB + "settings").containsKey("KFB_SCROLLDU");
         if (newHost) table = AppProf.table();
         knobs = knobs(hasScroll, newHost ? readLines(KNOBS) : null);
@@ -151,7 +151,7 @@ public class AppDisplayActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
 
-        // 固定头部：返回 + 标题 + 恢复默认 / 完成（按钮不再跟着列表滚走）
+        // Fixed header: back + title + restore default / done (buttons no longer scroll away with the list)
         LinearLayout hd = new LinearLayout(this);
         hd.setOrientation(LinearLayout.HORIZONTAL);
         hd.setGravity(Gravity.CENTER_VERTICAL);
@@ -159,12 +159,12 @@ public class AppDisplayActivity extends Activity {
         hd.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         }));
-        TextView t = Ui.text(this, label + " · 应用优化", 21, true);
+        TextView t = Ui.text(this, label + L.s(" · App optimization", " · 应用优化"), 21, true);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.setPadding(dp(10), 0, dp(8), 0);
         hd.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button restore = Ui.button(this, newHost ? "恢复默认" : "恢复跟随", 14, false, new View.OnClickListener() {
+        Button restore = Ui.button(this, newHost ? L.s("Restore default", "恢复默认") : L.s("Reset to default", "恢复跟随"), 14, false, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Store.prefs(AppDisplayActivity.this, "home").edit().remove("appdisp_" + pkg).commit();
                 AppFont.set(AppDisplayActivity.this, pkg, 0f);
@@ -175,7 +175,7 @@ public class AppDisplayActivity extends Activity {
         restore.setMinWidth(0); restore.setMinimumWidth(0);
         restore.setPadding(dp(12), dp(4), dp(12), dp(4));
         hd.addView(restore);
-        Button done = Ui.button(this, "完成", 14, true, new View.OnClickListener() {
+        Button done = Ui.button(this, L.s("Done", "完成"), 14, true, new View.OnClickListener() {
             @Override public void onClick(View v) { save(); finish(); }
         });
         done.setMinWidth(0); done.setMinimumWidth(0);
@@ -184,26 +184,26 @@ public class AppDisplayActivity extends Activity {
         root.addView(hd);
         root.addView(Ui.rule(this, 2, Color.BLACK));
 
-        // 只有列表区滚
+        // Only the list area scrolls
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(18), dp(4), dp(18), dp(16));
         String src = newHost ? AppProf.lookup(table, pkg)[0] : "";
         TextView hint = Ui.text(this, (newHost
-            ? (src.startsWith("u") ? "已为这个应用单独设置。" : src.equals("b") ? "现在用的是内置推荐（" + AppProf.summary(AppProf.lookup(table, pkg)[1]) + "）。" : "现在跟随全局设置。")
-              + "“跟随”用全局设置；保存后马上生效，切到这个应用时自动换上。“恢复默认”回到内置推荐。"
-            : "“跟随”用全局设置；改完下次打开这个应用时生效。") + "字号只在这个应用在前台时用，回到桌面恢复全局字号。", 14, false);
+            ? (src.startsWith("u") ? L.s("This app has its own settings. ", "已为这个应用单独设置。") : src.equals("b") ? L.s("Currently using the built-in recommendation (", "现在用的是内置推荐（") + AppProf.summary(AppProf.lookup(table, pkg)[1]) + L.s("). ", "）。") : L.s("Currently following the global settings. ", "现在跟随全局设置。"))
+              + L.s("\"Default\" uses the global settings; changes apply as soon as you save, and are switched in automatically when you go to this app. \"Restore default\" goes back to the built-in recommendation. ", "“跟随”用全局设置；保存后马上生效，切到这个应用时自动换上。“恢复默认”回到内置推荐。")
+            : L.s("\"Default\" uses the global settings; changes apply the next time this app opens. ", "“跟随”用全局设置；改完下次打开这个应用时生效。")) + L.s("The font size is only used while this app is in front; the global font size returns on the launcher.", "字号只在这个应用在前台时用，回到桌面恢复全局字号。"), 14, false);
         hint.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY);
         hint.setPadding(0, dp(8), 0, dp(8));
         content.addView(hint);
 
         for (Knob k : knobs) {
-            if (!newHost && !k.key.startsWith("KFB_")) continue;   // 老宿主只认 appdisp 的 KFB_* 键
+            if (!newHost && !k.key.startsWith("KFB_")) continue;   // old hosts only know appdisp's KFB_* keys
             k.seg = seg(content, k.title, k.labels);
         }
-        font = seg(content, "字号（小 0.85 倍 · 标准 · 大 1.4 倍 · 特大 2 倍）", AppFont.LABELS);
+        font = seg(content, L.s("Font size (Small 0.85× · Normal · Large 1.4× · Extra large 2×)", "字号（小 0.85 倍 · 标准 · 大 1.4 倍 · 特大 2 倍）"), AppFont.LABELS);
         if (!hostKeep && Cleaner.userApp(this, pkg))
-            keep = seg(content, "保持后台（不被自动清理和“全部关闭”关掉；切换应用里的锁是同一个开关）", new String[] { "关", "开" });
+            keep = seg(content, L.s("Keep in background (not closed by automatic cleanup or \"Close all\"; same switch as the lock in the app switcher)", "保持后台（不被自动清理和“全部关闭”关掉；切换应用里的锁是同一个开关）"), L.a(new String[] { "Off", "On" }, new String[] { "关", "开" }));
 
         status = Ui.text(this, "", 13, false); status.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY);
         status.setPadding(0, dp(10), 0, dp(6)); content.addView(status);
@@ -216,11 +216,11 @@ public class AppDisplayActivity extends Activity {
         setContentView(root);
         w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         load();
-        // 偶尔第一帧没被显示桥刷新，界面“已经出来了但屏幕上看不到”：打开后强制整屏重画一次（不闪）
+        // Occasionally the first frame isn't refreshed by the display bridge, so the UI is "there but not on screen": force a full redraw once after opening (no flash)
         getWindow().getDecorView().postDelayed(new Runnable() { @Override public void run() { HostLink.epd("REDRAW"); } }, 450);
     }
 
-    /** 实体翻页键：翻列表（和其它页一致）。 */
+    /** Hardware page keys: page through the list (same as other pages). */
     @Override public boolean onKeyDown(int code, KeyEvent e) {
         int dir = 0;
         if (code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_DPAD_DOWN) dir = 1;
@@ -254,7 +254,7 @@ public class AppDisplayActivity extends Activity {
     private void save() {
         int[] picked = new int[knobs.size()];
         for (int i = 0; i < picked.length; i++) picked[i] = knobs.get(i).seg == null ? -1 : knobs.get(i).seg.selected();
-        // 这一页没显示的键（seg == null）不动：merge 里 -1 会去掉它，所以先从列表里拿掉
+        // Keys not shown on this page (seg == null) are left alone: merge would remove them for -1, so take them out of the list first
         List<Knob> shown = new ArrayList<Knob>();
         List<Integer> sp = new ArrayList<Integer>();
         for (int i = 0; i < picked.length; i++) if (picked[i] >= 0) { shown.add(knobs.get(i)); sp.add(picked[i]); }
@@ -264,7 +264,7 @@ public class AppDisplayActivity extends Activity {
         AppFont.set(this, pkg, AppFont.VALUES[Math.max(0, font.selected())]);
         if (keep != null) Cleaner.setKeepAlive(this, pkg, keep.selected() == 1);
         if (newHost) {
-            // 全选“跟随”：有内置推荐的应用存成 "-"（不然内置的会回来），没有的就删掉这一行
+            // Everything set to "Default": apps with a built-in recommendation are saved as "-" (otherwise the built-in one comes back), others have their line deleted
             AppProf.save(pkg, spec.length() > 0 ? spec : AppProf.builtin(table, pkg) ? "-" : "");
             return;
         }

@@ -9,23 +9,23 @@ ensure_installd_dirs() {
     chmod 0771 $SYS/data/misc/profiles $SYS/data/misc/profiles/cur         $SYS/data/misc/profiles/cur/0 $SYS/data/misc/profiles/ref         $SYS/data/data $SYS/data/app 2>/dev/null
 }
 
-# 开机后处理：等 sys.boot_completed=1，把 $VD/apps/*.apk 装进系统（装好即删），装完打开桌面。
-# 用户把 APK 通过 USB 放进 Kindle 的 veradroid/apps/ 即可。
-# 剪贴板：TrustManager 的“设备已锁定”默认是 1，只有锁屏报告状态变化时才重算；我们没有 SystemUI 锁屏，
-# ClipboardService 于是对所有应用返回空剪贴板。替锁屏报告一次（ITrustManager 第 5 个方法 reportKeyguardShowingChanged），
-# 它按“没有密码、没显示锁屏”重算成未锁定。开机后、system_server 软重启后、屏保解冻后各调一次（重复调用无副作用）。
+# Post-boot work: wait for sys.boot_completed=1, install $VD/apps/*.apk into the system (deleted once installed), then open the launcher.
+# Users just copy APKs over USB into veradroid/apps/ on the Kindle.
+# Clipboard: TrustManager's "device locked" defaults to 1 and is only recomputed when the keyguard reports a state change; we have no SystemUI keyguard,
+# so ClipboardService returns an empty clipboard to every app. Report once on the keyguard's behalf (ITrustManager method 5, reportKeyguardShowingChanged);
+# it recomputes to unlocked since there's no password and no keyguard shown. Called after boot, after a system_server soft restart and after screensaver thaw (repeat calls are harmless).
 trust_unlock() {
     adb_sh 'service call trust 5' >/dev/null 2>&1
 }
-# 桌面（VeraHome）和输入法（VeraIME）是镜像里的系统应用，开机 dexopt 只给它们 verify-profile（解释执行 + JIT）：
-# 方块主页第一次画 1.5–2.2 s（Voyage 模拟器）。编成 speed 以后同一台 0.9–1.05 s，之后两次重搭 1.3–1.8 s -> 0.8–0.9 s、0.6–0.7 -> 0.35 s。
-# 编一次约 10 秒（Voyage 模拟器 dex2oat，odex 3 MB），换了镜像（升级）以后开机 dexopt 会把它打回 verify-profile，所以每次开机看一眼
-# dalvik-cache 里 odex 的过滤器（直接读 OAT 头，不起 JVM），不是 speed 就在开机 90 秒后低优先级编一次。冻结 / 屏保时不编。
+# The launcher (VeraHome) and IME (VeraIME) are system apps in the image; boot dexopt only gives them verify-profile (interpreter + JIT):
+# the tile home screen's first draw takes 1.5-2.2 s (Voyage emulator). Compiled to speed, the same device takes 0.9-1.05 s, later rebuilds 1.3-1.8 s -> 0.8-0.9 s, 0.6-0.7 -> 0.35 s.
+# One compile takes ~10 s (Voyage emulator dex2oat, 3 MB odex); after an image change (upgrade) boot dexopt resets it to verify-profile, so every boot we check
+# the odex filter in dalvik-cache (reading the OAT header directly, no JVM) and, if it isn't speed, compile once at low priority 90 s after boot. Not while frozen / in screensaver.
 home_aot() {
     for ap in VeraHome:com.veradroid.home VeraIME:com.veradroid.ime; do
-        # 2 核机器：微信读书等应用在前台、或用户刚摸过屏时不要跑 dex2oat。
-        # 以前只在内存紧张时停，实测开机 90 秒后在读微信读书时编桌面 38-64 秒，
-        # 前台应用被抢 CPU 直接 TIME_TICK ANR。用户空闲 / 在桌面时才编。
+        # 2-core devices: don't run dex2oat while WeRead or another app is in front, or right after the user touched the screen.
+        # It used to stop only under memory pressure; measured: compiling the launcher 90 s after boot while reading in WeRead took 38-64 s,
+        # and the foreground app, starved of CPU, hit a TIME_TICK ANR. Compile only when the user is idle / on the launcher.
         _fg=$(cat "$X/fg" 2>/dev/null)
         case "$_fg" in
             ''|com.veradroid.home) ;;
@@ -43,10 +43,10 @@ home_aot() {
         [ -f "$o" ] || continue
         f=$(dd if="$o" bs=4096 count=4 2>/dev/null | tr '\0' '\n' | sed -n '/^compiler-filter$/{n;p;q;}')
         case "$f" in speed|everything) continue ;; esac
-        # 一次只跑一个 dex2oat：应用的预编译（compile.sh）正在编、或者别的 dex2oat 在跑时等它们做完（PW4 模拟器：和微信读书的编译
-        # 撞在一起、换页时，编桌面用了 1205 秒，单独编 9 秒；0.98 门禁 PW6 第一次开机两边也叠在一起）。只是排着队等前台应用的
-        # 工作进程不算忙（以前等 compile.pid，会被它挡满 30 分钟）。最多等 30 分钟，冻结 / 屏保时不编。编的时候写 $W/aot.pid，
-        # 预编译的工作进程看到就先不开始下一个。
+        # Only one dex2oat at a time: if app precompilation (compile.sh) is running or another dex2oat is active, wait for it (PW4 emulator: colliding with WeRead's compile
+        # while paging, compiling the launcher took 1205 s vs 9 s alone; on the 0.98 gate PW6's first boot the two also overlapped). Workers merely queued waiting for the foreground
+        # app don't count as busy (it used to wait on compile.pid and get blocked for the full 30 min). Wait at most 30 min; don't compile while frozen / in screensaver. While compiling, write $W/aot.pid
+        # so precompile workers hold off starting the next one.
         hw=0
         while pidof dex2oat >/dev/null 2>&1 || [ "$(sed -n 's/^state=//p' $X/ctl/compile.status 2>/dev/null)" = running ] || [ -f $W/frozen ] || [ -f $W/saver_frozen ]; do
             hw=$((hw + 1)); [ $hw -gt 180 ] && { t "aot: ${ap#*:} skipped (compiler busy for 30 min)"; return 0; }
@@ -56,7 +56,7 @@ home_aot() {
         a0=$(cut -d' ' -f1 /proc/uptime)
         adb_sh "cmd package compile -m speed -f ${ap#*:}" > $W/aot.out 2>&1 &
         ac=$!
-        # 编到一半用户打开了微信读书/别的应用：立刻停掉 dex2oat，别让前台应用 ANR
+        # User opened WeRead / another app mid-compile: stop dex2oat immediately so the foreground app doesn't ANR
         ( while kill -0 "$ac" 2>/dev/null; do
               _f=$(cat "$X/fg" 2>/dev/null)
               case "$_f" in
@@ -67,8 +67,8 @@ home_aot() {
               sleep 2
           done ) &
         _aotmon=$!
-        # 和应用的预编译一样：dex2oat 调成 nice 19 + IO 空闲、内存危险时停掉（compile.sh）
-        type compile_babysit >/dev/null 2>&1 && compile_babysit $ac   # 不带包名：桌面本来就在前台，带了会被当成“到了前台”停掉
+        # Same as app precompilation: dex2oat at nice 19 + idle IO, stopped under memory danger (compile.sh)
+        type compile_babysit >/dev/null 2>&1 && compile_babysit $ac   # no package name: the launcher is already in front; passing it would be treated as "came to foreground" and stopped
         wait $ac; kill "$_aotmon" 2>/dev/null; rm -f $W/aot.pid
         r=$(tr -d '\r' < $W/aot.out | tail -n 1)
         t "aot: ${ap#*:} ${f:-?} -> speed: $r ($(awk -v a=$a0 -v b=$(cut -d' ' -f1 /proc/uptime) 'BEGIN{printf "%.0f", b-a}') s)"
@@ -78,58 +78,58 @@ adb_sh() {
     # Refresh into a live container; never run host sh if vd_in fails (empty prefix).
     pref=$(vd_in) || return 1
     [ -n "$pref" ] || return 1
-    # am / pm / settings 是 ART 进程：栈限制按正在跑的镜像定（vd_art_stack，在子 shell 里改，不影响调用者），
-    # 并且 Kobo 4.1.15 缺少 CONFIG_ADVISE_SYSCALLS，必须带上 libkobo_madvise.so 否则 app_process 直接段错误。
+    # am / pm / settings are ART processes: stack limit follows the running image (vd_art_stack, changed in a subshell so the caller is unaffected),
+    # and Kobo 4.1.15 lacks CONFIG_ADVISE_SYSCALLS, so libkobo_madvise.so must be preloaded or app_process segfaults.
     ( vd_art_stack
       $pref /system/bin/sh -c "export PATH=/system/bin:/system/xbin ANDROID_DATA=/data ANDROID_ROOT=/system LD_PRELOAD=/system/lib/libvdshim.so:/system/lib/libkobo_madvise.so; $*" )
 }
 
-# 包是否已安装：读 PackageManager 自己维护的 packages.list（宿主上直接读文件，不用为一次查询起一个 JVM）
+# Whether a package is installed: read PackageManager's own packages.list (read the file on the host; no JVM for one lookup)
 pkg_installed() { grep -q "^$1 " $SYS/data/system/packages.list 2>/dev/null; }
 
-# ---- apps 文件夹里装不上的 APK（用户诊断：一个下载不完整的 APK 每次开机都重试，用户一直不知道为什么）----
+# ---- APKs in the apps folder that can't be installed (user diag: an incompletely downloaded APK retried on every boot, and the user never knew why) ----
 apk_size() { wc -c < "$1" 2>/dev/null | tr -d ' '; }
-# 安装前的检查：返回 0 并打印原因 = 这个文件肯定装不上
+# Pre-install check: return 0 and print the reason = this file certainly can't be installed
 apk_precheck() {
     sz=$(apk_size "$1")
-    [ "${sz:-0}" -ge 1024 ] 2>/dev/null || { echo "文件是空的或太小（${sz:-0} 字节），多半是下载或拷贝没有完成。请重新下载后再放进来。"; return 0; }
+    [ "${sz:-0}" -ge 1024 ] 2>/dev/null || { L "The file is empty or too small (${sz:-0} bytes); the download or copy probably didn't finish. Please download it again and put it back." "文件是空的或太小（${sz:-0} 字节），多半是下载或拷贝没有完成。请重新下载后再放进来。"; echo; return 0; }
     case "$(dd if="$1" bs=4 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')" in
         504b0304) return 1 ;;
     esac
-    echo "这不是 APK 安装包（文件开头不是 ZIP 格式，可能是网页、压缩包或别的文件改了名字）。请从应用官网重新下载 .apk 文件。"
+    L "This isn't an APK (the file doesn't start in ZIP format; it may be a web page, an archive or another file renamed). Please download the .apk again from the app's website." "这不是 APK 安装包（文件开头不是 ZIP 格式，可能是网页、压缩包或别的文件改了名字）。请从应用官网重新下载 .apk 文件。"; echo
     return 0
 }
-# PackageManager 的失败代码 -> 给用户看的原因
-apk_fail_reason() { # $1 = pm 输出  $2 = apk（可选，用来进一步判断“格式不对”是哪一种）
+# PackageManager failure code -> reason shown to the user
+apk_fail_reason() { # $1 = pm output  $2 = apk (optional, to tell which kind of "bad format" it is)
     case "$1" in
-    *INSTALL_FAILED_OLDER_SDK*) echo "这个版本要求更新的 Android，VeraDroid 是 Android 7.1。请换一个支持 Android 7 的旧版本。" ;;
-    *INSTALL_FAILED_NO_MATCHING_ABIS*|*INSTALL_FAILED_CPU_ABI_INCOMPATIBLE*) echo "这个安装包只有 64 位或 x86 版本，Kobo 只能运行 32 位 ARM（armeabi-v7a）的应用。" ;;
-    *INSTALL_FAILED_INSUFFICIENT_STORAGE*) echo "Android 的存储空间不够。删掉一些应用或书后，把文件名末尾的 .failed 去掉，重启 VeraDroid 会再装一次。" ;;
+    *INSTALL_FAILED_OLDER_SDK*) L "This version needs a newer Android; VeraDroid is Android 7.1. Please use an older version that supports Android 7." "这个版本要求更新的 Android，VeraDroid 是 Android 7.1。请换一个支持 Android 7 的旧版本。"; echo ;;
+    *INSTALL_FAILED_NO_MATCHING_ABIS*|*INSTALL_FAILED_CPU_ABI_INCOMPATIBLE*) L "This package is 64-bit or x86 only; Kobo can only run 32-bit ARM (armeabi-v7a) apps." "这个安装包只有 64 位或 x86 版本，Kobo 只能运行 32 位 ARM（armeabi-v7a）的应用。"; echo ;;
+    *INSTALL_FAILED_INSUFFICIENT_STORAGE*) L "Not enough Android storage. Delete some apps or books, remove .failed from the end of the file name and restart VeraDroid to try again." "Android 的存储空间不够。删掉一些应用或书后，把文件名末尾的 .failed 去掉，重启 VeraDroid 会再装一次。"; echo ;;
     *INSTALL_FAILED_UPDATE_INCOMPATIBLE*|*INSTALL_FAILED_INCONSISTENT_CERTIFICATES*|*INSTALL_FAILED_SHARED_USER_INCOMPATIBLE*)
-        echo "已经装着同一个应用，但签名不一样（来源不同）。先在桌面上卸载旧的再装。" ;;
-    *INSTALL_FAILED_DUPLICATE_PERMISSION*|*INSTALL_FAILED_CONFLICTING_PROVIDER*) echo "和已经装着的另一个应用冲突（同名的权限或内容提供者）。" ;;
-    *INSTALL_FAILED_MISSING_SPLIT*|*INSTALL_FAILED_INVALID_APK*) echo "这是拆分安装包（APKS / XAPK）里的一部分，单独装不上。请下载完整的单个 APK。" ;;
-    *INSTALL_FAILED_MISSING_SHARED_LIBRARY*) echo "这个应用需要 Google 服务或系统里没有的组件，VeraDroid 里不能运行。" ;;
+        L "The same app is already installed with a different signature (different source). Uninstall the old one from the launcher first." "已经装着同一个应用，但签名不一样（来源不同）。先在桌面上卸载旧的再装。"; echo ;;
+    *INSTALL_FAILED_DUPLICATE_PERMISSION*|*INSTALL_FAILED_CONFLICTING_PROVIDER*) L "Conflicts with another installed app (same permission or content provider name)." "和已经装着的另一个应用冲突（同名的权限或内容提供者）。"; echo ;;
+    *INSTALL_FAILED_MISSING_SPLIT*|*INSTALL_FAILED_INVALID_APK*) L "This is one part of a split package (APKS / XAPK) and can't be installed alone. Please download the complete single APK." "这是拆分安装包（APKS / XAPK）里的一部分，单独装不上。请下载完整的单个 APK。"; echo ;;
+    *INSTALL_FAILED_MISSING_SHARED_LIBRARY*) L "This app needs Google services or components the system doesn't have; it can't run in VeraDroid." "这个应用需要 Google 服务或系统里没有的组件，VeraDroid 里不能运行。"; echo ;;
     *INSTALL_PARSE_FAILED_NO_CERTIFICATES*|*INSTALL_PARSE_FAILED_CERTIFICATE_ENCODING*|*INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES*)
-        echo "安装包没有签名或签名损坏，多半是文件不完整。请重新下载。" ;;
+        L "The package is unsigned or its signature is damaged, most likely an incomplete file. Please download it again." "安装包没有签名或签名损坏，多半是文件不完整。请重新下载。"; echo ;;
     *INSTALL_PARSE_FAILED_*|*INSTALL_FAILED_INVALID_URI*)
-        # 没下载完的 ZIP（结尾的中央目录没了，PackageManager 报 "zipro: Invalid file"）和拆分包（ZIP 里只有几个 .apk）分开说
+        # A ZIP that didn't finish downloading (central directory at the end missing; PackageManager says "zipro: Invalid file") and split packages (ZIP containing only a few .apk) get separate messages
         if [ -n "$2" ] && [ -f "$2" ]; then
             if ! tail -c 65558 "$2" 2>/dev/null | hexdump -v -e '1/1 "%02x"' | grep -q 504b0506; then
-                echo "安装包不完整（文件结尾缺了一截，多半是下载或拷贝中断了）。请重新下载后再放进来。"; return 0
+                L "The package is incomplete (the end of the file is missing; the download or copy was probably interrupted). Please download it again and put it back." "安装包不完整（文件结尾缺了一截，多半是下载或拷贝中断了）。请重新下载后再放进来。"; echo; return 0
             fi
             if command -v unzip >/dev/null 2>&1; then
                 l=$(unzip -l "$2" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && NF >= 4 { print $NF }')
                 if ! printf '%s\n' "$l" | grep -qx 'AndroidManifest.xml' && printf '%s\n' "$l" | grep -q '\.apk$'; then
-                    echo "这是拆分安装包（APKS / XAPK，里面装着几个 APK），VeraDroid 只能装单个 APK。请下载完整的 APK 版本。"; return 0
+                    L "This is a split package (APKS / XAPK, containing several APKs); VeraDroid can only install a single APK. Please download the complete APK version." "这是拆分安装包（APKS / XAPK，里面装着几个 APK），VeraDroid 只能装单个 APK。请下载完整的 APK 版本。"; echo; return 0
                 fi
             fi
         fi
-        echo "安装包已损坏或格式不对，Android 7.1 读不了它的清单文件。请重新下载，或换一个旧一点的版本。" ;;
-    *) echo "安装失败：$(printf '%s' "$1" | sed -n 's/.*Failure \[\([A-Z_]*\).*/\1/p' | head -n 1)。" ;;
+        L "The package is damaged or in the wrong format; Android 7.1 can't read its manifest. Please download it again, or try an older version." "安装包已损坏或格式不对，Android 7.1 读不了它的清单文件。请重新下载，或换一个旧一点的版本。"; echo ;;
+    *) echo "$(L "Install failed: " "安装失败：")$(printf '%s' "$1" | sed -n 's/.*Failure \[\([A-Z_]*\).*/\1/p' | head -n 1)$(L "." "。")" ;;
     esac
 }
-# 重试计数（只在“没有拿到结论”时累加）：放在系统目录里，不在用户看得见的 apps 文件夹里
+# Retry counter (incremented only when no verdict was obtained): kept in the system directory, not in the user-visible apps folder
 apk_tries_key() { printf '%s:%s' "$(basename "$1")" "$(apk_size "$1")" | tr -c 'A-Za-z0-9._:\n-' '_'; }
 apk_tries_inc() {
     k=$(apk_tries_key "$1"); n=$(awk -v k="$k" '$1 == k { print $2 }' $SYS/apk-tries 2>/dev/null | tail -n 1)
@@ -138,34 +138,34 @@ apk_tries_inc() {
     echo $n
 }
 apk_tries_clear() { k=$(apk_tries_key "$1"); [ -f $SYS/apk-tries ] && { grep -v "^$k " $SYS/apk-tries > $SYS/apk-tries.tmp; mv -f $SYS/apk-tries.tmp $SYS/apk-tries; }; }
-# 装不上：改名成 <文件名>.failed（不再每次开机重试），旁边写一个说明，Android 里弹通知（VeraHome 的 HostService 读 ctl/notice.*）
-apk_failed() { # $1 = apk  $2 = 原因（中文）  $3 = pm 原始输出（可空）
+# Can't install: rename to <file name>.failed (no more retries on every boot), write an explanation next to it, and post a notification in Android (VeraHome's HostService reads ctl/notice.*)
+apk_failed() { # $1 = apk  $2 = reason (user-facing text)  $3 = raw pm output (may be empty)
     nm=$(basename "$1")
     apk_tries_clear "$1"
     mv -f "$1" "$1.failed" 2>/dev/null
     {
-        echo "$nm 没有装上。"
+        echo "$(L "$nm was not installed." "$nm 没有装上。")"
         echo
-        echo "原因：$2"
+        echo "$(L "Reason: " "原因：")$2"
         echo
-        echo "这个文件已经改名为 $nm.failed，VeraDroid 不会再自动安装它。"
-        echo "换一个能用的安装包放进这个文件夹即可；想再试一次，就把文件名末尾的 .failed 去掉。"
-        [ -n "$3" ] && { echo; echo "系统返回：$(printf '%s' "$3" | tr '\r\n' '  ' | cut -c1-300)"; }
+        echo "$(L "This file has been renamed to $nm.failed; VeraDroid won't install it automatically again." "这个文件已经改名为 $nm.failed，VeraDroid 不会再自动安装它。")"
+        echo "$(L "Put a working package in this folder instead; to try again, remove .failed from the end of the file name." "换一个能用的安装包放进这个文件夹即可；想再试一次，就把文件名末尾的 .failed 去掉。")"
+        [ -n "$3" ] && { echo; echo "$(L "System returned: " "系统返回：")$(printf '%s' "$3" | tr '\r\n' '  ' | cut -c1-300)"; }
     } > "$1.failed.txt" 2>/dev/null
     t "after_boot: install FAILED, renamed to $nm.failed: $2"
-    notice "应用没有装上：$nm" "$2"
+    notice "$(L "App not installed: " "应用没有装上：")$nm" "$2"
 }
-# 在 Android 里给用户看一条通知（VeraHome 的 HostService：通知栏一条 + 屏幕上一个提示框）。第一行标题，其余是正文。
+# Show the user a notification in Android (VeraHome's HostService: one entry in the notification shade + a dialog on screen). First line is the title, the rest is the body.
 notice() {
     [ -d $X/ctl ] || return 0
     n=$(date +%s)$$
     printf '%s\n%s\n' "$1" "$2" > $X/ctl/notice.$n.tmp && chmod 666 $X/ctl/notice.$n.tmp && mv -f $X/ctl/notice.$n.tmp $X/ctl/notice.$n
 }
 
-# 开机完成后的数据自检（2026-11-13 事故后加）：
-#  1. Kindle 书库：开机前的清单（container_start 的 docs_snapshot）和安装器留下的安装前清单（veradroid/state/docs-manifest）里的文件
-#     必须都还在；少了就大声记下来（veradroid.log、内核日志、veradroid/DOCUMENTS-LOSS.log）并从安装前备份补回。
-#  2. PackageManager 删过用户 0 的数据（uiderrors.txt 里新出现 "Destroying user"）：同样大声记下来。
+# Post-boot data self-check (added after the 2026-11-13 incident):
+#  1. Kindle library: every file in the pre-boot list (container_start's docs_snapshot) and in the installer's pre-install list (veradroid/state/docs-manifest)
+#     must still exist; if any are missing, log loudly (veradroid.log, kernel log, veradroid/DOCUMENTS-LOSS.log) and restore from the pre-install backup.
+#  2. PackageManager deleted user 0's data (new "Destroying user" in uiderrors.txt): also log loudly.
 boot_data_check() {
     docs_verify $W/docs.before "after boot, list taken before the container started"
     bm=$VD/state/docs-manifest
@@ -198,8 +198,8 @@ after_boot() {
         [ -z "$P0" ] || [ "$P" = "$P0" ] || return 0
         # Do not run settings before boot_completed: every adb_sh is an nsenter+Android shell.
         [ "$(adb_sh 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')" = 1 ] && break
-        # 内核没有 seccomp（3.0 / 4.1 的 Kindle 都没开）：mediacodec / mediaextractor 一进 minijail 就 abort，init 每几秒重启一次。
-        # 开机期间就要停：Oasis 3 模拟器上这两个循环吃满两个核，system_server 15 分钟都没开完机。它们在这些机器上本来就用不了。
+        # Kernel without seccomp (none of the 3.0 / 4.1 Kindles enable it): mediacodec / mediaextractor abort as soon as they enter minijail, and init restarts them every few seconds.
+        # Must stop them during boot: on the Oasis 3 emulator these two loops ate both cores and system_server hadn't finished booting after 15 min. They're unusable on these devices anyway.
         if [ -z "$MEDIA_STOPPED" ] && ! grep -q '^Seccomp:' /proc/self/status 2>/dev/null &&
            [ -n "$(adb_sh 'getprop init.svc.mediacodec' 2>/dev/null | tr -d '\r\n')" ]; then
             adb_sh 'setprop ctl.stop mediacodec; setprop ctl.stop mediaextractor' >/dev/null 2>&1 && { MEDIA_STOPPED=1; t "no seccomp: stopped mediacodec / mediaextractor"; }
@@ -225,32 +225,32 @@ after_boot() {
             t "RedNote: removal pending; package still present or query failed"
         fi
     fi
-    rm -f $SYS/sysfont.try       # 带着系统字体开机完成了（container.sh 的 sysfont_prepare）
+    rm -f $SYS/sysfont.try       # boot completed with the system font (container.sh's sysfont_prepare)
     boot_data_check
-    cut -d. -f1 /proc/uptime > $W/booted     # compile.sh：开机完成一分钟后才开始后台预编译（看门狗）
-    # 有些机型/模拟器上 epd 收不到 Android 首帧，splash_end 的 FULL 也可能落在 e-ink 尚未就绪时；
-    # 开机完成后再强制一次整页 GC16，避免停在原生 Kindle/黑屏。
+    cut -d. -f1 /proc/uptime > $W/booted     # compile.sh: background precompilation starts only one minute after boot completes (watchdog)
+    # On some models/emulators epd never receives Android's first frame, and splash_end's FULL may land before the e-ink is ready;
+    # force one more full-page GC16 after boot so we don't get stuck on the native Kindle screen / a black screen.
     epd_send FULL
     sleep 1
-    # 下面这些都是写进 Android 数据库后就一直有效的设置（settings / pm disable）。
-    # 每个版本只做一次；恢复出厂会清掉 data，标记跟着没了，自然重做。
+    # Everything below is a setting that stays in effect once written to Android's database (settings / pm disable).
+    # Done once per version; a factory reset wipes data, the marker goes with it, and it's redone naturally.
     ABV="$(cat $SYS/version 2>/dev/null)-kobo2"; ABM=$SYS/data/.vd-afterboot
     AB_ONCE=
     [ -n "$ABV" ] && [ "$(cat $ABM 2>/dev/null)" = "$ABV" ] || AB_ONCE=1
     if [ -n "$AB_ONCE" ]; then
         # AOSP crash dialogs (e.g. a transient media provider restart) cover the e-ink UI.
         adb_sh 'settings put global hide_error_dialogs 1; settings put global show_first_crash_dialog 0; settings put global show_restart_in_crash_dialog 0' >/dev/null 2>&1
-        # 系统里没有开机向导（Provision）：不标记“已完成设置”时 HOME 键被忽略（user setup is in progress）、快捷设置受限
+        # No setup wizard (Provision) in the system: without marking setup complete, the HOME key is ignored (user setup is in progress) and quick settings are restricted
         adb_sh 'settings put global device_provisioned 1; settings put secure user_setup_complete 1' >/dev/null 2>&1
-        # 用不到的后台服务：通知排序助手常驻约 9–37 MB
+        # Unneeded background service: the notification ranker stays resident at ~9-37 MB
         adb_sh 'pm disable-user --user 0 android.ext.services' >/dev/null 2>&1
         ep=$(pidof android.ext.services 2>/dev/null)
         [ -n "$ep" ] && kill $ep 2>/dev/null || true
         slim_after_boot
-        # 动画全关 + 关掉“始终允许扫描 Wi-Fi”：墨水屏上每一帧动画都是一次刷新和一次 CPU 唤醒，
-        # 以前只在 512 MB 机型做（lowmem），1 GB 的 Libra Colour 上动画一直是开着的。
+        # All animations off + "Always allow Wi-Fi scanning" off: on e-ink every animation frame is a refresh and a CPU wakeup;
+        # this used to be done only on 512 MB models (lowmem), so animations stayed on on the 1 GB Libra Colour.
         adb_sh 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global wifi_scan_always_enabled 0; settings put global captive_portal_detection_enabled 0; settings put global wifi_wakeup_enabled 0; settings put global wifi_networks_available_notification_on 0; settings put global network_recommendations_enabled 0' >/dev/null 2>&1
-        # 用不到的后台应用：打印 / 引导 / 日历 / 相机 / 图库 / 备份 / 系统屏保，全部关掉（省内存也少后台唤醒）
+        # Unneeded background apps: print / provisioning / calendar / camera / gallery / backup / system screensaver, all disabled (saves memory and background wakeups)
         extra_dis=
         for p in com.android.printspooler com.android.managedprovisioning com.android.companiondevicesupport \
                  com.android.bookmarkprovider com.android.providers.calendar com.android.calendar \
@@ -261,46 +261,44 @@ after_boot() {
         done
         [ -n "$extra_dis" ] && adb_sh 'for p in'"$extra_dis"'; do pm disable-user --user 0 $p >/dev/null 2>&1; done' >/dev/null 2>&1
         t "perf: zero anim + scan-always off, disabled${extra_dis:- none}"
-        set -- $(heap_values); hg=$1; hs=$2   # 和 heap_fix 一致（memory.sh）
+        set -- $(heap_values); hg=$1; hs=$2   # same as heap_fix (memory.sh)
         adb_sh "setprop dalvik.vm.heapgrowthlimit $hg; setprop dalvik.vm.heapsize $hs" >/dev/null 2>&1 || true
     fi
-    type perf_snapshot >/dev/null 2>&1 && perf_snapshot   # 开机性能快照（含微信读书 AOT 过滤器）
-    lmk_tune          # 运行时参数，不持久：每次开机都要做
-    proc_limit_apply  # 机型文件的 PROC_LIMIT（memory.sh）：同样不持久
-    trust_unlock      # 剪贴板可读（见 trust_unlock）
-    # 默认桌面固定为 VeraHome（装了自带“桌面”入口的应用后，系统会让用户重新选）。cmd 走 binder，不起 JVM，约 0.1 秒。
+    type perf_snapshot >/dev/null 2>&1 && perf_snapshot   # boot performance snapshot (including WeRead's AOT filter)
+    lmk_tune          # runtime parameters, not persistent: must run every boot
+    proc_limit_apply  # model file's PROC_LIMIT (memory.sh): also not persistent
+    trust_unlock      # make the clipboard readable (see trust_unlock)
+    # Pin VeraHome as the default launcher (after installing an app with its own "home" entry, the system asks the user to choose again). cmd goes over binder, no JVM, ~0.1 s.
     adb_sh 'cmd package set-home-activity com.veradroid.home/.HomeActivity' >/dev/null 2>&1
-    chmod 777 $SYS/data/media $SYS/data/media/0 2>/dev/null   # init / vold 会把它们改回 770，传书和读书应用都要能进去
-    # 商店 / 传书 / 在线更新的下载暂存目录：宿主固定从这里 pm install。
-    # 以前它可能不存在或者属主不对，商店点“安装”会报“无法创建下载目录”。
+    chmod 777 $SYS/data/media $SYS/data/media/0 2>/dev/null   # init / vold reset them to 770; transfer and reader apps both need access
+    # Download staging directory for store / transfer / online update: the host always pm installs from here.
+    # It used to be missing or have the wrong owner, and tapping "Install" in the store reported "Cannot create download directory".
     # /data/media/0 is 0771 root:sdcard_rw on a clean image; VeraHome's uid is
     # not in that group, so it cannot even traverse into .upload. Fix the parent
     # too, or every transfer fails with "Permission denied".
-    # 离线更新文件夹（lib/localupdate.sh）：装好就有这个文件夹和一份说明，用户才知道离线包往哪里放
+    # Offline update folder (lib/localupdate.sh): created with a README at install so users know where offline packages go
     if [ ! -f $VD/update/README.txt ]; then
-        mkdir -p $VD/update 2>/dev/null && cat > $VD/update/README.txt 2>/dev/null <<'RDME'
-VeraDroid for Kobo
-
-可将需要自动安装的 Android 安装包（.apk）放入上级目录的 apps/ 文件夹，
-启动 VeraDroid 后将自动安装并删除原安装包。
-RDME
+        mkdir -p $VD/update 2>/dev/null && { echo "VeraDroid for Kobo"; echo
+            L "Put Android packages (.apk) you want installed automatically into the apps/ folder one level up;
+VeraDroid installs them on startup and deletes the original packages." "可将需要自动安装的 Android 安装包（.apk）放入上级目录的 apps/ 文件夹，
+启动 VeraDroid 后将自动安装并删除原安装包。"; echo; } > $VD/update/README.txt 2>/dev/null
     fi
     upload_dir_fix || t "after_boot: upload staging dir $SYS/data/media/0/.upload is not usable ($(ls -ldn $SYS/data/media/0/.upload 2>&1))"
-    # 桌面的主题 / 状态目录 .vdhome：系统重装后 VeraHome 的 uid 可能变了（Scribe 2 模拟器实测 u0_a4 -> u0_a2），
-    # 目录还属于旧 uid 时壁纸 / 自定义图标写不进去。每次开机把它交给当前的 VeraHome。
+    # Launcher theme / state directory .vdhome: after a system reinstall VeraHome's uid may change (measured on Scribe 2 emulator: u0_a4 -> u0_a2);
+    # while the directory still belongs to the old uid, wallpaper / custom icons can't be written. Hand it to the current VeraHome on every boot.
     hu=$(awk '$1 == "com.veradroid.home" { print $2; exit }' $SYS/data/system/packages.list 2>/dev/null)
-    # /sdcard/VeraDroid（壁纸图库、自定义图标）也是 VeraHome 建的 0700 目录，同样要跟着换属主：rc089 矩阵 kt6-5192 上重装后
-    # VeraHome 从 10006 变成 10001，这个目录还属于 10006，网页传壁纸报“空间不够：剩余 0 MB”、VeraDroid/icons 里的图标不生效。
+    # /sdcard/VeraDroid (wallpaper gallery, custom icons) is also a 0700 directory created by VeraHome and needs the same owner change: on the rc089 matrix kt6-5192, after a reinstall
+    # VeraHome went from 10006 to 10001 while this directory still belonged to 10006; uploading a wallpaper from the web page reported "Not enough space: 0 MB left" and icons in VeraDroid/icons didn't apply.
     case "$hu" in ''|*[!0-9]*) ;; *) for hd in .vdhome VeraDroid; do [ -d $SYS/data/media/0/$hd ] && chown -R "$hu" $SYS/data/media/0/$hd 2>/dev/null; done ;; esac
-    # 屏保目录：宿主的 saver 迁移可能以 root 建过它（0755），桌面写 .vd-cache 会 Permission denied，
-    # 表现为设置页里每张图都“用不了 / 转换失败”。交给当前 VeraHome 并放开写权限。
+    # Screensaver directory: the host's saver migration may have created it as root (0755), so the launcher writing .vd-cache gets Permission denied,
+    # showing every image in settings as "unusable / conversion failed". Hand it to the current VeraHome and open write permission.
     sd=$SYS/data/media/0/Screensaver
     mkdir -p "$sd" 2>/dev/null
     case "$hu" in ''|*[!0-9]*) ;; *) chown "$hu" "$sd" 2>/dev/null ;; esac
     chmod 777 "$sd" 2>/dev/null
     [ -d "$sd/.vd-cache" ] && { case "$hu" in ''|*[!0-9]*) ;; *) chown -R "$hu" "$sd/.vd-cache" 2>/dev/null ;; esac; chmod 777 "$sd/.vd-cache" 2>/dev/null; }
-    # 网页「字体」上传要写 /data/media/0/Fonts：以前这个目录是 root:root 0755，
-    # 桌面应用（普通 uid）写不进去，网页会报 Permission denied。开机时交给当前 VeraHome。
+    # The web page's Fonts upload writes /data/media/0/Fonts: this directory used to be root:root 0755,
+    # the launcher app (regular uid) couldn't write it and the web page reported Permission denied. Hand it to the current VeraHome at boot.
     mkdir -p "$VD/fonts" 2>/dev/null
     chmod 755 "$VD/fonts" 2>/dev/null
     find "$VD/fonts" -type f -print0 2>/dev/null | xargs -0 chmod 644 2>/dev/null
@@ -317,13 +315,13 @@ RDME
     # and cannot read them. Make the book directory readable on every boot.
     mkdir -p $SYS/data/media/0/Books 2>/dev/null
     chmod 777 $SYS/data/media/0/Books 2>/dev/null
-    find $SYS/data/media/0/Books -type f -print0 2>/dev/null | xargs -0 chmod 644 2>/dev/null   # 一次 chmod，不是每本书 fork 一次
+    find $SYS/data/media/0/Books -type f -print0 2>/dev/null | xargs -0 chmod 644 2>/dev/null   # one chmod, not a fork per book
     # installd creates per-app profile dirs here; a clean 32-bit image may not have
     # them, and then every new APK fails with create_app_data -1.
     ensure_installd_dirs
-    # 安装时只做 interpret-only（装得快，传书 / 商店装 127 MB 的微信读书不用在安装里等 dex2oat），
-    # 装完由 compile.sh 在后台低优先级编成 speed（F6）。APP_COMPILE=off 时保持以前的做法：
-    # PW6 (957 MB) 安装时直接 speed；512 MB 机型 interpret-only。不在开机时编译（QEMU 上开机期间的 dex2oat 不可靠）。
+    # Install with interpret-only only (fast installs; transfer / store installing the 127 MB WeRead doesn't wait for dex2oat during install);
+    # afterwards compile.sh compiles to speed in the background at low priority (F6). With APP_COMPILE=off keep the old behaviour:
+    # PW6 (957 MB) compiles speed at install time; 512 MB models interpret-only. No compiling during boot (dex2oat during boot is unreliable on QEMU).
     mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
     if [ "${APP_COMPILE:-auto}" != off ]; then
         adb_sh 'setprop pm.dexopt.install interpret-only; setprop pm.dexopt.bg-dexopt interpret-only' >/dev/null 2>&1
@@ -332,11 +330,11 @@ RDME
     else
         adb_sh 'setprop pm.dexopt.install interpret-only; setprop pm.dexopt.bg-dexopt interpret-only' >/dev/null 2>&1
     fi
-    # 系统自带的 WebView（Chromium 52，读 /data/local/tmp/webview-command-line，调试版系统才有这个口子）。
-    # 镜像里有空 GLES2（libGLESv2_vdnull，docs/webview-nogpu.md）时：不能 --disable-gpu——那样 WebView 不建同步合成器，
-    # 网页正文永远空白；GPU 线程拿空 GLES2 建上下文，网页由 CPU 画。关掉要媒体服务的视频编解码探测（没有 mediaserver，
-    # 探测会抛异常让 WebView 崩），关掉会画到 GPU 纹理里的加速 canvas / WebGL（空 GLES2 画不出东西，页面会自己退回软件）。
-    # 旧镜像没有这个库：保持原来的 --disable-gpu（至少不崩）。
+    # The bundled WebView (Chromium 52, reads /data/local/tmp/webview-command-line; only debug builds have this hook).
+    # When the image has a null GLES2 (libGLESv2_vdnull, docs/webview-nogpu.md): no --disable-gpu -- WebView then builds no synchronous compositor
+    # and page content stays blank forever; the GPU thread creates a context on the null GLES2 and pages are drawn by the CPU. Disable video codec probing that needs media services (no mediaserver;
+    # probing throws and crashes WebView), and disable accelerated canvas / WebGL that draw into GPU textures (null GLES2 draws nothing; pages fall back to software themselves).
+    # Older images without this library: keep the old --disable-gpu (at least it doesn't crash).
     mkdir -p $SYS/data/local/tmp
     if [ -f $SYS/rootfs/system/lib/libGLESv2_vdnull.so ]; then
         echo "webview --skip-gpu-data-loading --disable-accelerated-video-decode --disable-webrtc-hw-encoding --disable-webrtc-hw-decoding --disable-accelerated-2d-canvas --disable-webgl --disable-gpu-rasterization" > $SYS/data/local/tmp/webview-command-line
@@ -345,8 +343,8 @@ RDME
     fi
     chmod 644 $SYS/data/local/tmp/webview-command-line
     local d=$VD/apps f
-    # 装好后删不掉的安装包（KT6 / Scribe 5.17+ 的加密存储上，中文文件名的 rm 会失败：用户诊断，
-    # 每次进 Android 都把微信读书重装一遍，正在看书时被强制关掉）：按 名字 大小 修改时间 记下，以后跳过
+    # Packages that can't be deleted after install (on KT6 / Scribe 5.17+ encrypted storage, rm of Chinese file names fails: user diag,
+    # WeRead got reinstalled on every entry into Android and force-closed mid-reading): record name, size, mtime and skip them later
     APK_DONE=$SYS/data/.vd-apk-done
     apk_key() { printf '%s %s %s' "$(basename "$1")" "$(apk_size "$1")" "$(stat -c %Y "$1" 2>/dev/null)"; }
     apk_done_has() { [ -f "$APK_DONE" ] && grep -qxF "$(apk_key "$1")" "$APK_DONE"; }
@@ -366,19 +364,19 @@ RDME
                 fi ;;
         esac
         t "after_boot: install $(basename "$f") ($(apk_size "$f") bytes)"
-        # 文件本身就不是安装包（空文件、网页、没下载完）：不用起 pm，直接告诉用户
+        # The file isn't a package at all (empty file, web page, incomplete download): no need to start pm, tell the user directly
         if bad=$(apk_precheck "$f"); then
             apk_failed "$f" "$bad" ""
             continue
         fi
-        # /data/local/tmp 在容器内可写；pm 需要读得到文件
+        # /data/local/tmp is writable in the container; pm must be able to read the file
         ensure_installd_dirs
         mkdir -p $SYS/data/local/tmp 2>/dev/null
         cp "$f" $SYS/data/local/tmp/vdinst.apk
-        # 安装期间不要冻结 Android（屏保 / 休眠时 sleep.sh 看这个标记）：冻在 dex2oat 中间，解冻后 PackageManager
-        # 的线程还卡着，system_server 会被自己的 Watchdog 杀掉（用户诊断：屏保 4.5 小时后解冻，Android 重启）
-        read -r mypid _ < /proc/self/stat; echo "$mypid" > $W/installing    # 本进程（after_boot 是后台子 shell，$$ 是早已退出的父进程）
-        type compile_hold >/dev/null 2>&1 && compile_hold      # 后台编译拿着 PackageManager 的锁：先让开（compile.sh）
+        # Don't freeze Android during install (sleep.sh checks this marker on screensaver / sleep): frozen mid-dex2oat, PackageManager's
+        # threads stay stuck after thaw and system_server gets killed by its own Watchdog (user diag: thawed after 4.5 h of screensaver, Android restarted)
+        read -r mypid _ < /proc/self/stat; echo "$mypid" > $W/installing    # this process (after_boot is a background subshell; $$ is the long-gone parent)
+        type compile_hold >/dev/null 2>&1 && compile_hold      # background compilation holds the PackageManager lock: step aside first (compile.sh)
         type vp_kvw >/dev/null 2>&1 && vp_kvw $X/ctl/apkinst.status state=installing "name=$(basename "$f")" "start=$(date +%s)" from=apps
         sz=$(apk_size "$f")
         r=$(adb_sh "cmd package install -r -d -g -S $sz < /data/local/tmp/vdinst.apk" 2>&1)
@@ -389,7 +387,7 @@ RDME
         ist=error; printf '%s' "$r" | grep -q Success && ist=done
         type vp_kvw >/dev/null 2>&1 && vp_kvw $X/ctl/apkinst.status "state=$ist" "name=$(basename "$f")" "result=$(printf '%s' "$r" | tail -n 1)" from=apps
         if printf '%s' "$r" | grep -q Success; then
-            AB_ONCE=1      # 装了东西（可能是输入法）：下面的输入法设置要重做
+            AB_ONCE=1      # something was installed (maybe an IME): redo the IME settings below
             apk_tries_clear "$f"
             rm -f "$f" 2>/dev/null; [ -e "$f" ] && mv -f "$f" "$f.installed" 2>/dev/null
             if [ -e "$f" ]; then
@@ -399,20 +397,20 @@ RDME
                 t "after_boot: installed, apk removed"
             fi
         elif printf '%s' "$r" | grep -q 'Failure \['; then
-            # PackageManager 明确拒绝了这个文件：每次开机重试也不会变，改名停掉重试，并告诉用户为什么
+            # PackageManager explicitly rejected this file: retrying every boot won't change that, so rename to stop retries and tell the user why
             apk_failed "$f" "$(apk_fail_reason "$r" "$f")" "$r"
         else
-            # 没有拿到 PackageManager 的结论（中途停止 / 回到 Kindle / 系统重启）：留着下次开机再装，最多试 3 次
+            # No verdict from PackageManager (stopped midway / back to Kindle / system restart): keep it for the next boot, at most 3 tries
             n=$(apk_tries_inc "$f")
             if [ "$n" -ge 3 ]; then
-                apk_failed "$f" "连续 $n 次开机都没能装完（安装过程中系统停止了）。可以在传书网页里重新上传安装。" "$r"
+                apk_failed "$f" "$(L "Installation didn't complete in $n boots in a row (the system stopped during install). You can upload it again from the transfer web page." "连续 $n 次开机都没能装完（安装过程中系统停止了）。可以在传书网页里重新上传安装。")" "$r"
             else
                 t "after_boot: install interrupted ($n/3), apk kept for the next boot"
             fi
         fi
         rm -f $SYS/data/local/tmp/vdinst.apk
     done
-    # 输入法：VeraIME 装好后设为默认（它是数据应用，重装/升级后 secure setting 不会被自动改回来）
+    # IME: set VeraIME as default once installed (it's a data app; after reinstall/upgrade the secure setting isn't restored automatically)
     if [ -n "$AB_ONCE" ] && pkg_installed com.veradroid.ime; then
         adb_sh 'settings put secure enabled_input_methods com.veradroid.ime/.VeraImeService' >/dev/null 2>&1
         adb_sh 'settings put secure default_input_method com.veradroid.ime/.VeraImeService' >/dev/null 2>&1
@@ -421,14 +419,14 @@ RDME
     [ -n "$AB_ONCE" ] && [ -n "$ABV" ] && echo "$ABV" > $ABM
     ( sleep 90; home_aot ) </dev/null >>$LOG 2>&1 &
     ( sleep 30; weread_boot_prefetch ) </dev/null >>$LOG 2>&1 &
-    # 可选 DNS：settings.conf 里的 DNS_MODE 在开机后重新应用到 netd（DHCP 会把它改回自动）
+    # Optional DNS: reapply settings.conf's DNS_MODE to netd after boot (DHCP resets it to automatic)
     dns_apply
-    # 12 / 24 小时制跟 Kindle（tz.sh；值没变就不写）
+    # 12 / 24-hour format follows Kindle (tz.sh; not written if unchanged)
     type time_format_apply >/dev/null 2>&1 && time_format_apply
-    type tz_sync_live >/dev/null 2>&1 && tz_sync_live       # 开机前按偏移猜的时区，后台已经查到准确名字时换掉
-    type saver_seed_defaults >/dev/null 2>&1 && saver_seed_defaults     # 随包默认屏保图（升级时补到 screensaver/）
-    type saver_migrate_rotate >/dev/null 2>&1 && saver_migrate_rotate   # 屏保默认改成随机（只迁一次）
-    # 上一次开机里的 ANR 现场（/data/anr/）抄到 logs/：新版看门狗会自己抄，这里补第一次升级前的旧现场
+    type tz_sync_live >/dev/null 2>&1 && tz_sync_live       # timezone guessed from the offset before boot: replace it once the exact name has been looked up in the background
+    type saver_seed_defaults >/dev/null 2>&1 && saver_seed_defaults     # bundled default screensaver images (added to screensaver/ on upgrade)
+    type saver_migrate_rotate >/dev/null 2>&1 && saver_migrate_rotate   # screensaver default changed to random (migrated once)
+    # ANRs from the previous boot (/data/anr/) copied to logs/: the new watchdog copies them itself; this catches old ones from before the first upgrade
     type anr_collect >/dev/null 2>&1 && anr_collect 2>/dev/null || true
 }
 
@@ -436,7 +434,7 @@ RDME
 # (only when MemAvailable >= 180 MB; low priority so UI stays responsive).
 weread_boot_prefetch() {
     [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ] && return 0
-    # 用户已经在微信读书里：不要在这时读 29 MB odex/数据库抢 eMMC，等它自然变热
+    # The user is already in WeRead: don't read 29 MB of odex/databases now competing for eMMC; let it warm naturally
     case "$(cat "$X/fg" 2>/dev/null)" in com.tencent.weread*) return 0 ;; esac
     avail=$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
     [ "${avail:-0}" -ge 180 ] || return 0
@@ -456,9 +454,9 @@ weread_boot_prefetch() {
         [ "$sz" -gt 25165824 ] && sz=25165824
         bytes=$((bytes + sz))
     fi
-    # 书架/书的元数据都在 WeRead 自己的数据库里：先把库文件头部和索引页预热，几百本书的书架第一次打开会快很多
-    # （读数据库前再看一次前台：用户已经进微信读书就立刻停，别和排版/分词抢 eMMC —— 刚开机就打开书时，
-    #  29 MB 的预读会和 :seg 抢 IO，是那次连续 ANR 的现场之一）
+    # Bookshelf/book metadata lives in WeRead's own databases: warm the file headers and index pages so a bookshelf with hundreds of books opens much faster the first time
+    # (check the foreground again before reading databases: stop immediately if the user is already in WeRead, don't compete with layout/segmentation for eMMC -- opening a book right after boot,
+    #  the 29 MB read-ahead competed with :seg for IO and was part of that series of ANRs)
     case "$(cat "$X/fg" 2>/dev/null)" in com.tencent.weread*) return 0 ;; esac
     for f in "$SYS"/data/data/com.tencent.weread.eink/databases/*.db \
              "$SYS"/data/data/com.tencent.weread.eink/databases/*/*.db; do
@@ -478,10 +476,10 @@ weread_boot_prefetch() {
     return 0
 }
 
-# 小内存机型（< 700 MB：PW5 / KT5 / KT6 / 老机型）：ActivityManager 按“内存 + 屏幕尺寸”给 lmkd 选杀进程的门槛，
-# Kindle 的大屏让它选了大屏手机那一档：文件缓存低于 72 MB 就连前台应用也杀。512 MB 的 Kindle 上微信读书（墨水屏版）
-# 每 12 秒被杀一次、无限重启（KT5 模拟器实测）。开机后用 vdlmk 把门槛降下来（单位：页 = 4 KB）：
-# 前台 8 MB、可见 12 MB、可感知 16 MB、备份 20 MB、缓存 24–32 MB。957 MB 的 PW6 不改。
+# Low-memory models (< 700 MB: PW5 / KT5 / KT6 / older): ActivityManager picks lmkd kill thresholds by "memory + screen size",
+# and the Kindle's large screen put it in the large-phone tier: even the foreground app is killed when file cache drops below 72 MB. On 512 MB Kindles WeRead (e-ink edition)
+# was killed every 12 s and restarted endlessly (measured on KT5 emulator). After boot, vdlmk lowers the thresholds (unit: pages = 4 KB):
+# foreground 8 MB, visible 12 MB, perceptible 16 MB, backup 20 MB, cached 24-32 MB. PW6 with 957 MB is unchanged.
 lmk_tune() {
     mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
     [ -n "$mt" ] && [ "$mt" -lt 700000 ] || return 0

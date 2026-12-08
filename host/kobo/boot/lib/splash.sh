@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# 开机画面：标题 + 随机一句与读书有关的诗文（中文和英文都有）+ 底部进度条。直接用 fbink 画（显示桥在开机期间被 ctl/sleep 挡住，不会盖掉它）。
-# 进度来自 Android 自己的开机事件（logcat -b events 里的 boot_progress_*），不是假的计时条。
+# Boot splash: title + a random reading-related poem or quote (Chinese and English) + a progress bar at the bottom. Drawn directly with fbink (the display bridge is held off by ctl/sleep during boot, so it does not paint over it).
+# Progress comes from Android's own boot events (boot_progress_* in logcat -b events), not a fake timer bar.
 POEMS=$VD/boot/poems.txt
 
 splash_pick() {
@@ -13,54 +13,54 @@ splash_pick() {
     awk -v pick="$r" 'NF && ++line == pick { print; exit }' "$POEMS" > "$W/poem"
 }
 
-# 整屏画一次（带一次闪刷，把书库的画面彻底盖掉）
+# Draw the full screen once (with one flashing refresh to fully cover the library screen)
 splash_begin() {
     # Kindle UI is paused and the framebuffer is free by now. Probe here too:
     # the early common.sh probe can fail while awesome is still holding fb0.
     fbink_probe || return 0
     [ -n "$SPLASH_KEEP" ] || splash_pick
-    touch $X/ctl/sleep 2>/dev/null     # 显示桥：开机期间不要画 Android 的帧
+    touch $X/ctl/sleep 2>/dev/null     # Display bridge: do not draw Android frames during boot
     T="regular=$KFONT"
-    # 位置和字号按 PW6（1696 高）定的：小屏（PW3 1448、PW2 1024）按高度等比缩，否则上下边距之和超过屏高，
-    # FBInk 拒绝画字（"Opposing margins sum to greater than the viewport"），开机画面只剩进度条
+    # Positions and sizes are set for the PW6 (1696 high): smaller screens (PW3 1448, PW2 1024) scale by height, otherwise the top + bottom margins exceed the screen height,
+    # FBInk refuses to draw text ("Opposing margins sum to greater than the viewport") and the splash shows only the progress bar
     SH=$($FBINK -e 2>/dev/null | tr ';' '\n' | sed -n 's/^viewHeight=//p' | head -n 1)
     [ "${SH:-0}" -gt 0 ] 2>/dev/null || SH=$(sed -n 's/.*U:\([0-9][0-9]*\)x\([0-9][0-9]*\)p.*/\1 \2/p' /sys/class/graphics/fb0/modes 2>/dev/null | awk '$2 >= $1 { print $2; exit }')
     [ "${SH:-0}" -gt 0 ] 2>/dev/null || SH=1696
     sc() { echo $(( $1 * SH / 1696 )); }
-    # 文字颜色：可在 boot/splash.conf 里改。FBInk 的 -C 只认“整段文字一个颜色”，
-    # 做不到一行里逐字变色（CLI 没有 x 偏移，逐字画会全部叠在正中间）。
+    # Text colors: configurable in boot/splash.conf. FBInk's -C only supports one color per text block;
+    # per-character colors within a line are impossible (the CLI has no x offset, drawing char by char stacks everything in the center).
     SP_TITLE_COLOR='#007568'
     SP_SUB_COLOR='#8A5A2B'
     SP_POEM_COLOR='#6B4A78'
     [ -f "$VD/boot/splash.conf" ] && . "$VD/boot/splash.conf"
     hexok() { case "$1" in \#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]) return 0 ;; esac; return 1; }
-    # 一次画字：先带 -C 画彩色；老 fbink / 颜色被拒时退回原来的黑白画法（保证一定有字）
+    # Draw text once: first in color with -C; on old fbink / rejected color fall back to the original black-and-white drawing (so text always appears)
     spl() {  # color px top bottom text
         if hexok "$1" && $FBINK -q -b -m -C "$1" -t $T,px=$(sc $2),top=$(sc $3),bottom=$(sc $4) "$5"; then
             return 0
         fi
         $FBINK -q -b -m -t $T,px=$(sc $2),top=$(sc $3),bottom=$(sc $4) "$5"
     }
-    # 清屏单独一次：颜色参数万一被拒，退回的黑白画法仍然能正常出字
+    # Clear the screen in a separate call: if the color argument is rejected, the black-and-white fallback still draws text normally
     $FBINK -q -c -b
-    # 标题：优先画逐字彩色的 PNG（文字模式做不到逐字上色）。自带的 fbink 是 MINIMAL 构建、
-    # 不含图片解码，所以用随包的 fbink-png（同一份 FBInk，开了 IMAGE）把 PNG 画在标题位置；
-    # 工具或图片缺失时退回整段单色文字。
+    # Title: prefer the per-character colored PNG (text mode cannot color per character). The bundled fbink is a MINIMAL build
+    # without image decoding, so the bundled fbink-png (same FBInk with IMAGE enabled) draws the PNG at the title position;
+    # if the tool or image is missing, fall back to single-color text.
     if [ -x "$VD/bin/fbink-png" ] && [ -f "$VD/boot/splash-title.png" ] \
             && "$VD/bin/fbink-png" 0 $(sc 330) "$VD/boot/splash-title.png" >/dev/null 2>&1; then
         :
     else
         spl "$SP_TITLE_COLOR" 96 330 1200 "LibraColor(Android)"
     fi
-    spl "$SP_SUB_COLOR" 32 470 1100 "墨水屏上的 Android 阅读环境"
+    spl "$SP_SUB_COLOR" 32 470 1100 "$(L "An Android reading environment on e-ink" "墨水屏上的 Android 阅读环境")"
     if [ -s $W/poem ]; then
         title=$(cut -d'|' -f1 $W/poem); poet=$(cut -d'|' -f2 $W/poem)
         tpx=36; case "$title" in *[A-Za-z]*) tpx=28 ;; esac
         spl "$SP_POEM_COLOR" $tpx 700 900 "$title · $poet"
-        # 英文诗句更长：字小一点，行距也小一点，免得超出屏幕宽度
+        # English lines are longer: smaller text and line spacing so they fit the screen width
         px=52; step=96
         case "$(cut -d'|' -f3 $W/poem)" in *[A-Za-z]*) px=40; step=78 ;; esac
-        # 诗句整段一次画出（每次调用 fbink 都要读一遍字体，分开画很慢）
+        # Draw the whole poem in one call (each fbink call reloads the font; drawing line by line is slow)
         body=""; i=3
         while line=$(cut -d'|' -f$i $W/poem) && [ -n "$line" ]; do
             body="${body:+$body
@@ -69,13 +69,13 @@ splash_begin() {
         done
         spl "$SP_POEM_COLOR" $px 800 500 "$body"
     fi
-    # 底部：方块进度框（sp_box）；FBInk 太老 / 没有 progress.sh 时退回原来的整宽进度条
+    # Bottom: block progress box (sp_box); with a too-old FBInk / no progress.sh fall back to the original full-width progress bar
     if type vp_frame >/dev/null 2>&1 && sp_geom; then sp_box ${2:-3}; else $FBINK -q -b -P ${2:-3} -y -5; fi
     $FBINK -q -f -s
 }
 
-# 后台停 Kindle 服务（512 MB 机型连书库 KPPMainApp 一起停）时，X 会把桌面背景重画成白色，盖掉开机画面的字
-# （PW3 模拟器实测：帧缓冲里只剩进度条）。等停完再画一遍（同一句诗），开机还没完成才画。
+# While Kindle services are stopped in the background (512 MB models also stop the library KPPMainApp), X repaints the desktop background white over the splash text
+# (measured on the PW3 emulator: only the progress bar was left in the framebuffer). Redraw once they are stopped (same poem), only if boot has not finished.
 splash_after_stop() {
     fbink_probe || return 0
     i=0; while [ ! -f $FWD/stopdone ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
@@ -84,27 +84,28 @@ splash_after_stop() {
     SPLASH_KEEP=1 splash_begin "" "${PCT:-20}"
 }
 
-# 只更新底部进度条（它自带百分比，不再重复写一遍；局部刷新，很快）
-splash_update() {   # $1 = 百分比  $2 = 文字
+# Update only the bottom progress bar (it shows its own percentage, no need to write it again; partial refresh, fast)
+splash_update() {   # $1 = percent  $2 = text
     fbink_probe || return 0
     if type vp_frame >/dev/null 2>&1 && sp_geom; then
-        # 框架本来就停着（重启 Android）时 framework_stop 不会调 splash_begin：第一次更新时补画整屏
+        # If the framework was already stopped (Android restart), framework_stop does not call splash_begin: draw the full screen on the first update
         [ -f $W/splash.on ] || splash_begin "" "$1"
-        sp_draw "$1" "${2:-正在启动 Android}"
+        sp_t=$2; [ -n "$sp_t" ] || sp_t=$(L "Starting Android" "正在启动 Android")
+        sp_draw "$1" "$sp_t"
         return 0
     fi
     $FBINK -q -P $1 -y -5
 }
 
-# 开机完成：放开显示桥，整屏闪刷把 Android 桌面画出来
+# Boot complete: release the display bridge and do a full flashing refresh to show the Android home screen
 splash_end() {
     rm -f $X/ctl/sleep $W/splash.on
     epd_send FULL
 }
 
-# ---- 开机画面底部的方块进度框（和安装器同一种样子：双线框 + 投影、英文小字、粗体、一排方格；progress.sh）----
-# 状态放在 $W/splash.*（splash_update 在 veradroid.sh 和后台的 boot_watch 两个进程里都会调）。
-# 刷新：方格只补新涂黑的格子，字变了才写；整个框一次局部刷新（GL16，不闪）。已用时间至少 5 秒走一次（splash_tick）。
+# ---- Block progress box at the bottom of the splash (same look as the installer: double frame + drop shadow, small English caps, bold text, a row of cells; progress.sh) ----
+# State lives in $W/splash.* (splash_update is called from both veradroid.sh and the background boot_watch process).
+# Refresh: only newly filled cells are drawn, text only when it changed; the whole box gets one partial refresh (GL16, no flash). Elapsed time advances at most every 5 s (splash_tick).
 sp_geom() {
     type vp_fb_find >/dev/null 2>&1 || return 1
     [ "${VP_W:-0}" -gt 0 ] 2>/dev/null || vp_fb_find "$FBINK" || return 1
@@ -115,29 +116,29 @@ sp_geom() {
     SPI1=$((SPY + $(vp_sc 244))); SPI2=$((SPY + $(vp_sc 296)))
     return 0
 }
-sp_box() { # pct：画整个框（splash_begin 里，不刷新，最后整屏刷一次）
+sp_box() { # pct: draw the whole box (inside splash_begin, no refresh; the full screen is refreshed once at the end)
     sp_geom || return 0
     vp_frame $SPM $SPY $SPW $SPH 1
     vp_t $G_BX $((SPY + $(vp_sc 36))) $(vp_sc 600) $(vp_sc 32) $(vp_sc 22) "$VP_FEN" BLACK WHITE 0 "STARTING ANDROID"
     vp_bar_all 0
     date +%s > $W/splash.t0; echo 0 > $W/splash.cells; : > $W/splash.txt; touch $W/splash.on
-    sp_draw "${1:-3}" "正在准备" norefresh
+    sp_draw "${1:-3}" "$(L "Preparing" "正在准备")" norefresh
 }
-sp_info() { # 第一行：已用时间 + 正在优化哪个应用；第二行：慢的时候告诉用户怎么办
+sp_info() { # Line 1: elapsed time + which app is being optimized; line 2: what to do when it is slow
     e=$(( $(date +%s) - $(cat $W/splash.t0 2>/dev/null || date +%s) ))
-    i1="已用 $(vp_mmss $e)"
+    i1="$(L "Elapsed" "已用") $(vp_mmss $e)"
     if [ -f $X/ctl/compile.status ] && grep -q '^state=running' $X/ctl/compile.status 2>/dev/null; then
         cs_i=$(sed -n 's/^index=//p' $X/ctl/compile.status); cs_n=$(sed -n 's/^total=//p' $X/ctl/compile.status); cs_p=$(sed -n 's/^pkg=//p' $X/ctl/compile.status)
-        i1="$i1 · 正在优化应用 ${cs_i:-?}/${cs_n:-?} · $cs_p"
+        i1="$i1 · $(L "Optimizing apps" "正在优化应用") ${cs_i:-?}/${cs_n:-?} · $cs_p"
     elif [ -s $W/splash.dexopt ]; then
         i1="$i1 · $(cat $W/splash.dexopt)"
     fi
-    i2="第一次开机（刚装好 / 刚更新）要优化应用，会慢一些"
-    # 包管理真的在逐个检查应用（装好 / 更新后的第一次开机，PW4 真机报告里这一段 100 多秒，被当成死机）：说清楚要多久
-    [ -s $W/splash.dexopt ] && i2="更新后首次启动正在检查应用，约 2–3 分钟，不是死机"
-    [ $e -ge 180 ] && i2="比平常慢：多半在优化应用，再等等；超过 10 分钟没动静就长按电源键重启 Kobo"
+    i2=$(L "First boot (after install / update) optimizes apps and is a bit slower" "第一次开机（刚装好 / 刚更新）要优化应用，会慢一些")
+    # The package manager really is checking apps one by one (first boot after install / update; a real PW4 report showed 100+ s here, mistaken for a hang): say how long it takes
+    [ -s $W/splash.dexopt ] && i2=$(L "First start after update: checking apps, about 2–3 min. Not frozen" "更新后首次启动正在检查应用，约 2–3 分钟，不是死机")
+    [ $e -ge 180 ] && i2=$(L "Slower than usual: probably optimizing apps, please wait. If nothing changes for 10 min, hold the power button to restart the Kobo" "比平常慢：多半在优化应用，再等等；超过 10 分钟没动静就长按电源键重启 Kobo")
 }
-sp_draw() { # pct 文字 [norefresh]
+sp_draw() { # pct text [norefresh]
     sp_geom || return 0
     [ -f $W/splash.on ] || return 0
     pct=$1; [ "$pct" -gt 100 ] 2>/dev/null && pct=100
@@ -157,7 +158,7 @@ sp_draw() { # pct 文字 [norefresh]
     [ "${3:-}" = norefresh ] || vp_ref $SPM $SPY $SPW $SPH GL16
     return 0
 }
-# 每轮 boot_watch 调：离上次画超过 5 秒就只重画“已用时间”那两行（很小的一块局部刷新）
+# Called on every boot_watch round: if more than 5 s since the last draw, redraw only the two "elapsed" lines (a small partial refresh)
 splash_tick() {
     [ -f $W/splash.on ] && [ -n "$FBINK" ] || return 0
     [ $(( $(date +%s) - $(cat $W/splash.last 2>/dev/null || echo 0) )) -ge 5 ] || return 0

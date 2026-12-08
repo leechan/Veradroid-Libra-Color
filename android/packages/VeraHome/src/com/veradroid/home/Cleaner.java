@@ -19,16 +19,16 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 后台清理。两种用法，同一套规则：
+ * Background cleanup. Two uses, same rules:
  *
- * 1. 自动（后台保留应用，键 bg_keep：0 / 1 / 2 / 3 / 4 = 不限，默认 1）：一个用户自己装的应用到了前台，
- *    3 秒后（不和它的启动抢）看后台还活着几个用户应用，超过 N 个就把最久没用的那几个停掉。
- * 2. 手动（面板的“清后台”、电源与时间的“清理后台”）：除了前台那个，后台的用户应用全部停掉，报告清了几个、多出多少内存。
+ * 1. Automatic (Background apps, key bg_keep: 0 / 1 / 2 / 3 / 4 = unlimited, default 1): when an app the user installed comes to the foreground,
+ *    after 3 s (so it doesn't compete with its launch) count how many user apps are still alive in the background; above N, stop the least recently used ones.
+ * 2. Manual (the panel's "Clear background", Power & time's "Clean up background"): stop every background user app except the foreground one, and report how many were stopped and how much memory was freed.
  *
- * 只动第三方（非系统）应用；不动 VeraHome、Vera 输入法、系统应用和服务、前台的应用、标了“保持后台”的应用
- * （应用长按 → 保持后台，键 bgkeep_<包名>）。用 killBackgroundProcesses，停不掉的后台进程用 killUid（见 kill），不用 forceStop：
- * 闹钟、通知、同步不会被清掉；有服务在跑、看得见的应用不动。前台应用的变化来自 HostService 的 TaskStackListener（不轮询）。
- * 每次的决定都写到 logcat（标签 VeraHome，“bgclean …”）。
+ * Only touches third-party (non-system) apps; never VeraHome, the Vera keyboard, system apps and services, the foreground app, or apps marked "Keep in background"
+ * (long-press app → Keep in background, key bgkeep_<package>). Uses killBackgroundProcesses, and killUid for background processes that won't stop (see kill), not forceStop:
+ * alarms, notifications and sync are not cleared; apps with running services or that are visible are left alone. Foreground changes come from HostService's TaskStackListener (no polling).
+ * Every decision is written to logcat (tag VeraHome, "bgclean …").
  */
 final class Cleaner {
     interface Done { void done(int stopped, long freedMb); }
@@ -36,19 +36,19 @@ final class Cleaner {
     private Cleaner() { }
 
     static final String LIMIT_KEY = "bg_keep";
-    static final String[] LIMIT_L = { "0 个", "1 个", "2 个", "3 个", "不限" };
+    static final String[] LIMIT_L = L.a(new String[] { "0", "1", "2", "3", "Unlimited" }, new String[] { "0 个", "1 个", "2 个", "3 个", "不限" });
     private static final String TAG = "VeraHome";
 
-    /** 用户没选过时的默认：957 MB 的机型（PW6 / KS）2 个，512 MB 机型 1 个。一台 PW6 测试机实测（loop0 直读写，桌面 → 微信读书 → 多看 →
-     *  静读天下 轮换 3 轮，docs/jank.md 6 节）：1 个 14.7 s / 轮、每次切换读盘中位 171 MB；2 个 8.4 s、24 MB；3 个 8.7 s、23 MB；
-     *  MemAvailable 最低 309 / 332 / 316 MB，三种都没有 lmkd / 内核 OOM 杀进程。 */
+    /** Default when the user hasn't chosen: 2 on 957 MB models (PW6 / KS), 1 on 512 MB models. Measured on a PW6 test device (loop0 direct I/O, launcher → WeRead → Duokan →
+     *  Moon+ Reader, 3 rotations, docs/jank.md section 6): 1 = 14.7 s / rotation, median 171 MB disk read per switch; 2 = 8.4 s, 24 MB; 3 = 8.7 s, 23 MB;
+     *  MemAvailable minimum 309 / 332 / 316 MB; none of the three had lmkd / kernel OOM kills. */
     static int defaultLimit() {
-        // 默认一个后台应用都不留：退出应用就停掉，最省电（用户要求）。
-        // 需要保留时可以在“后台保留应用”里改，或长按应用选“保持后台”。
+        // By default keep no background apps at all: an app is stopped when you leave it, which saves the most power (user request).
+        // To keep some, change "Background apps", or long-press an app and choose "Keep in background".
         return 0;
     }
 
-    /** 后台最多留几个用户应用；-1 = 不限。 */
+    /** Maximum number of user apps kept in the background; -1 = unlimited. */
     static int limit(Context c) {
         int i = defaultLimit();
         try { i = Store.prefs(c, "home").getInt(LIMIT_KEY, i); } catch (Throwable ignored) { }
@@ -56,9 +56,9 @@ final class Cleaner {
     }
 
     static boolean keepAlive(Context c, String pkg) {
-        // 默认不保留：退出应用（回到桌面）就停掉，最省电、后台不占内存。
-        // 微信读书例外：书架/阅读状态在进程里，杀掉后每次回来都要冷启动、重新加载书架，
-        // 用户体感就是“明明看过还这么慢”。默认保留它；长按应用仍可手动关掉。
+        // By default nothing is kept: leaving an app (back to the launcher) stops it — saves the most power and no background memory use.
+        // WeRead is the exception: its bookshelf/reading state lives in the process, so killing it means a cold start and bookshelf reload every time,
+        // which feels like "I was just reading it, why so slow". Kept by default; can still be turned off by long-pressing the app.
         boolean def = "com.tencent.weread.eink".equals(pkg);
         try { return Store.prefs(c, "home").getBoolean("bgkeep_" + pkg, def); } catch (Throwable t) { return def; }
     }
@@ -67,7 +67,7 @@ final class Cleaner {
         Store.prefs(c, "home").edit().putBoolean("bgkeep_" + pkg, on).apply();
     }
 
-    /** 用户自己装的应用（不是系统应用、不是我们自己的）。 */
+    /** Apps the user installed (not system apps, not our own). */
     static boolean userApp(Context c, String pkg) {
         if (pkg == null || pkg.length() == 0 || pkg.equals(c.getPackageName()) || pkg.startsWith("com.veradroid.") || pkg.equals("android") || pkg.startsWith("com.android.")) return false;
         try {
@@ -76,16 +76,16 @@ final class Cleaner {
         } catch (PackageManager.NameNotFoundException e) { return false; }
     }
 
-    // ------------------------------------------------------------------ 自动
+    // ------------------------------------------------------------------ automatic
 
-    /** 用户应用最近到过前台的顺序（最近的在最前）。进程内记着；HostService 重启后从头记（没记过的算最久）。 */
+    /** Order in which user apps were last in the foreground (most recent first). Kept in-process; after HostService restarts it starts over (unrecorded apps count as oldest). */
     private static final LinkedList<String> recent = new LinkedList<String>();
     private static final Handler ui = new Handler(Looper.getMainLooper());
     private static volatile String front;   // read by the VeraBgClean thread
     private static Context appCtx;
     private static final Runnable enforce = new Runnable() { @Override public void run() { enforceNow(); } };
 
-    /** 前台应用变了（HostService 调）。 */
+    /** The foreground app changed (called by HostService). */
     static void onForeground(Context c, String pkg) {
         appCtx = c.getApplicationContext();
         front = pkg;
@@ -95,10 +95,10 @@ final class Cleaner {
             recent.addFirst(pkg);
             while (recent.size() > 40) recent.removeLast();
         }
-        // 回到桌面 / 切到别的应用也要清理：默认 0 个时，退出的应用会被停掉。
-        // 切到另一个用户应用时多等 3 秒（不和它的冷启动抢），回桌面 1.2 秒就够。
+        // Also clean up when returning home / switching to another app: with the default 0, the app you left gets stopped.
+        // When switching to another user app wait 3 s (don't compete with its cold start); 1.2 s is enough when going home.
         ui.removeCallbacks(enforce);
-        // 回桌面多等一会儿再清：刚退出时应用还是 perceptible/前台，太早清容易误杀（用户又马上切回去）
+        // Wait a little longer before cleaning after going home: right after leaving, the app is still perceptible/foreground, and cleaning too early can kill it by mistake (user switches right back)
         ui.postDelayed(enforce, toApp ? 3000 : 2500);
     }
 
@@ -107,10 +107,10 @@ final class Cleaner {
         final int n = c == null ? -1 : limit(c);
         if (n < 0) return;
         final String fg = front;
-        final List<String> rec = new ArrayList<String>(recent);   // 主线程上拷一份，后台线程只读拷贝
+        final List<String> rec = new ArrayList<String>(recent);   // copy on the main thread; the background thread only reads the copy
         new Thread(new Runnable() { @Override public void run() {
             List<String> bg = backgroundUserApps(c, fg);
-            // 按最近用过排：记过的按记的顺序，没记过的放最后（最久）
+            // Sort by most recently used: recorded ones in recorded order, unrecorded ones last (oldest)
             List<String> order = new ArrayList<String>();
             for (String p : rec) if (bg.contains(p)) order.add(p);
             for (String p : bg) if (!order.contains(p)) order.add(p);
@@ -118,8 +118,8 @@ final class Cleaner {
             List<String> stop = order.subList(n, order.size());
             Log.i(TAG, "bgclean: front=" + fg + " background=" + order + " limit=" + n + " -> stop " + stop);
             ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
-            // 刚被换下去的应用在新应用画出来之前还算“看得见”，系统不让杀（模拟器上 Anki 第一次打开要十几秒）：
-            // 停不掉就隔 3 秒再试，最多三次；还活着就是有前台服务之类，随它
+            // The app just switched away from still counts as "visible" until the new app draws, and the system won't kill it (Anki takes over ten seconds on first open on the emulator):
+            // if it won't stop, retry every 3 s, at most three times; if it's still alive it has a foreground service or similar, so leave it
             List<String> left = new ArrayList<String>(stop);
             for (int round = 0; round < 3 && !left.isEmpty(); round++) {
                 if (round > 0) { try { Thread.sleep(3000); } catch (InterruptedException e) { return; } }
@@ -135,9 +135,9 @@ final class Cleaner {
         } }, "VeraBgClean").start();
     }
 
-    // ------------------------------------------------------------------ 手动
+    // ------------------------------------------------------------------ manual
 
-    /** 除了 keepPkg（前台那个）以外，后台的用户应用全部停掉。回调在主线程：停了几个、MemAvailable 多了几 MB。 */
+    /** Stop every background user app except keepPkg (the foreground one). Callback on the main thread: how many were stopped and how many MB MemAvailable grew. */
     static void run(final Context c, final String keepPkg, final Done cb) {
         final Handler h = new Handler(Looper.getMainLooper());
         new Thread(new Runnable() {
@@ -150,7 +150,7 @@ final class Cleaner {
         }, "VeraCleaner").start();
     }
 
-    /** 同上，在调用的线程里做完（不要在主线程调）：返回真的停掉了几个。 */
+    /** Same as above, done on the calling thread (don't call on the main thread): returns how many were really stopped. */
     static int cleanSync(Context c, String keepPkg) {
         ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
         List<String> victims = backgroundUserApps(c, keepPkg);
@@ -165,17 +165,17 @@ final class Cleaner {
     }
 
     /**
-     * 用户在切换应用里点了“关闭”：任务已经拿掉了，这里结束它的进程（不在主线程调）。先 killBackgroundProcesses，还活着的
-     * 再 killUid（只是进程没了，不是“强行停止”：闹钟、通知、同步还在）；有前台服务的不动。不看“保持后台”（用户点的就是它）。
-     * 返回进程是不是没了。
+     * The user tapped "Close" in the app switcher: the task is already removed; end its process here (not on the main thread). First killBackgroundProcesses, then killUid
+     * for whatever is still alive (only the process ends, not a "force stop": alarms, notifications and sync remain); apps with a foreground service are left alone. Ignores "Keep in background" (the user tapped exactly this one).
+     * Returns whether the process is gone.
      */
     static boolean closeSync(Context c, String pkg) {
         if (pkg == null || !userApp(c, pkg)) return false;
         ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
         Log.i(TAG, "switcher close: " + pkg);
-        if (pkg.equals(front)) front = null;   // 切换器盖在它上面：任务已经拿掉，它不再是前台
-        // 任务已经拿掉，但切换器是盖在它上面的半屏窗口，它的 Activity 要等切换器走了才销毁，这之前它的进程还算“前台”，
-        // 所以这里不按 importance 判断。用户点的就是关它；只有在跑前台服务（音乐、下载、朗读）的不动。
+        if (pkg.equals(front)) front = null;   // the switcher sits on top of it: the task is removed, it's no longer the foreground
+        // The task is removed, but the switcher is a half-screen window on top of it, and its Activity is only destroyed after the switcher goes away; until then its process still counts as "foreground",
+        // so importance isn't checked here. The user asked to close it; only apps running a foreground service (music, download, read-aloud) are left alone.
         try {
             List<ActivityManager.RunningServiceInfo> svcs = am.getRunningServices(200);
             if (svcs != null) for (ActivityManager.RunningServiceInfo si : svcs)
@@ -201,16 +201,16 @@ final class Cleaner {
         return !runningPackages(c).contains(pkg);
     }
 
-    // ------------------------------------------------------------------ 共用
+    // ------------------------------------------------------------------ shared
 
-    /** 现在有进程活着的用户应用，去掉前台的、保持后台的、以及正在跑前台服务/听书/下载的可感知进程。 */
+    /** User apps that have a live process now, minus the foreground one, those kept in background, and perceptible processes running a foreground service / audiobook / download. */
     private static List<String> backgroundUserApps(Context c, String fg) {
         Set<String> protectedPkgs = new HashSet<String>();
         try {
             List<ActivityManager.RunningAppProcessInfo> procs = ((ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getRunningAppProcesses();
             if (procs != null) for (ActivityManager.RunningAppProcessInfo p : procs) {
-                // 只保护前台 / 可见 / 有前台服务(<=200)的应用；刚退到桌面的“上一个应用”是 perceptible(230)，
-                // 以前把它也保护起来，所以退出后一直留在后台。现在不保护，退出即结束。
+                // Only protect foreground / visible / foreground-service (<=200) apps; the "previous app" just left for the launcher is perceptible(230);
+                // it used to be protected too, so it stayed in the background after leaving. Now it isn't: leaving ends it.
                 if (p.importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE && p.pkgList != null) {
                     for (String pkg : p.pkgList) protectedPkgs.add(pkg);
                 }
@@ -219,7 +219,7 @@ final class Cleaner {
         List<String> out = new ArrayList<String>();
         for (String p : runningPackages(c)) {
             if (p.equals(fg) || !userApp(c, p)) continue;
-            if (keepAlive(c, p)) { Log.i(TAG, "bgclean: " + p + " marked 保持后台 - kept"); continue; }
+            if (keepAlive(c, p)) { Log.i(TAG, "bgclean: " + p + " marked keep-in-background - kept"); continue; }
             if (protectedPkgs.contains(p)) { Log.i(TAG, "bgclean: " + p + " foreground/perceptible service - kept"); continue; }
             out.add(p);
         }
@@ -239,14 +239,14 @@ final class Cleaner {
     }
 
     /**
-     * 停一个后台应用：先 killBackgroundProcesses（7.1 上它只杀“缓存”状态的进程，刚换下去的那个“上一个应用”杀不掉）；
-     * 还活着、而且只是后台状态（importance ≥ BACKGROUND：没有前台服务、不可见、不可感知）的，再用 killUid 结束它的进程——
-     * 和系统内存不够时杀进程一样，只是进程没了，不是“强行停止”：闹钟、通知、同步、开机广播都还在。有服务在跑的不动。
+     * Stop a background app: first killBackgroundProcesses (on 7.1 it only kills "cached" processes, not the "previous app" just switched away from);
+     * if it's still alive and only in background state (importance ≥ BACKGROUND: no foreground service, not visible, not perceptible), end its process with killUid —
+     * like the system killing processes when low on memory, only the process ends, not a "force stop": alarms, notifications, sync and boot broadcasts remain. Apps with running services are left alone.
      */
     private static void kill(ActivityManager am, String pkg) {
         // never the app in front, also when it came to the front after the list was made (user switched within the 3 s)
         if (pkg.equals(front)) { Log.i(TAG, "bgclean: " + pkg + " is in front now - left alone"); return; }
-        // 再看一眼真正的顶层 Activity：用户可能在清理开始后又切回了这个应用（日志里出现过 adj=100 还被杀）。
+        // Check the real top Activity once more: the user may have switched back to this app after cleanup started (the log once showed an adj=100 app being killed).
         try {
             List<ActivityManager.RunningTaskInfo> t = am.getRunningTasks(1);
             if (t != null && !t.isEmpty() && t.get(0).topActivity != null
@@ -265,11 +265,11 @@ final class Cleaner {
             for (ActivityManager.RunningAppProcessInfo p : procs) {
                 if (p.pkgList == null || !java.util.Arrays.asList(p.pkgList).contains(pkg)) continue;
                 uid = p.uid;
-                // 以前只杀“缓存”(>=400)：刚退到桌面的应用还是 perceptible(230)，永远杀不掉，就一直留在后台。
-                // 现在把阈值放到 perceptible：只要不是前台/可见（别的应用在前面），退出去就结束进程。
+                // It used to kill only "cached" (>=400): an app just left for the launcher is still perceptible(230), never killable, so it stayed in the background forever.
+                // Now the threshold is perceptible: as long as it isn't foreground/visible (another app is in front), leaving it ends the process.
                 if (p.importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE) onlyBackground = false;
             }
-            if (uid < 0) return;   // 已经停了
+            if (uid < 0) return;   // already stopped
             if (!onlyBackground) { Log.i(TAG, "bgclean: " + pkg + " is visible / has a foreground service - left alone"); return; }
             if (pkg.equals(front)) { Log.i(TAG, "bgclean: " + pkg + " is in front now - left alone"); return; }
             try {
@@ -286,7 +286,7 @@ final class Cleaner {
         } catch (Throwable t) { Log.w(TAG, "bgclean killUid " + pkg + ": " + t); }
     }
 
-    /** /proc/meminfo 的 MemAvailable（MB）。 */
+    /** MemAvailable from /proc/meminfo (MB). */
     static long memAvailableMb() {
         try {
             BufferedReader r = new BufferedReader(new FileReader("/proc/meminfo"));

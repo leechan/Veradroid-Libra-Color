@@ -1,127 +1,145 @@
-# VeraDroid for Kobo Libra Colour (N428)
+# VeraDroid for Kobo Libra Colour (N428) — Kobo OS 6 fork
 
-*An optimized Android 7.1.1 reading environment (VeraDroid port) for **Kobo Libra Colour (N428 / N428B)** — NickelMenu + KOReader entries, true `mem` deep sleep, Kaleido 3 colour-aware rendering, and fully offline upgrades.*
+*An optimised Android 7.1.1 reading environment (VeraDroid port) for the **Kobo Libra Colour (N428 / N428B)**, updated for **Kobo OS 6** — NickelMenu + KOReader entries, true `mem` deep sleep, Kaleido 3 colour-aware rendering, fully offline upgrades, and an English / 中文 interface.*
 
-将开源项目 [VeraDroid](https://github.com/xyc0677/veradroid)（`legacy` 分支，Android 7.1.1 / 32-bit ARMv7）移植并优化到 **Kobo Libra Colour (N428)**；复用并融合 [Koboweread](https://github.com/scokyfei/Koboweread) 的内核模块与阅读器硬件调优方案。
+VeraDroid runs Android 7.1.1 (32-bit ARMv7) **in a container** on the Kobo e-reader. Android lives in its own `ext4` system image (`veradroid-sys.img`) inside a private mount namespace: **no flashing, no replacement of the Kobo kernel, no changes to the Kobo system partition or your Kobo library**. You start it from NickelMenu or KOReader; on exit the image and loop device are unmounted automatically, USB transfer keeps working, and you are back in the native Kobo interface (Nickel) or KOReader.
 
-Android 运行在独立的 `ext4` 系统镜像（`veradroid-sys.img`）与挂载命名空间容器内，**不刷机、不替换 Kobo 内核、不改动 Kobo 系统分区与原生书库**；退出后自动卸载镜像与 loop 设备，不影响 USB 传书，随时一键返回 Kobo 原生界面（Nickel）或 KOReader。
+## About this fork
 
-- **上游项目**：[VeraDroid](https://github.com/xyc0677/veradroid)（原作者 `ajie` · [veradroid.wenjin.jp](https://veradroid.wenjin.jp)）
-- **Kobo 移植与优化**：`scokyfei`（参考 [Koboweread](https://github.com/scokyfei/Koboweread)）
-- **开源协议**：GPL-3.0-or-later（见 [`LICENSE`](LICENSE)、[`NOTICE`](NOTICE)、[`THIRD_PARTY.md`](THIRD_PARTY.md)）
+This repository, [relabnz/Veradroid-Libra-Color-6](https://github.com/relabnz/Veradroid-Libra-Color-6), is a fork of **[leechan/Veradroid-Libra-Color](https://github.com/leechan/Veradroid-Libra-Color)** (based on its v1.1.1 release). All of the Libra Colour port, the VeraHome launcher, the display/input bridges and the packaging come from upstream; this fork adds:
 
-> 本项目为社区开源项目，与 Rakuten Kobo、Google 或腾讯均无关联。安装包不含任何个人数据或第三方闭源应用 APK（如需微信读书，请自行安装）。
+- **Kobo OS 6 support** — targets firmware **6.0.279225** with kernel **4.9.77**.
+  - New launcher with a firmware preflight: [`host/kobo/boot/kobo-os6-test.sh`](host/kobo/boot/kobo-os6-test.sh) checks the firmware version, the Libra Colour model ID, the kernel version and that a private mount namespace can be created, writes the result to `logs/kobo-os6-preflight.log`, and only then starts `boot/veradroid.sh home`.
+  - NickelMenu entries ([`host/kobo/nm/Veradroid-LibraColour`](host/kobo/nm/Veradroid-LibraColour)): **LibraColor (Android test)** starts Android through the preflight; **LibraColor (Android preflight)** only runs the checks and shows the result.
+  - Kobo OS 6 adjustments in `boot/lib/*` (container, kernel modules, framework, input, …); the patched `netd` is only bind-mounted when both binaries match known hashes.
+- **MTK Wi-Fi resume fix** — `wlan0` sometimes never came back after deep sleep. During `echo mem` the kernel's `wmt_core_suspend` powers Wi-Fi/BT off behind `wmt_chrdev_wifi`'s back, so a later `echo 1 > /dev/wmtWifi` was ignored as "already on". Wi-Fi power-on now resets the `wmt_chrdev_wifi` flag (writes `0`), powers the chip up with the `wmt_dbg` LPBK toggle the way Nickel/KOReader do, then writes `1`. Wi-Fi is also powered off through `/dev/wmtWifi` before `mem` suspend, re-powered when `wlan0` is missing, and retried in the background instead of giving up.
+- **Battery savings**
+  - A stale transfer-page flag no longer keeps Android running at full clock all night or blocks idle auto-sleep: "transfer busy" now requires real Wi-Fi traffic; once it stops, Android is frozen and the device deep-sleeps.
+  - `SLEEP_KEEP_WIFI=0` (new, default): with Wi-Fi on, the device now uses `mem` deep sleep instead of `freeze`; Wi-Fi is re-powered and reconnected on wake. Set `SLEEP_KEEP_WIFI=1` for the v1.1.1 behaviour (Wi-Fi stays associated, higher standby drain).
+  - `IDLE_CAP_MS=60000`: the CPU is capped at 1.5 GHz (`IDLE_CAP_KHZ=1500000`) after 60 s without input.
+  - Reduced diagnostic logging (`DIAG_*` intervals in `models/libracolour.conf`).
+- **English-default bilingual UI** — the launcher, settings and Kobo-side messages (splash, progress, NickelMenu/KOReader output) are in English by default, with Chinese as the second language. Switch in **Settings → Language / 语言**; VeraHome restarts to apply it.
+
+## Credits
+
+- **Upstream fork source**: [leechan/Veradroid-Libra-Color](https://github.com/leechan/Veradroid-Libra-Color) — the Kobo Libra Colour port this fork is built on.
+- **Original project**: [VeraDroid](https://github.com/xyc0677/veradroid) (`legacy` branch, Android 7.1.1 / 32-bit ARMv7), by `ajie` · [veradroid.wenjin.jp](https://veradroid.wenjin.jp).
+- **Kobo kernel modules and reader hardware tuning**: reused and merged from `scokyfei`'s [Koboweread](https://github.com/scokyfei/Koboweread).
+- **Licence**: GPL-3.0-or-later (see [`LICENSE`](LICENSE), [`NOTICE`](NOTICE), [`THIRD_PARTY.md`](THIRD_PARTY.md)).
+
+> This is a community open-source project, not affiliated with Rakuten Kobo, Google or Tencent. The packages contain no personal data and no closed-source third-party APKs (install WeRead yourself if you want it).
 
 ---
 
-## 适用设备与环境
+## Supported devices and environment
 
-| 项目 | 要求 |
+| Item | Requirement |
 |---|---|
-| 设备型号 | **Kobo Libra Colour (N428 / N428B)**（MediaTek MT8113T 双核 Cortex-A53，1 GB RAM，1264×1680 Kaleido 3 彩色墨水屏） |
-| 支持固件 | **4.42.23303** 或 **4.46.23852**（内核 `4.9.77`） |
-| 启动入口 | **NickelMenu**（可独立使用，无需安装 KOReader）或 **KOReader 插件**（两者可同时安装） |
-| 存储空间 | 全新安装建议 Kobo 剩余空间 **≥ 2.5 GB**（首次启动自动创建 2 GB ext4 镜像） |
+| Device | **Kobo Libra Colour (N428 / N428B)** (MediaTek MT8113T dual-core Cortex-A53, 1 GB RAM, 1264×1680 Kaleido 3 colour e-ink) |
+| Firmware | **This fork: Kobo OS 6, firmware 6.0.279225** (kernel `4.9.77`). Upstream v1.1.1 supported **4.42.23303** and **4.46.23852** (also kernel `4.9.77`). |
+| Launch entry | **NickelMenu** (works on its own, KOReader not needed) or the **KOReader plugin** (both can be installed together) |
+| Storage | For a fresh install, keep **≥ 2.5 GB** free on the Kobo (the first start creates a 2 GB ext4 image) |
 
-> 本仓库只针对 Libra Colour；其他机型（包括 Libra 2）不在支持范围内，不要混用安装包。
-
----
-
-## 核心特性
-
-- **双入口无缝切换**：同时提供 **NickelMenu** 入口与 **KOReader 插件** 入口；进入时自动暂停 Nickel / KOReader，退出时自动恢复原界面与帧缓冲色深。
-- **彩色墨水屏显示优化 (`veradroid-epd`)**：
-  - 按区域检测色度：彩色内容（封面、插图、高亮）走 MTK hwtcon 的 **GCC16/GLRC16 + CFA** 彩色波形，纯文字区域走快速灰度波形；
-  - 原生 `1264×1680` 局部刷新、REAGL / GL16 / A2 滚动波形、Eclipse 夜间波形与暗底压黑；
-  - 4 档实时文字笔锋加黑（Skia NEON 加速）与 32×32 插图智能抖动；
-  - 阅读页翻页动画门控、弹窗/目录收起自动清残影、大图后自动消残影、单应用独立显示配置。
-- **硬件操控与手势 (`veradroid-input`)**：
-  - Elan 触摸屏 `--swap-xy --flip-y` 坐标映射；
-  - 实体翻页键默认按右手方向互换，支持 **14 种长按快捷功能**；
-  - 左右边缘上下滑动无级调亮度与色温（直写 `mxc_msp430` / `lm3630a` sysfs）；
-  - 底边上滑直接返回、顶边下拉快捷面板、双指手势、四角长按（默认左下角长按 2 秒返回 Kobo）。
-- **低内存与深度省电**：
-  - `256 MB` ZRAM + `vdsqueeze` 冷页预挤压 + 后台应用 `speed-profile` / `speed` AOT 预编译；
-  - 真 `mem` 深度休眠；阅读静止 15 秒自动 Wi-Fi LPS 省电、CPU 静止柔和限频、无操作自动息灯；
-  - 唤醒后自动恢复前光亮度与 Wi-Fi（含模块栈自愈）。
-- **VeraHome 桌面**：
-  - 只有「首页 / 我的」两个标签；首页就是已安装应用，空状态有引导；
-  - 「我的」内是分层设置：显示与刷新、手势与按键、电源与睡眠、网络与存储、系统与关于；
-  - 顶边下拉快捷面板（默认 Wi-Fi / 传输 / 清残影 / 清后台 / 设置）；
-  - 局域网网页传书 / 安装 / 文件管理（PIN 保护），离线阅读器，阅读时长统计，自定义屏保与锁屏。
-- **完全离线、无在线服务**：
-  - 不包含应用商店、字体商店、天气、在线系统更新、账号绑定、诊断上传等联网功能；
-  - 唯一网络行为是局域网传书网页（以及你自己在传书页粘贴的下载地址）；
-  - 升级只用离线包，增量升级保留已装应用、书籍、阅读进度与设置。
-- **默认设置**：系统字体为随包的霞鹭文楷（桌面 / 设置 / 其他应用共用）、字号「大」、翻页键按右手方向互换、桌面名字 `Colorful You`。
-
-Libra Colour 的硬件差异、改造点与已知限制见：[`docs/kobo-libra-colour-port.md`](docs/kobo-libra-colour-port.md)。
-
-> **显示说明**：需要 **FBInk ≥ 1.25.0-544**（支持 N428），否则屏幕不会刷新；内核模块匹配 `4.9.77`，升级 Kobo 固件后若内核变化需重新获取模块。
+> This repository only targets the Libra Colour; other models (including the Libra 2) are not supported. Do not mix packages.
 
 ---
 
-## 安装与升级指南
+## Features
 
-从本仓库 Releases（或 `dist/` 目录）下载：
+- **Two seamless entry points**: a **NickelMenu** entry and a **KOReader plugin** entry; Nickel / KOReader is paused on entry and the original interface and framebuffer depth are restored on exit.
+- **Colour e-ink display optimisation (`veradroid-epd`)**:
+  - Per-region chroma detection: colour content (covers, illustrations, highlights) uses MTK hwtcon's **GCC16/GLRC16 + CFA** colour waveforms, text-only regions use fast greyscale waveforms;
+  - Native `1264×1680` partial refresh, REAGL / GL16 / A2 scroll waveforms, Eclipse night waveforms and dark-background crushing;
+  - 4-level live text darkening (Skia NEON accelerated) and smart 32×32 illustration dithering;
+  - Page-turn animation gated to reading views, automatic ghosting cleanup when dialogs/TOC close and after large images, per-app display profiles.
+- **Hardware controls and gestures (`veradroid-input`)**:
+  - Elan touchscreen `--swap-xy --flip-y` coordinate mapping;
+  - Page keys swapped for right-hand use by default, with **14 long-press shortcuts**;
+  - Stepless brightness and colour temperature by swiping up/down along the left/right edges (writing `mxc_msp430` / `lm3630a` sysfs directly);
+  - Swipe up from the bottom edge to go back, pull down from the top edge for the quick panel, two-finger gestures, corner long-press (by default a 2-second long-press in the bottom-left corner returns to Kobo).
+- **Low memory use and deep power saving**:
+  - `256 MB` ZRAM + `vdsqueeze` cold-page pre-squeeze + background `speed-profile` / `speed` AOT compilation of apps;
+  - True `mem` deep sleep; automatic Wi-Fi LPS power saving after 15 s of idle reading, gentle CPU capping when idle, automatic front-light off when idle;
+  - Front-light brightness and Wi-Fi restored automatically after wake (including module stack self-healing).
+- **VeraHome launcher**:
+  - Just two tabs, Home and Me; Home is your installed apps, with guidance when empty;
+  - Me holds layered settings: display & refresh, gestures & keys, power & sleep, network & storage, system & about;
+  - Top-edge pull-down quick panel (default: Wi-Fi / Transfer / Clear ghosting / Clear background apps / Settings);
+  - LAN web transfer / install / file manager (PIN protected), offline reader, reading time statistics, custom screensaver and lock screen.
+- **Fully offline, no online services**:
+  - No app store, font store, weather, online system updates, account binding, diagnostic upload or other online features;
+  - The only network feature is the LAN transfer web page (plus any download URLs you paste into it yourself);
+  - Upgrades use offline packages only; incremental upgrades keep installed apps, books, reading progress and settings.
+- **Defaults**: the bundled LXGW WenKai is the system font (shared by the launcher, settings and other apps), font size "Large", page keys swapped for right-hand use, launcher name `Colorful You`.
 
-- `Veradroid-LibraColour-<版本>-full.zip` —— 全新安装完整包
-- `Veradroid-LibraColour-<版本>-upgrade.zip` —— 增量升级包
+Libra Colour hardware differences, changes and known limitations: [`docs/kobo-libra-colour-port.md`](docs/kobo-libra-colour-port.md).
 
-### 一、全新安装（免 SSH，USB 解压即用）
+> **Display note**: **FBInk ≥ 1.25.0-544** (with N428 support) is required, otherwise the screen won't refresh. The kernel modules match `4.9.77`; if a Kobo firmware update changes the kernel, the modules must be fetched again.
 
-1. 确保 Kobo 剩余空间 **≥ 2.5 GB**。
-2. 用 USB 数据线连接电脑，打开 Kobo U 盘根目录（设备上的 `/mnt/onboard`）。
-3. 将 `-full.zip` 里的 `.adds` 文件夹完整解压合并到 Kobo 根目录：
+---
+
+## Installation and upgrade
+
+Download from this repository's Releases (or the `dist/` folder):
+
+- `Veradroid-LibraColour-<version>-full.zip` — full package for a fresh install
+- `Veradroid-LibraColour-<version>-upgrade.zip` — incremental upgrade package
+
+### 1. Fresh install (no SSH needed, just extract over USB)
+
+1. Make sure the Kobo has **≥ 2.5 GB** free.
+2. Connect the Kobo to your computer with a USB cable and open the root of the Kobo drive (`/mnt/onboard` on the device).
+3. Extract the `.adds` folder from the `-full.zip` and merge it into the Kobo root folder:
    ```text
    .adds/
-   ├── Veradroid-LibraColour/                         # 主程序 + 纯净 Android rootfs
-   ├── nm/Veradroid-LibraColour                       # NickelMenu 入口
-   └── koreader/plugins/Veradroid-LibraColour.koplugin/  # KOReader 插件入口
+   ├── Veradroid-LibraColour/                         # main program + clean Android rootfs
+   ├── nm/Veradroid-LibraColour                       # NickelMenu entry
+   └── koreader/plugins/Veradroid-LibraColour.koplugin/  # KOReader plugin entry
    ```
-   如果之前装过旧版，建议先删除旧的 `.adds/Veradroid-LibraColour` 再解压，确保是干净安装。
-4. 安全弹出 USB，从以下任一入口启动：
-   - **NickelMenu**：右下角菜单 → `LibraColor(Android)`
-   - **KOReader**：顶部菜单 → 工具 → `Veradroid-LibraColour` → `启动 (Android)`
-5. 首次启动会自动创建 2 GB ext4 系统镜像（约 1–2 分钟，屏幕有进度提示，请勿关机），完成后自动删除临时 `rootfs.tar.gz` 并进入 Android 桌面。
+   If an older version was installed before, delete the old `.adds/Veradroid-LibraColour` first for a clean install.
+4. Safely eject USB and start from either entry:
+   - **NickelMenu**: menu at the bottom right → `LibraColor (Android test)` (runs the Kobo OS 6 preflight, then starts Android). `LibraColor (Android preflight)` only runs the checks and shows the result.
+   - **KOReader**: top menu → Tools → `Veradroid-LibraColour` → `Start Veradroid-LibraColour (Android)`
+5. The first start creates a 2 GB ext4 system image automatically (about 1–2 minutes, with progress on screen; do not power off). The temporary `rootfs.tar.gz` is then deleted and the Android launcher opens.
 
-   > 习惯 SSH 的话也可以在设备上执行：`sh /mnt/onboard/.adds/Veradroid-LibraColour/install.sh`
+   > If you prefer SSH, you can also run on the device: `sh /mnt/onboard/.adds/Veradroid-LibraColour/install.sh`
 
-### 二、增量升级（保留全部应用、书籍与设置）
+### 2. Incremental upgrade (keeps all apps, books and settings)
 
-- **方式 A（推荐，自动校验、失败回滚）**：
-  1. 把 `-upgrade.zip` 复制到 `.adds/Veradroid-LibraColour/update/`。
-  2. 弹出 USB 后，点击 KOReader「`应用离线升级包`」，或直接启动 VeraDroid，系统会自动校验 SHA-256 并完成升级。
-- **方式 B（USB 覆盖解压）**：
-  - 把 `-upgrade.zip` 里的 `.adds` 目录直接解压覆盖到 Kobo 根目录即可（升级包不含 `veradroid-sys.img` 与 `settings.conf`，不会清除任何个人数据）。
+- **Option A (recommended; verified automatically, rolled back on failure)**:
+  1. Copy the `-upgrade.zip` into `.adds/Veradroid-LibraColour/update/`.
+  2. After ejecting USB, tap `Apply offline upgrade package` in KOReader, or just start VeraDroid; the SHA-256 is verified and the upgrade applied automatically.
+- **Option B (overwrite over USB)**:
+  - Extract the `.adds` folder from the `-upgrade.zip` over the Kobo root folder (the upgrade package contains no `veradroid-sys.img` or `settings.conf`, so no personal data is removed).
 
-### 三、安装第三方应用（如微信读书墨水屏版）
+### 3. Installing third-party apps (e.g. WeRead e-ink edition)
 
-1. **局域网传书网页**：桌面「我的 → 传输」，在电脑/手机浏览器打开设备地址，上传 APK 或电子书；
-2. **USB 自动安装**：把 32 位 ARM（`armeabi-v7a`）APK 放进 `.adds/Veradroid-LibraColour/apps/`，启动后自动安装并清理原 APK。
+1. **LAN transfer web page**: in the launcher open **Me → Transfer** (我的 → 传输), open the device address in a computer/phone browser, and upload APKs or e-books;
+2. **Automatic install over USB**: put 32-bit ARM (`armeabi-v7a`) APKs into `.adds/Veradroid-LibraColour/apps/`; they are installed on the next start and the original APKs are removed.
 
-### 四、常用操作
+### 4. Everyday use
 
-- **返回 Kobo / KOReader**：长按屏幕**左下角 2 秒**，或从顶部下拉面板点击「返回 Kobo」。
-- **实体翻页键**：默认上键下一页、下键上一页；可在「我的 → 手势与按键」里互换或设置长按功能。
-- **无级调光 / 色温**：在屏幕左右边缘上下滑动。
-- **电源键**：短按休眠进入深度待机，再按唤醒。
-- **下拉面板**：从屏幕顶边向下拉出，默认有 Wi-Fi、传输、清残影、清后台、设置。
+- **Back to Kobo / KOReader**: long-press the **bottom-left corner of the screen for 2 seconds**, or tap **Back to Kobo** in the top pull-down panel.
+- **Page keys**: by default the up key is next page and the down key previous page; swap them or set long-press actions under **Me → Gestures & keys**.
+- **Brightness / colour temperature**: swipe up/down along the left or right edge of the screen.
+- **Power button**: short press to sleep (deep standby), press again to wake.
+- **Pull-down panel**: pull down from the top edge of the screen; by default it has Wi-Fi, Transfer, Clear ghosting, Clear background apps and Settings.
+- **Language**: **Settings → Language / 语言** switches between English and 中文.
 
 ---
 
-## 从源码编译与打包
+## Building from source and packaging
 
 ```sh
-# 1. 交叉编译 Kobo ARMv7 静态二进制（Zig 0.13；FBInk 需支持 N428）
+# 1. Cross-compile the static Kobo ARMv7 binaries (Zig 0.13; FBInk must support N428)
 ZIG=/path/to/zig FBINK_DIR=/path/to/fbink E2FSPROGS_TAR=/path/to/e2fsprogs-1.47.1.tar.xz \
   sh tools/kobo/build-kobo-bin.sh build/kobo-bin
 
-# 2. 编译 VeraHome.apk（需 JDK 17 + android-25 android.jar + d8 + aapt2 + apksigner）
-#    版本号自动取自 host/kobo/VERSION
+# 2. Build VeraHome.apk (needs JDK 17 + android-25 android.jar + d8 + aapt2 + apksigner)
+#    The version is taken from host/kobo/VERSION
 TOOLS_DIR=/path/to/tools OUT_APK=VeraHome.apk sh tools/kobo/build-verahome.sh
 
-# 3. 生成发布包（full.zip + upgrade.zip + SHA256SUMS.txt，内置隐私审计）
+# 3. Build the release packages (full.zip + upgrade.zip + SHA256SUMS.txt, with a built-in privacy audit)
 KOBO_MODEL=libracolour \
 BIN_DIR=build/kobo-bin \
 EXTRA_BIN_DIR=/path/to/extra-kobo-bins \
@@ -129,24 +147,27 @@ LEGACY_DIR=/path/to/veradroid-legacy/veradroid-pw6 \
   sh tools/kobo/build-release.sh dist
 ```
 
-> `host/kobo/kmod/4.9.77/` 已随仓库带好内核模块，可用 `sh tools/kobo/fetch-libra-colour-kmod.sh` 重新下载并校验。
-> FBInk 必须支持 N428（≥ 1.25.0-544），否则屏幕不会刷新；`veradroid-epd` 必须用新版 FBInk 源码重新编译（显示桥静态链接 FBInk，只换脚本不够）。
+For development deployment over SSH and starting/stopping from a shell, see [`host/kobo/README.md`](host/kobo/README.md).
+
+> The kernel modules ship in the repository under `host/kobo/kmod/4.9.77/`; `sh tools/kobo/fetch-libra-colour-kmod.sh` re-downloads and verifies them.
+> FBInk must support N428 (≥ 1.25.0-544), otherwise the screen won't refresh; `veradroid-epd` must be rebuilt from the newer FBInk source (the display bridge links FBInk statically, so replacing the scripts alone is not enough).
 
 ---
 
-## 项目目录概览
+## Repository layout
 
-| 目录 | 说明 |
+| Path | Contents |
 |---|---|
-| [`host/kobo/`](host/kobo/) | 宿主机脚本（容器、显示、输入、休眠、网络、编译、离线升级、NickelMenu & KOReader 双入口；机型配置在 `models/libracolour.conf`） |
-| [`display/legacy/epd.c`](display/legacy/epd.c) | 墨水屏显示桥（FBInk + NEON 灰度转换 + 局部插图抖动 + GCC16/GLRC16 彩色 CFA 路径） |
-| [`input/legacy/vinput.c`](input/legacy/vinput.c) | 触摸 / 实体翻页键 / 边缘滑光输入前端 |
-| [`android/packages/VeraHome/`](android/packages/VeraHome/) | VeraHome 桌面与系统服务源码 |
-| [`tools/kobo/`](tools/kobo/) | 编译、打包、Bionic `madvise` / Skia NEON 垫片与运行时优化脚本 |
-| [`docs/kobo-libra-colour-port.md`](docs/kobo-libra-colour-port.md) | Libra Colour 移植差异、限制与排查 |
+| [`host/kobo/`](host/kobo/) | Host scripts (container, display, input, sleep, network, compilation, offline upgrade, NickelMenu & KOReader entries; the model profile is `models/libracolour.conf`) |
+| [`display/legacy/epd.c`](display/legacy/epd.c) | E-ink display bridge (FBInk + NEON greyscale conversion + local illustration dithering + GCC16/GLRC16 colour CFA path) |
+| [`input/legacy/vinput.c`](input/legacy/vinput.c) | Touch / page key / edge light-swipe input front end |
+| [`android/packages/VeraHome/`](android/packages/VeraHome/) | VeraHome launcher and system service source |
+| [`tools/kobo/`](tools/kobo/) | Build and packaging scripts, Bionic `madvise` / Skia NEON shims and runtime optimisation scripts |
+| [`docs/kobo-libra-colour-port.md`](docs/kobo-libra-colour-port.md) | Libra Colour port differences, limitations and troubleshooting |
 
-## 致谢与许可
+## Acknowledgements and licence
 
-- 感谢 [VeraDroid](https://github.com/xyc0677/veradroid) 作者 `ajie` 构建的优秀墨水屏 Android 框架。
-- 感谢 [NiLuJe/FBInk](https://github.com/NiLuJe/FBInk)、[KOReader](https://github.com/koreader/koreader)、[NickelMenu](https://github.com/pgaskin/NickelMenu) 与 [霞鹜文楷 (LXGW WenKai)](https://github.com/lxgw/LxgwWenKai)。
-- 本项目遵循 **GPL-3.0-or-later** 开源协议，详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY.md`](THIRD_PARTY.md)。
+- Thanks to `leechan` for [Veradroid-Libra-Color](https://github.com/leechan/Veradroid-Libra-Color), the Libra Colour port this fork builds on.
+- Thanks to `ajie`, author of [VeraDroid](https://github.com/xyc0677/veradroid), for an excellent Android framework for e-ink devices.
+- Thanks to [NiLuJe/FBInk](https://github.com/NiLuJe/FBInk), [KOReader](https://github.com/koreader/koreader), [NickelMenu](https://github.com/pgaskin/NickelMenu) and [LXGW WenKai](https://github.com/lxgw/LxgwWenKai).
+- This project is licensed under **GPL-3.0-or-later**; see [`LICENSE`](LICENSE) and [`THIRD_PARTY.md`](THIRD_PARTY.md).

@@ -27,10 +27,11 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 方块风格主页上的卡片。主页上面是一列卡片，放哪几张、什么顺序在“我的 → 首页卡片”里定（偏好 blk_cards）。
+ * Cards on the blocks-style home page. The home page is a column of cards; which ones and in what order is set in
+ * "Me → Home cards" (pref blk_cards).
  *
- * 墨水屏规则：每张卡片只在自己的内容变了时改自己的控件（时钟卡每分钟只改那一行字，不重搭整页）；
- * 所有卡片都只用本机数据；Android 小部件的更新合并成至多一分钟一次。
+ * E-ink rules: a card changes its own views only when its content changes (the clock card changes one line of text per
+ * minute, no page rebuild); all cards use local data only; Android widget updates are merged to at most one per minute.
  */
 final class BlocksCards {
     private BlocksCards() { }
@@ -38,7 +39,8 @@ final class BlocksCards {
     static final String KEY = "blk_cards";
     static final String DEFAULT = "continue,stats,recent";
     static final String[] IDS = { "continue", "stats", "recent", "clock", "calendar", "poem", "apps" };
-    static final String[] NAMES = { "继续阅读", "阅读统计", "最近阅读", "时钟与日期", "日历", "每日诗词", "快捷应用" };
+    static final String[] NAMES = L.a(new String[] { "Continue reading", "Reading stats", "Recently read", "Clock & date", "Calendar", "Daily poem", "Quick apps" },
+        new String[] { "继续阅读", "阅读统计", "最近阅读", "时钟与日期", "日历", "每日诗词", "快捷应用" });
     static final String[] EN = { "Continue", "Reading stats", "Recent", "Clock", "Calendar", "Daily poem", "Quick apps" };
 
     static List<String> order(Context c) {
@@ -48,7 +50,7 @@ final class BlocksCards {
             if (s.length() == 0 || out.contains(s)) continue;
             boolean known = false;
             for (String id : IDS) if (id.equals(s)) { known = true; break; }
-            if (known || isWidget(s)) out.add(s);   // 旧版本存下的卡片（如天气）自动忽略
+            if (known || isWidget(s)) out.add(s);   // cards saved by older versions (e.g. weather) are ignored
         }
         return out;
     }
@@ -59,7 +61,7 @@ final class BlocksCards {
         for (int i = 0; i < IDS.length; i++) if (IDS[i].equals(id)) return NAMES[i];
         if (BlocksCards.isWidget(id)) {
             AppWidgetProviderInfo pi = widgetInfo(c, widgetId(id));
-            return "小部件：" + (pi == null ? "（已失效）" : pi.loadLabel(c.getPackageManager()));
+            return L.s("Widget: ", "小部件：") + (pi == null ? L.s("(unavailable)", "（已失效）") : pi.loadLabel(c.getPackageManager()));
         }
         return id;
     }
@@ -72,26 +74,27 @@ final class BlocksCards {
     static int dp(Context c, int v) { return Ui.dp(c, v); }
 
     static String ago(long t) {
-        if (t <= 1) return "很久以前";
+        if (t <= 1) return L.s("Long ago", "很久以前");
         long d = System.currentTimeMillis() - t;
-        if (d < 60000) return "刚刚";
-        if (d < 3600000) return (d / 60000) + " 分钟前";
+        if (d < 60000) return L.s("Just now", "刚刚");
+        if (d < 3600000) return (d / 60000) + L.s(" min ago", " 分钟前");
         Calendar now = Calendar.getInstance(), then = Calendar.getInstance();
         then.setTimeInMillis(t);
         int days = now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR) + 365 * (now.get(Calendar.YEAR) - then.get(Calendar.YEAR));
-        if (days <= 0) return "今天";
-        if (days == 1) return "昨天";
-        return days + " 天前";
+        if (days <= 0) return L.s("Today", "今天");
+        if (days == 1) return L.s("Yesterday", "昨天");
+        return days + L.s(" days ago", " 天前");
     }
 
     static String size(long b) { return b >= 1048576 ? (b * 10 / 1048576) / 10.0 + " MB" : Math.max(1, b / 1024) + " KB"; }
 
-    // ------------------------------------------------------------------ 最近用过的第三方应用：上次的画面
+    // ------------------------------------------------------------------ recently used third-party app: its last screen
 
     /**
-     * 显示桥的共享缓冲（/dev/kfb/fb，两页 RGBX，Android 的逻辑尺寸）里留着刚离开的那个应用最后画的画面。
-     * 主页恢复时（自己还没画）各页抽稀取一张小灰度图，和离开主页时取的那张比，变了的那一页就是应用的画面。
-     * 只读像素、不碰别的应用的数据。
+     * The display bridge's shared buffer (/dev/kfb/fb, two RGBX pages at Android's logical size) still holds the last frame
+     * drawn by the app just left. When home resumes (before drawing itself) each page is subsampled into a small grayscale
+     * image and compared with the one taken when leaving home; the page that changed is the app's screen.
+     * Only reads pixels, never touches other apps' data.
      */
     private static byte[][] homeSample;
     private static int sampleW, sampleH;
@@ -125,7 +128,7 @@ final class BlocksCards {
             int step = Math.max(2, w / 260);
             sampleW = w / step; sampleH = h / step;
             byte[][] out = new byte[2][sampleW * sampleH];
-            // 一行一次整块拷出来再取点：以前每个点三次 get()（两页共五十多万次），单核的 PW4 上离开 / 回到主页各卡一两秒
+            // copy a whole line at once, then sample: three get() calls per point (over 500,000 for two pages) used to stall leaving / returning home by a second or two on the single-core PW4
             byte[] line = new byte[(sampleW - 1) * step * 4 + 3];
             synchronized (BlocksCards.class) {
                 for (int pg = 0; pg < pages; pg++) {
@@ -144,7 +147,7 @@ final class BlocksCards {
         } catch (Throwable t) { return null; }
     }
 
-    /** 离开主页去开应用时：记下主页自己的画面（两页），回来时用来认出哪一页是应用画的。 */
+    /** When leaving home to open an app: record home's own screen (both pages) to tell on return which page the app drew. */
     static void onLeaveHome(Context c) {
         if (!wantsLastApp(c)) return;
         homeSample = sampleFb(c);
@@ -152,8 +155,8 @@ final class BlocksCards {
 
     private static boolean wantsLastApp(Context c) { return Blocks.on(c) && order(c).contains("continue"); }
 
-    /** 回到主页的那一刻（onResume，主页还没画）：前一个应用是第三方应用就存它的缩略图和时间。 */
-    /** 算作“阅读应用”的包（继续阅读卡片只记这些）：默认一份常见的阅读器，用户可以在“首页卡片”里增减（键 blk_readers）。 */
+    /** The moment home comes back (onResume, before home draws): if the previous app is third-party, save its thumbnail and time. */
+    /** Packages counted as "reading apps" (the Continue reading card only records these): a default list of common readers; the user can edit it in "Home cards" (key blk_readers). */
     static final String READERS_DEFAULT = "com.tencent.weread.eink,com.tencent.weread,org.koreader.launcher,org.koreader.launcher.fdroid,com.flyersoft.moonreader,com.flyersoft.moonreaderp,"
         + "com.duokan.reader,com.duokan.einkreader,com.chaozh.iReaderFree,com.chaozh.iReader,com.chaozh.iReader.dj,com.amazon.kindle,com.dragon.read,com.jjwxc.reader,"
         + "com.qidian.QDReader,com.zhangyue.iReader.Eink,com.ss.android.lark.read,com.tadu.android,org.geometerplus.zlibrary.ui.android,com.ireadercity,"
@@ -165,7 +168,7 @@ final class BlocksCards {
         return l;
     }
 
-    /** 首页上没有“继续阅读”卡片时连最近任务都不查（那是一次跨进程调用，单核机型上回到主页时要等它）。 */
+    /** Without a Continue reading card on home, don't even query recent tasks (a cross-process call that delays returning home on single-core models). */
     static void captureLastApp(HomeActivity a) {
         if (!wantsLastApp(a)) return;
         captureLastApp(a, lastForeground(a));
@@ -179,7 +182,7 @@ final class BlocksCards {
         if (homeSample != null && homeSample[0].length == now[0].length) {
             long d0 = diff(now[0], homeSample[0]), d1 = diff(now[1], homeSample[1]);
             pick = d1 > d0 ? 1 : 0;
-            if (Math.max(d0, d1) == 0) return;   // 两页都还是主页的画面：应用没画过东西
+            if (Math.max(d0, d1) == 0) return;   // both pages still show home: the app drew nothing
         }
         final int w = sampleW, h = sampleH;
         short[] px565 = new short[w * h];
@@ -200,8 +203,9 @@ final class BlocksCards {
     }
 
     /**
-     * 刚离开的是哪个应用：最近任务表里第一个不是 VeraHome 的（从自己的阅读器等页面回来的情况由 HomeActivity 的 ownStart 排除；返回手势把应用的最后一个页面关掉以后，它的任务已经不在运行中，
-     * 但还在最近任务里，所以不用 getRunningTasks）。
+     * Which app was just left: the first recent task that is not VeraHome (returns from our own pages such as the reader are
+     * excluded by HomeActivity's ownStart; after the back gesture closes an app's last activity its task is no longer running
+     * but is still in recents, so getRunningTasks is not used).
      */
     static String lastForeground(Context c) {
         try {
@@ -233,12 +237,12 @@ final class BlocksCards {
         return thumb;
     }
 
-    // ------------------------------------------------------------------ 日历（每月算一次，缓存）
+    // ------------------------------------------------------------------ calendar (computed once per month, cached)
 
     private static String calKey;
     private static String[] calCells;
 
-    /** 这个月每一天格子里的小字（农历日 / 初一写月份 / 节气）。农历按天递推，只在月初和每月 29 日以后问 ICU。 */
+    /** Small text in each day cell of this month (lunar day / lunar month on the 1st / solar term). Lunar dates are stepped day by day; ICU is only asked at the start of the month and after the 29th. */
     static String[] monthLabels(int y, int m, int days) {
         String key = y + "-" + m;
         if (key.equals(calKey) && calCells != null) return calCells;
@@ -264,7 +268,7 @@ final class BlocksCards {
         return 1;
     }
 
-    // ------------------------------------------------------------------ 每日诗词（assets/poems.txt，和开机画面同一份）
+    // ------------------------------------------------------------------ daily poem (assets/poems.txt, same file as the boot screen)
 
     private static List<String[]> poems;
     static String[] poemOfDay(Context c) {
@@ -283,12 +287,12 @@ final class BlocksCards {
     }
     private static long TimeZoneOffset() { return java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()); }
 
-    // ------------------------------------------------------------------ Android 小部件（AppWidgetHost）
+    // ------------------------------------------------------------------ Android widgets (AppWidgetHost)
 
     static final int HOST_ID = 0x5648;
     private static AppWidgetHost host;
 
-    /** 墨水屏用的小部件外壳：应用推来的更新至多一分钟用一次（中间的合并掉），没有布局动画。 */
+    /** Widget host view for e-ink: app updates are applied at most once a minute (the ones in between are merged), no layout animation. */
     static final class EinkHostView extends AppWidgetHostView {
         private long last;
         private RemoteViews pending;
@@ -316,7 +320,7 @@ final class BlocksCards {
     static void stopListening(Context c) { try { if (host != null) host.stopListening(); } catch (Throwable ignored) { } }
 
     static boolean hasWidgets(Context c) { for (String s : order(c)) if (BlocksCards.isWidget(s)) return true; return false; }
-    /** 小部件卡片的 id 是 “w” + 数字。 */
+    /** A widget card's id is "w" + number. */
     static boolean isWidget(String id) { return id != null && id.matches("w\\d+"); }
     static int widgetId(String card) { try { return Integer.parseInt(card.substring(1)); } catch (Throwable t) { return -1; } }
 
@@ -324,8 +328,8 @@ final class BlocksCards {
         try { return AppWidgetManager.getInstance(c).getAppWidgetInfo(id); } catch (Throwable t) { return null; }
     }
 
-    /** 小部件卡片的高度：小 / 中 / 大。 */
-    static final String[] WSIZE = { "小", "中", "大" };
+    /** Widget card height: small / medium / large. */
+    static final String[] WSIZE = L.a(new String[] { "Small", "Medium", "Large" }, new String[] { "小", "中", "大" });
     static int widgetHeightDp(Context c, int id) { return new int[] { 110, 190, 280 }[Math.max(0, Math.min(2, Store.prefs(c, "home").getInt("wsz_" + id, 1)))]; }
 
     static View widgetView(Context c, int id) {
@@ -339,11 +343,11 @@ final class BlocksCards {
         } catch (Throwable t) { android.util.Log.w("VeraHome", "widget " + id + ": " + t); return null; }
     }
 
-    /** 选一个已安装应用提供的小部件放进卡片：列出全部、绑定（平台签名的系统应用有 BIND_APPWIDGET）、需要配置的先打开它的配置页。 */
+    /** Pick a widget from an installed app for a card: list all, bind (platform-signed system app holds BIND_APPWIDGET), and open its configuration activity first if it needs one. */
     static void pickWidget(final HomeActivity a, final Runnable done) {
         final List<AppWidgetProviderInfo> all = AppWidgetManager.getInstance(a).getInstalledProviders();
         if (all.isEmpty()) {
-            new VeraDialog.Builder(a).title("添加小部件").message("已安装的应用里没有提供小部件。").positive("知道了", null).show();
+            new VeraDialog.Builder(a).title(L.s("Add widget", "添加小部件")).message(L.s("None of the installed apps provide widgets.", "已安装的应用里没有提供小部件。")).positive(L.s("OK", "知道了"), null).show();
             return;
         }
         String[] names = new String[all.size()];
@@ -351,16 +355,16 @@ final class BlocksCards {
             AppWidgetProviderInfo pi = all.get(i);
             String app = pi.provider.getPackageName();
             try { app = String.valueOf(a.getPackageManager().getApplicationLabel(a.getPackageManager().getApplicationInfo(app, 0))); } catch (Throwable ignored) { }
-            float den = a.getResources().getDisplayMetrics().density;   // minWidth / minHeight 是像素
+            float den = a.getResources().getDisplayMetrics().density;   // minWidth / minHeight are in pixels
             names[i] = pi.loadLabel(a.getPackageManager()) + "\n" + app + " · " + Math.max(1, Math.round((pi.minWidth / den + 30) / 70)) + "×" + Math.max(1, Math.round((pi.minHeight / den + 30) / 70));
         }
-        new VeraDialog.Builder(a).title("添加小部件").items(names, new VeraDialog.OnPick() {
+        new VeraDialog.Builder(a).title(L.s("Add widget", "添加小部件")).items(names, new VeraDialog.OnPick() {
             @Override public void onPick(int w) {
                 AppWidgetProviderInfo pi = all.get(w);
                 int id = host(a).allocateAppWidgetId();
                 boolean ok = false;
                 try { ok = AppWidgetManager.getInstance(a).bindAppWidgetIdIfAllowed(id, pi.provider); } catch (Throwable t) { android.util.Log.w("VeraHome", "bind: " + t); }
-                if (!ok) { host(a).deleteAppWidgetId(id); VeraToast.show(a, "绑定小部件失败"); return; }
+                if (!ok) { host(a).deleteAppWidgetId(id); VeraToast.show(a, L.s("Could not bind the widget", "绑定小部件失败")); return; }
                 if (pi.configure != null) {
                     Intent ci = new Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).setComponent(pi.configure).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
                     a.pendingWidget = id; a.pendingWidgetDone = done;
@@ -370,7 +374,7 @@ final class BlocksCards {
                 addWidget(a, id);
                 if (done != null) done.run();
             }
-        }).negative("取消", null).show();
+        }).negative(L.s("Cancel", "取消"), null).show();
     }
 
     static void addWidget(Context c, int id) {
@@ -396,14 +400,21 @@ final class BlocksCards {
         return t;
     }
 
+    /** Chinese weekday character (one character, Sunday to Saturday); the Chinese UI puts it after its "weekday" prefix. */
     static String weekday(Calendar cal) { return new String[] { "日", "一", "二", "三", "四", "五", "六" }[cal.get(Calendar.DAY_OF_WEEK) - 1]; }
+
+    /** Weekday name in the UI language: "Monday" in English, the Chinese form in Chinese. */
+    static String weekdayLabel(Calendar cal) {
+        return L.zh() ? "星期" + weekday(cal) : new java.text.SimpleDateFormat("EEEE", Locale.US).format(cal.getTime());
+    }
 
     static String dateLine() {
         Calendar cal = Calendar.getInstance();
         int y = cal.get(Calendar.YEAR), m = cal.get(Calendar.MONTH) + 1, d = cal.get(Calendar.DAY_OF_MONTH);
         String[] l = Lunar.lunar(y, m, d);
         String t = Lunar.term(y, m, d);
-        return m + "月" + d + "日  星期" + weekday(cal) + (l != null ? "  农历" + l[0] + l[1] : "") + (t != null ? "  " + t : "");
+        String day = L.zh() ? m + "月" + d + "日  " + weekdayLabel(cal) : new java.text.SimpleDateFormat("EEEE, MMMM d", Locale.US).format(cal.getTime());
+        return day + (l != null ? L.s("  Lunar ", "  农历") + l[0] + l[1] : "") + (t != null ? "  " + t : "");
     }
 
     static ImageView thumbView(Context c, Bitmap bm) {

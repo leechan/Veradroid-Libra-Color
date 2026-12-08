@@ -8,14 +8,14 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 
 /**
- * 页面切换耗时（logcat 标签 VeraPerf）：从手指按下（或宿主手势到达）到新页面第一次画完。
- * 只记时间、只打一行日志；墨水屏波形的时间不在里面（那是显示桥之后的事）。
+ * Page-switch timing (logcat tag VeraPerf): from finger down (or host gesture arrival) to the new page's first complete draw.
+ * Records time only, one log line; e-ink waveform time is not included (that happens after the display bridge).
  *   adb: logcat -s VeraPerf
  */
 final class Perf {
     private Perf() { }
 
-    /** 最近一次按下的时间（uptimeMillis），或宿主手势 / 命令到达的时间。 */
+    /** Time of the last press (uptimeMillis), or when a host gesture / command arrived. */
     static volatile long start;
 
     static void touch(MotionEvent e) {
@@ -24,7 +24,7 @@ final class Perf {
 
     static void begin() { start = SystemClock.uptimeMillis(); }
 
-    /** 每个 View 最多挂一个待触发的 OnDrawListener，防止快速切页时未绘制即重复注册或 detach 导致监听累积泄漏。 */
+    /** At most one pending OnDrawListener per View, so fast page switches do not pile up leaked listeners (registered again before drawing, or detached). */
     private static final java.util.WeakHashMap<View, Runnable> pending = new java.util.WeakHashMap<View, Runnable>();
 
     private static void cancelPending(View root) {
@@ -35,8 +35,8 @@ final class Perf {
     }
 
     /**
-     * 冷启动（开机后进程第一次起来）：从进程创建到主页第一次真正画出来（图标都在）用了多久。
-     * 只在进程刚起来的那一次 onCreate 里有意义；进程活着时 Activity 重建不算。
+     * Cold start (first process start after boot): how long from process creation until Home is really drawn for the first time (with all icons).
+     * Only meaningful in the onCreate right after the process starts; Activity recreation while the process lives does not count.
      */
     static void coldStart(final View root) {
         final long proc = android.os.Process.getStartUptimeMillis();
@@ -50,7 +50,7 @@ final class Perf {
         } });
     }
 
-    /** 控件还没挂到窗口上时，它的 ViewTreeObserver 是临时的（挂上时不一定带上监听）：挂上以后再跑 r。 */
+    /** A view not yet attached to a window has a temporary ViewTreeObserver (listeners may not carry over on attach): run r once it is attached. */
     static void whenAttached(final View v, final Runnable r) {
         if (v.isAttachedToWindow()) { r.run(); return; }
         v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -59,14 +59,14 @@ final class Perf {
         });
     }
 
-    /** 在 what 这个页面开始搭建时调用：下一次 root 画完时打一行。 */
+    /** Call when the page what starts being built: log one line when root next finishes drawing. */
     static void measure(final View root, final String what) {
         if (root == null) return;
         final long built = SystemClock.uptimeMillis();
         final long from = start;
         cancelPending(root);
         if (!root.isAttachedToWindow()) {
-            // 还没挂到窗口上（Activity 刚 setContentView）：这时的 ViewTreeObserver 是临时的，挂上时不会带上 OnDrawListener
+            // not attached to a window yet (Activity just did setContentView): its ViewTreeObserver is temporary and the OnDrawListener would not carry over on attach
             final View.OnAttachStateChangeListener al = new View.OnAttachStateChangeListener() {
                 @Override public void onViewAttachedToWindow(View v) {
                     v.removeOnAttachStateChangeListener(this);

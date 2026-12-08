@@ -23,21 +23,22 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * “方块”界面风格（设置／界面风格）：底部四个标签 首页 / 文件 / 应用 / 我的，每个标签和“我的”下面的设置页
- * 都是一棵完整的控件树，挂在同一个 FrameLayout 里只切换可见性（和经典风格的主页 / 书库一样：换页面只刷一次）。
- * 每一页记一个“签名”（它用到的数据），签名没变就直接换上去，变了才在显示之前同步重搭。
+ * The "blocks" UI style (Settings / UI style): four bottom tabs Home / Files / Apps / Me. Each tab and each settings page
+ * under Me is a complete view tree in the same FrameLayout, and switching only changes visibility (like the classic home /
+ * library: one refresh per page change). Each page keeps a "signature" (the data it uses); if unchanged the page is shown
+ * as is, otherwise it is rebuilt synchronously before showing.
  *
- * 数据全部来自现有的地方：书库索引和封面（{@link Lib}）、阅读进度（reader 偏好）、阅读时长（{@link Stats}）、
- * 应用列表和图标（{@link HomeActivity}）、宿主的状态和设置文件（{@link HostLink}）。
+ * All data comes from existing places: the library index and covers ({@link Lib}), reading progress (reader prefs),
+ * reading time ({@link Stats}), the app list and icons ({@link HomeActivity}), the host status and settings files ({@link HostLink}).
  */
 final class BlocksHome {
     static final int HOME = 0, FILES = 1, APPS = 2, ME = 3;
     static final int S_DISPLAY = 10, S_POWER = 11, S_STORAGE = 12, S_ABOUT = 13, S_CARDS = 14, S_LIBRARY = 15, S_CONTROLS = 16, S_UI = 17, S_DISPLAY_ADV = 18;
-    /** 经典设置的各类做成的方块设置页：S_CATS = 分类列表（全部设置），S_CATS + 1 + t = 第 t 类。只在点进去时搭，回到标签页时拆掉。 */
+    /** Blocks settings pages made from the classic settings categories: S_CATS = category list (all settings), S_CATS + 1 + t = category t. Built only when opened, dropped when returning to a tab. */
     static final int S_CATS = 30;
     static int catKey(int t) { return S_CATS + 1 + Math.max(-1, Math.min(HomeActivity.CAT_COUNT - 1, t)); }
     static boolean isCat(int key) { return key >= S_CATS && key <= S_CATS + HomeActivity.CAT_COUNT; }
-    /** 设置页之间往里点（设备与关于 → 全部设置 → 手势）时记下来路，返回一层一层退。 */
+    /** Records the path when drilling into settings pages (System & about → All settings → Gestures) so Back steps out one level at a time. */
     private final java.util.ArrayList<Integer> trail = new java.util.ArrayList<Integer>();
 
     final HomeActivity a;
@@ -52,7 +53,7 @@ final class BlocksHome {
     private final SparseArray<View> pages = new SparseArray<View>();
     private final SparseArray<String> sigs = new SparseArray<String>();
     private int cur = -1;
-    /** 设置页 / 全部书页的返回去处（一般是“我的”，从首页“全部”进来的回首页）。 */
+    /** Where Back goes from a settings page / all-books page (usually Me; Home when entered from Home's "All"). */
     int backTo = ME;
     final BlocksFiles files;
     final BlocksSettings settings;
@@ -65,13 +66,13 @@ final class BlocksHome {
         shell = new FrameLayout(a);
         root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
-        // 不涂底色：底下是 HomeActivity 的 page（白纸，首页标签有壁纸时是壁纸，见 HomeActivity.blocksWall）
-        // 最上面一行小字：左边名字，右边时间和电量（只在换页面和整分钟时改）
+        // no background: below is HomeActivity's page (white paper, or the wallpaper on the Home tab, see HomeActivity.blocksWall)
+        // top line of small text: name on the left, time and battery on the right (changes only on page switches and on the minute)
         LinearLayout st = new LinearLayout(a);
         st.setOrientation(LinearLayout.HORIZONTAL);
         st.setGravity(Gravity.CENTER_VERTICAL);
         st.setPadding(dp(16), dp(5), dp(16), dp(4));
-        st.setBackgroundColor(Color.WHITE);   // 最上面一行小字不压在壁纸上
+        st.setBackgroundColor(Color.WHITE);   // keep the top line of small text off the wallpaper
         Icons.IconView logo = new Icons.IconView(a, Icons.Kind.BOOK);
         if (Blocks.color(a)) logo.setColor(Palette.GREEN);
         st.addView(logo, Blocks.lp(dp(16), dp(16)));
@@ -96,7 +97,8 @@ final class BlocksHome {
         root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         final boolean twoTabs = Blocks.color(a);
         nav = new Blocks.Nav(a,
-            twoTabs ? new String[] { "首页", "我的" } : new String[] { "首页", "文件", "应用", "我的" },
+            twoTabs ? L.a(new String[] { "Home", "Me" }, new String[] { "首页", "我的" })
+                    : L.a(new String[] { "Home", "Files", "Apps", "Me" }, new String[] { "首页", "文件", "应用", "我的" }),
             twoTabs ? new Icons.Kind[] { Icons.Kind.HOME, Icons.Kind.USER }
                     : new Icons.Kind[] { Icons.Kind.HOME, Icons.Kind.FOLDER, Icons.Kind.GRID, Icons.Kind.USER },
             new Blocks.Nav.Listener() {
@@ -106,19 +108,19 @@ final class BlocksHome {
                     Blocks.swipe(a, order(key) > order(cur) ? Blocks.DIR_LEFT : Blocks.DIR_RIGHT, Blocks.KIND_PAGE);
                     show(key);
                     a.changed();
-                    // 不再在换 tab 220ms 后补一次整屏 COLORFULL（那一下就是看到的“闪”）
+                    // no extra full-screen COLORFULL 220 ms after a tab switch any more (that was the visible "flash")
                 }
             });
         shell.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.gravity = Gravity.BOTTOM;
         shell.addView(nav, np);
-        if (a.standalone) nav.setVisibility(View.GONE);   // 盖在应用上面的设置：没有 首页 / 文件 / 应用 标签
+        if (a.standalone) nav.setVisibility(View.GONE);   // settings shown over an app: no Home / Files / Apps tabs
     }
 
     View root() { return shell; }
 
-    /** 设置页连续滚动区域用的标签：翻页键找到它往下翻。 */
+    /** Tag of the continuously scrolling area on settings pages: page keys find it and scroll it. */
     static final String SCROLL_TAG = "vera-settings-scroll";
 
     /** Hardware page / volume keys in the launcher: scroll My, turn the app grid. */
@@ -145,11 +147,11 @@ final class BlocksHome {
         return false;
     }
 
-    /** 换页动画的方向：标签从左到右，设置页在“我的”的右边。 */
+    /** Direction of the page-change animation: tabs go left to right, settings pages are to the right of Me. */
     private static int order(int key) { return key < 0 ? 0 : key >= 10 ? 4 : key; }
 
-    /** 用户点进某一页（设置分类、全部书……）：往左擦；返回：往右擦。 */
-    /** 打开经典设置第 t 类对应的方块设置页（-1 = 全部设置的分类列表）；返回时回到现在这一页。 */
+    /** The user opens a page (settings category, all books…): wipe left; Back: wipe right. */
+    /** Opens the blocks settings page for classic settings category t (-1 = the all-settings category list); Back returns to the current page. */
     void push(int key) {
         if (cur >= 10 && cur != key) trail.add(cur); else if (cur < 10) { trail.clear(); backTo = cur < 0 ? ME : cur; }
         go(key);
@@ -162,7 +164,7 @@ final class BlocksHome {
 
     // ------------------------------------------------------------------ switching
 
-    /** 显示一页：签名变了先同步重搭，再只让它可见。 */
+    /** Shows a page: if its signature changed, rebuild it synchronously first, then make only it visible. */
     void show(int key) {
         Perf.measure(a.perfRoot(), "blocks " + key);
         if (!Blocks.color(a) && (key == HOME || key == FILES)) a.ensureLib();
@@ -187,7 +189,7 @@ final class BlocksHome {
         if (key == catKey(HomeActivity.CAT_XFER_)) a.updateTransferInfo();
     }
 
-    /** 回到四个标签时把经典设置做成的那几页拆掉（不常用，留着占内存；512 MB 的机型也要跑）。 */
+    /** When returning to the tabs, drop the pages made from the classic settings (rarely used, they would hold memory; 512 MB models must run too). */
     private void dropCats() {
         trail.clear();
         for (int k = S_CATS; k <= S_CATS + HomeActivity.CAT_COUNT; k++) {
@@ -199,12 +201,12 @@ final class BlocksHome {
         }
     }
 
-    /** 当前页的数据可能变了（书库扫完、封面做好、应用装卸）：签名变了就重搭当前页（一次刷新）；别的页等显示时再说。 */
+    /** The current page's data may have changed (library scanned, covers made, apps installed / removed): rebuild the current page if its signature changed (one refresh); other pages wait until shown. */
     private final Runnable dataChangedLater = new Runnable() { @Override public void run() { dataChanged(); } };
     void dataChanged() {
-        // 不用 isShown()：从应用回来的 onResume 里窗口还没显示，那时正要在第一帧之前把页面换好
+        // not isShown(): in onResume after returning from an app the window is not shown yet, and that is exactly when the page should be swapped before the first frame
         if (cur < 0 || shell.getParent() == null || shell.getVisibility() != View.VISIBLE) return;
-        if (a.touching()) { a.afterTouch(dataChangedLater); return; }   // 手指还按着：抬手、点按处理完再换页（见 HomeActivity.touching）
+        if (a.touching()) { a.afterTouch(dataChangedLater); return; }   // finger still down: swap after release and tap handling (see HomeActivity.touching)
         String s = sig(cur);
         if (!s.equals(sigs.get(cur))) show(cur);
     }
@@ -213,7 +215,7 @@ final class BlocksHome {
         String s = sig(key);
         View v = pages.get(key);
         if (v != null && s.equals(sigs.get(key))) return v;
-        // 首页：卡片的排列没变时只换掉数据变了的那几张卡片（统计变了、封面做好……），不整页重搭
+        // Home: if the card layout is unchanged, replace only the cards whose data changed (stats, new covers…) instead of rebuilding the page
         if (v != null && key == HOME && patchHome()) { sigs.put(key, s); return v; }
         View nv = build(key);
         if (v != null) body.removeView(v);
@@ -224,7 +226,7 @@ final class BlocksHome {
         return nv;
     }
 
-    /** 主页闲下来时：把四个标签先搭好、量好（不可见），第一次点哪个都只是换一棵树。 */
+    /** When home is idle: build and measure the four tabs in advance (invisible) so the first tap on any of them only swaps a tree. */
     void prebuild(View warmTarget) {
         int[] list = prebuildList();
         for (int k : list) {
@@ -232,10 +234,10 @@ final class BlocksHome {
             if (v != null && sig(k).equals(sigs.get(k))) continue;
             v = page(k);
             a.warmIn(v, body);
-            return;   // 一次一页，下一次空闲再搭下一页
+            return;   // one page at a time; the next one at the next idle
         }
     }
-    /** 闲下来时先搭好的页：四个标签和“我的”下面的设置页（和经典风格的设置页一样都预先搭）。 */
+    /** Pages prebuilt when idle: the four tabs and the settings pages under Me (prebuilt like the classic settings pages). */
     private int[] prebuildList() {
         if (Blocks.color(a)) return new int[] { HOME, ME };   // settings pages are heavy now that categories are inlined
         return Ui.ONE_CORE ? new int[] { HOME, FILES, APPS, ME }
@@ -245,7 +247,7 @@ final class BlocksHome {
     boolean prebuilt() { int[] list = prebuildList(); for (int k : list) if (pages.get(k) == null || !sig(k).equals(sigs.get(k))) return false; return true; }
 
     private String sig(int key) {
-        String caps = Blocks.caps(a) + "/" + Fonts.weight(a);   // 英文小字、界面字重变了，每一页都要重搭
+        String caps = Blocks.caps(a) + "/" + Fonts.weight(a);   // English captions or UI font weight changed: every page must be rebuilt
         switch (key) {
         case HOME: {
             Calendar c = Calendar.getInstance();
@@ -281,7 +283,7 @@ final class BlocksHome {
         }
     }
 
-    /** 已经搭好的某一页作废（设置改了它的内容），下次显示时重搭。 */
+    /** Invalidates a built page (a setting changed its content); it is rebuilt the next time it is shown. */
     void invalidate(int key) { sigs.put(key, "x"); }
 
     boolean back() {
@@ -327,25 +329,25 @@ final class BlocksHome {
         for (TextView v : clocks) if (v.isAttachedToWindow() && !t.contentEquals(v.getText())) v.setText(t);
         if (colorHome != null) colorHome.tick();
         int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
-        if (tickDay >= 0 && day != tickDay && cur == HOME) dataChanged();   // 过了零点：日期、日历、诗词都换（一天一次）
+        if (tickDay >= 0 && day != tickDay && cur == HOME) dataChanged();   // past midnight: date, calendar and poem all change (once a day)
         tickDay = day;
     }
 
-    // ------------------------------------------------------------------ 首页
+    // ------------------------------------------------------------------ Home
 
-    /** 首页上的一张卡片：它是哪张、挂在哪、搭它时用到的数据（{@link #cardSig}）。view 为 null = 那时没搭出来。 */
+    /** One card on Home: which card, where it hangs, and the data it was built from ({@link #cardSig}). view null = it could not be built then. */
     private static final class Slot { String id, sig; View view; }
     private final List<Slot> homeSlots = new ArrayList<Slot>();
     private String homeLayoutSig;
 
-    /** 首页的排列：哪些卡片、什么顺序、横竖屏、字体、遮盖、标题里的书数。这些变了要整页重搭。 */
+    /** Home layout: which cards, their order, orientation, font, card veil, the book count in the title. A change here rebuilds the whole page. */
     private String homeLayoutSig() {
         boolean wide = a.getResources().getDisplayMetrics().widthPixels > a.getResources().getDisplayMetrics().heightPixels;
         return Blocks.caps(a) + "/" + Fonts.weight(a) + "|" + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + a.libOn()
             + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0) + "|" + wide + "|" + (a.libOn() ? Lib.all().size() : 0);
     }
 
-    /** 一张卡片用到的数据（和 sig(HOME) 里的各项对应：每一项都至少落在一张卡片上）。 */
+    /** Data a card uses (matches the items in sig(HOME): each item lands on at least one card). */
     private String cardSig(String id) {
         int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
         if ("continue".equals(id)) return Lib.version() + "|" + prefs.getString("la_pkg", "") + prefs.getLong("la_time", 0) + "|" + a.appsVersion();
@@ -353,13 +355,14 @@ final class BlocksHome {
         if ("recent".equals(id)) return String.valueOf(Lib.version());
 
         if ("apps".equals(id)) return prefs.getString("blk_quick", "") + "|" + a.appsVersion();
-        if (BlocksCards.isWidget(id)) return "";   // 小部件自己会更新，重搭反而要重新绑定
-        return String.valueOf(day);   // 时钟（日期）、日历、诗词
+        if (BlocksCards.isWidget(id)) return "";   // widgets update themselves; rebuilding would mean rebinding
+        return String.valueOf(day);   // clock (date), calendar, poem
     }
 
     /**
-     * 首页的签名变了而排列没变：只重搭数据变了的卡片，换在原来的位置上（其余卡片、标题、翻页条都不动）。
-     * 先把要换的都搭好再一起换，搭不出来就返回 false 让调用方整页重搭。调用方保证手指没按在屏幕上（dataChanged）。
+     * Home's signature changed but its layout did not: rebuild only the cards whose data changed and put them in the same
+     * place (other cards, the title and the pager stay). All replacements are built first and swapped together; if one cannot
+     * be built, return false so the caller rebuilds the page. The caller ensures no finger is on the screen (dataChanged).
      */
     private boolean patchHome() {
         if (homeSlots.isEmpty() || !homeLayoutSig().equals(homeLayoutSig)) return false;
@@ -393,7 +396,7 @@ final class BlocksHome {
         return true;
     }
 
-    /** 被换掉的卡片里的时钟不再按分钟更新。 */
+    /** Clocks inside a replaced card stop receiving minute updates. */
     private void dropClocksIn(View old) {
         for (int i = clocks.size() - 1; i >= 0; i--) {
             View v = clocks.get(i);
@@ -411,15 +414,15 @@ final class BlocksHome {
         LinearLayout pg = new LinearLayout(a);
         pg.setOrientation(LinearLayout.VERTICAL);
         int n = a.libOn() ? Lib.all().size() : 0;
-        LinearLayout head = Blocks.pageHead(a, "Library / " + n + " books", "首页", Blocks.squareButton(a, Icons.Kind.MORE, new View.OnClickListener() {
+        LinearLayout head = Blocks.pageHead(a, "Library / " + n + " books", L.s("Home", "首页"), Blocks.squareButton(a, Icons.Kind.MORE, new View.OnClickListener() {
             @Override public void onClick(View v) { a.mainMenu(); }
         }));
-        head.setBackground(new Blocks.Veil());   // 有壁纸时标题行也垫一层白（按“卡片遮盖”的浓淡）
+        head.setBackground(new Blocks.Veil());   // with a wallpaper the title row also gets a white layer (as dense as the "card veil" setting)
         pg.addView(head);
         LinearLayout cards = new LinearLayout(a);
         cards.setOrientation(LinearLayout.VERTICAL);
         cards.setPadding(dp(16), 0, dp(16), dp(8));
-        // 横屏：两栏，卡片轮流放左右（每栏从上往下排）；竖屏一栏
+        // landscape: two columns, cards alternate left and right (each column top to bottom); portrait: one column
         boolean wide = a.getResources().getDisplayMetrics().widthPixels > a.getResources().getDisplayMetrics().heightPixels;
         LinearLayout colL = cards, colR = null;
         if (wide) {
@@ -441,7 +444,7 @@ final class BlocksHome {
             View c = card(id);
             sl.view = c;
             if (c == null) continue;
-            if (c.getBackground() == null) c.setBackground(new Blocks.Veil());   // 没有框的卡片（最近阅读……）的字不直接压在壁纸上
+            if (c.getBackground() == null) c.setBackground(new Blocks.Veil());   // frameless cards (Recently read…) don't put text straight on the wallpaper
             LinearLayout col = colR != null && (n0 % 2 == 1) ? colR : colL;
             col.addView(c, Blocks.gap(a, col.getChildCount() == 0 ? 2 : 10));
             n0++;
@@ -449,7 +452,7 @@ final class BlocksHome {
         }
         flashCard = null;
         if (n0 == 0) {
-            LinearLayout e = Blocks.empty(a, Icons.Kind.WIDGET, "首页上没有卡片", "点这里挑几张：继续阅读、时钟、日历、诗词……", false);
+            LinearLayout e = Blocks.empty(a, Icons.Kind.WIDGET, L.s("No cards on Home", "首页上没有卡片"), L.s("Tap here to pick some: continue reading, clock, calendar, poem…", "点这里挑几张：继续阅读、时钟、日历、诗词……"), false);
             e.setClickable(true);
             e.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { backTo = HOME; go(S_CARDS); } });
             Blocks.fast(e);
@@ -459,8 +462,8 @@ final class BlocksHome {
         return pg;
     }
 
-    /** 内容放不下一屏时一页一页翻（划动或点下面的翻页条）。放得下时翻页条不显示。 */
-    /** 刚在“首页卡片”里加上的卡片：第一次出现时整块反色一下再还原（两次小块刷新），告诉你它放在了哪里。 */
+    /** When content doesn't fit one screen, turn page by page (swipe or the pager below). The pager is hidden when it fits. */
+    /** A card just added in "Home cards": the first time it appears it is inverted briefly and restored (two small refreshes) to show where it went. */
     String flashCard;
     private void flashOnce(final View v) {
         Paint p = new Paint();
@@ -488,14 +491,14 @@ final class BlocksHome {
         } };
         pager.setVisibility(View.GONE);
         sv.setOnPage(new Runnable() { @Override public void run() { label.run(); a.changed(); } });
-        // 每次排版完核对一次页数（翻页条出现 / 消失会再排一次版，在同一帧里完成）
+        // check the page count after every layout (the pager appearing / disappearing triggers another layout in the same frame)
         sv.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
             @Override public void onGlobalLayout() { if (sv.getHeight() > 0) label.run(); }
         });
         return box;
     }
 
-    /** 长按卡片：上移 / 下移 / 移除 / 管理卡片。卡片里能点的东西也一起接上长按（不然长按会被它们吃掉）。 */
+    /** Long-press a card: move up / move down / remove / manage cards. Tappable things inside the card get the long-press too (otherwise they would swallow it). */
     private View card(final String id) {
         View v = card0(id);
         if (v != null && !BlocksCards.isWidget(id)) attachLong(v, new View.OnLongClickListener() { @Override public boolean onLongClick(View x) { cardMenu(id); return true; } });
@@ -503,9 +506,10 @@ final class BlocksHome {
     }
 
     /**
-     * 只接到卡片本身和本来就能点的控件上。以前每个 ViewGroup 都接：setOnLongClickListener 会让它“可长按”，
-     * 可长按的控件会吃掉落在它上面的整个触摸，点按就到不了外层那一行的 onClick——“继续阅读”卡片点了没反应
-     * （0.95 用户诊断：封面框和右边那一栏盖满了整行，点哪里都被它们吃掉）。不能点的地方长按会冒泡到卡片本身。
+     * Attached only to the card itself and to views that are already clickable. It used to go on every ViewGroup:
+     * setOnLongClickListener makes a view long-clickable, and a long-clickable view swallows the whole touch, so taps never
+     * reached the outer row's onClick and the Continue reading card did nothing (0.95 user diagnosis: the cover frame and the
+     * right column covered the whole row and ate every tap). Long-presses on non-clickable areas bubble up to the card.
      */
     private static void attachLong(View v, View.OnLongClickListener l) { attachLong(v, l, true); }
     private static void attachLong(View v, View.OnLongClickListener l, boolean top) {
@@ -514,7 +518,8 @@ final class BlocksHome {
     }
 
     private void cardMenu(final String id) {
-        new VeraDialog.Builder(a).title(BlocksCards.name(a, id)).items(new String[] { "上移", "下移", "从首页移除", "管理首页卡片…" }, new VeraDialog.OnPick() {
+        new VeraDialog.Builder(a).title(BlocksCards.name(a, id)).items(L.a(new String[] { "Move up", "Move down", "Remove from Home", "Manage Home cards…" },
+                new String[] { "上移", "下移", "从首页移除", "管理首页卡片…" }), new VeraDialog.OnPick() {
             @Override public void onPick(int w) {
                 List<String> l = BlocksCards.order(a);
                 int i = l.indexOf(id);
@@ -524,7 +529,7 @@ final class BlocksHome {
                 else { int j = i + (w == 0 ? -1 : 1); if (j < 0 || j >= l.size()) return; l.set(i, l.get(j)); l.set(j, id); BlocksCards.save(a, l); }
                 show(HOME); a.changed();
             }
-        }).negative("取消", null).show();
+        }).negative(L.s("Cancel", "取消"), null).show();
     }
 
     private View card0(String id) {
@@ -561,18 +566,19 @@ final class BlocksHome {
         card.setPadding(ip, ip, ip + Blocks.shade(a), ip + Blocks.shade(a));
         if (book == null && app == null) card.addView(emptyRow());
         else card.addView(appFirst ? appRow(app, laPkg, laTime) : bookRow(book));
-        // 另一个来源也有：下面一行小字，点了直接去
-        if (appFirst && book != null) card.addView(alsoRow("也在读：《" + book.title + "》 · " + BlocksCards.ago(book.lastRead), new View.OnClickListener() {
+        // the other source has something too: a small line below that goes straight there
+        if (appFirst && book != null) card.addView(alsoRow(L.s("Also reading: ", "也在读：") + "《" + book.title + "》 · " + BlocksCards.ago(book.lastRead), new View.OnClickListener() {
             @Override public void onClick(View v) { openBook(book); } }));
-        else if (!appFirst && app != null) card.addView(alsoRow("最近用过：" + a.labelFor(app) + " · " + BlocksCards.ago(laTime), new View.OnClickListener() {
+        else if (!appFirst && app != null) card.addView(alsoRow(L.s("Recently used: ", "最近用过：") + a.labelFor(app) + " · " + BlocksCards.ago(laTime), new View.OnClickListener() {
             @Override public void onClick(View v) { openApp(app); } }));
         return card;
     }
 
     /**
-     * 继续阅读卡片的一行：左边一个带框的封面（或应用离开时的画面），右边顶上一条黑底白字的“继续阅读”，
-     * 下面书名、读到哪、章名、格式·大小·时间，最底下“百分比 … 今天”和一条带框的进度条。
-     * 这一行的高度固定成封面的高度（右边的内容在这个高度里排：上面靠上，进度条贴底）。
+     * A row of the Continue reading card: a framed cover on the left (or the app's last screen), a white-on-black "Continue
+     * reading" label at the top right, then title, progress, chapter, format · size · time, and at the bottom
+     * "percentage … today" and a framed progress bar. The row height is fixed to the cover height (the right side is laid
+     * out within it: top-aligned, progress bar at the bottom).
      */
     private LinearLayout continueRow(View coverOrThumb, String title, String l1, String l2, String l3, int pct, String when) {
         int cw = coverW(), ch = cw * 4 / 3;
@@ -586,7 +592,7 @@ final class BlocksHome {
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(14), 0, 0, 0);
-        TextView chip = Blocks.chip(a, "继续阅读");
+        TextView chip = Blocks.chip(a, L.s("Continue reading", "继续阅读"));
         col.addView(chip, Blocks.match());
         TextView t = Ui.text(a, title, 19, true);
         t.setMaxLines(2);
@@ -610,11 +616,11 @@ final class BlocksHome {
         return row;
     }
 
-    /** 还没有在读的书：同样的框，封面位置空着。点了去“文件”。 */
+    /** No book being read yet: the same frame with an empty cover. Tapping goes to Files. */
     private View emptyRow() {
         View empty = new View(a);
         empty.setBackgroundColor(Color.WHITE);
-        LinearLayout row = continueRow(empty, "还没有在读的书", "去“文件”里挑一本", null, null, 0, "—");
+        LinearLayout row = continueRow(empty, L.s("No book in progress", "还没有在读的书"), L.s("Pick one in Files", "去“文件”里挑一本"), null, null, 0, "—");
         row.setClickable(true);
         row.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { files.showSeg(0); show(FILES); a.changed(); } });
         Blocks.fast(row);
@@ -644,7 +650,7 @@ final class BlocksHome {
         Bitmap bm = Lib.cover(a, b);
         if (bm == null && Lib.coverMissing(a, b)) { List<Lib.Book> one = new ArrayList<Lib.Book>(); one.add(b); Lib.generate(a, one); }
         String ch = Store.prefs(a, "reader").getString("ch:" + b.path, "");
-        LinearLayout row = continueRow(new CoverView(a, b, bm, false), b.title, "读到 " + b.percent + "%",
+        LinearLayout row = continueRow(new CoverView(a, b, bm, false), b.title, L.s("Read ", "读到 ") + b.percent + "%",
             ch.length() > 0 ? "【" + ch + "】" : null, b.ext() + " · " + BlocksCards.size(b.size) + " · " + BlocksCards.ago(b.lastRead), b.percent, BlocksCards.ago(b.lastRead));
         row.setClickable(true);
         row.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { openBook(b); } });
@@ -668,8 +674,8 @@ final class BlocksHome {
             iv.setBackgroundColor(Color.WHITE);
             left = iv;
         }
-        LinearLayout row = continueRow(left, a.labelFor(app), "上次使用 " + BlocksCards.ago(when), "第三方应用 · 左边是离开时的画面", "点按回到这个应用", 0, BlocksCards.ago(when));
-        // 第三方应用不知道读到哪：进度条不要
+        LinearLayout row = continueRow(left, a.labelFor(app), L.s("Last used: ", "上次使用 ") + BlocksCards.ago(when), L.s("Third-party app · left: its screen when you left", "第三方应用 · 左边是离开时的画面"), L.s("Tap to return to this app", "点按回到这个应用"), 0, BlocksCards.ago(when));
+        // a third-party app's progress is unknown: no progress bar
         LinearLayout col = (LinearLayout) row.getChildAt(1);
         col.getChildAt(col.getChildCount() - 1).setVisibility(View.GONE);
         col.getChildAt(col.getChildCount() - 2).setVisibility(View.INVISIBLE);
@@ -679,23 +685,23 @@ final class BlocksHome {
         return row;
     }
 
-    /** 继续阅读：书的文件不在了（删了 / 挪了 / 存储没挂上）就说一声并重新扫书库，不再什么都不做。 */
+    /** Continue reading: if the book file is gone (deleted / moved / storage not mounted), say so and rescan the library instead of doing nothing. */
     void openBook(Lib.Book b) {
         if (b.path == null || !new java.io.File(b.path).isFile()) {
-            VeraToast.show(a, "找不到《" + b.title + "》的文件了，可能已被删除或移动。正在重新整理书库。");
+            VeraToast.show(a, L.s("Can't find the file of ", "找不到") + "《" + b.title + "》" + L.s(". It may have been deleted or moved. Rescanning the library.", "的文件了，可能已被删除或移动。正在重新整理书库。"));
             Lib.scan(a, 0);
             return;
         }
-        try { Lib.open(a, b); } catch (Throwable t) { VeraToast.show(a, "打不开这本书：" + t.getMessage()); }
+        try { Lib.open(a, b); } catch (Throwable t) { VeraToast.show(a, L.s("Can't open this book: ", "打不开这本书：") + t.getMessage()); }
     }
 
-    /** 继续阅读：应用被卸载 / 停用了就提示，不再静默失败。 */
+    /** Continue reading: tell the user if the app was uninstalled / disabled instead of failing silently. */
     void openApp(ResolveInfo app) {
         String pkg = app.activityInfo.packageName;
         try {
             android.content.pm.ApplicationInfo ai = a.getPackageManager().getApplicationInfo(pkg, 0);
-            if (!ai.enabled) { VeraToast.show(a, a.labelFor(app) + " 已被停用，请到“应用”里启用后再打开。"); return; }
-        } catch (Throwable t) { VeraToast.show(a, "这个应用已经卸载了。"); prefs.edit().remove("la_pkg").apply(); show(HOME); a.changed(); return; }
+            if (!ai.enabled) { VeraToast.show(a, a.labelFor(app) + L.s(" is disabled. Enable it in Apps, then open it again.", " 已被停用，请到“应用”里启用后再打开。")); return; }
+        } catch (Throwable t) { VeraToast.show(a, L.s("This app has been uninstalled.", "这个应用已经卸载了。")); prefs.edit().remove("la_pkg").apply(); show(HOME); a.changed(); return; }
         a.launch(app);
     }
 
@@ -704,8 +710,8 @@ final class BlocksHome {
         r.setOrientation(LinearLayout.HORIZONTAL);
         View.OnClickListener open = new View.OnClickListener() { @Override public void onClick(View v) {
             a.startActivity(new Intent(a, StatsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); a.overridePendingTransition(0, 0); } };
-        LinearLayout t1 = Blocks.tile(a, "This week", "本周阅读时长", Stats.shortDuration(Stats.weekMs(a)));
-        LinearLayout t2 = Blocks.tile(a, "Bookmarks", "书签与摘录", String.valueOf(Stats.bookmarkCount(a)));
+        LinearLayout t1 = Blocks.tile(a, "This week", L.s("Reading time this week", "本周阅读时长"), Stats.shortDuration(Stats.weekMs(a)));
+        LinearLayout t2 = Blocks.tile(a, "Bookmarks", L.s("Bookmarks & highlights", "书签与摘录"), String.valueOf(Stats.bookmarkCount(a)));
         for (LinearLayout t : new LinearLayout[] { t1, t2 }) { t.setClickable(true); t.setOnClickListener(open); Blocks.fast(t); }
         LinearLayout.LayoutParams p1 = Blocks.weight(1); p1.rightMargin = dp(5);
         LinearLayout.LayoutParams p2 = Blocks.weight(1); p2.leftMargin = dp(5);
@@ -720,11 +726,11 @@ final class BlocksHome {
         box.setOrientation(LinearLayout.VERTICAL);
         LinearLayout head = new LinearLayout(a);
         head.setGravity(Gravity.BOTTOM);
-        head.addView(Blocks.titled(a, "Recent", "最近阅读", 17, true), Blocks.weight(1));
-        // 系统字体里没有 › 这类符号：箭头用画的
+        head.addView(Blocks.titled(a, "Recent", L.s("Recently read", "最近阅读"), 17, true), Blocks.weight(1));
+        // the system font has no › glyph: the arrow is drawn
         LinearLayout all = new LinearLayout(a);
         all.setGravity(Gravity.CENTER_VERTICAL);
-        all.addView(Ui.text(a, "全部", 15, false));
+        all.addView(Ui.text(a, L.s("All", "全部"), 15, false));
         all.addView(new Icons.IconView(a, Icons.Kind.CHEV_R), Blocks.lp(dp(14), dp(14)));
         all.setPadding(dp(12), dp(6), 0, dp(2));
         all.setClickable(true);
@@ -732,18 +738,19 @@ final class BlocksHome {
         Blocks.fast(all);
         head.addView(all);
         box.addView(head);
-        // 刚读过的书排第一（就算“继续阅读”卡片里也是它）：以前这里把继续阅读那本拿掉、又按“上次阅读和放进来的时间哪个新”排，
-        // 读完一本回来列表看着没变，新传进来 / 被改写过的文件（比如 Kobo 书库里的状态文件）反而排在前面
+        // the book just read comes first (even if the Continue reading card also shows it): this used to drop that book and sort
+        // by "newer of last read and added time", so after reading a book the list looked unchanged while newly transferred /
+        // rewritten files (e.g. status files in the Kobo library) came first
         List<Lib.Book> list = Lib.recentlyRead(3);
         if (list.isEmpty()) {
-            box.addView(Blocks.empty(a, Icons.Kind.BOOK, "书库里还没有书", "用传书网页传进来，或者放进 Books 文件夹", false), Blocks.match());
+            box.addView(Blocks.empty(a, Icons.Kind.BOOK, L.s("No books in the library yet", "书库里还没有书"), L.s("Send some with the Transfer web page, or put them in the Books folder", "用传书网页传进来，或者放进 Books 文件夹"), false), Blocks.match());
             return box;
         }
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, dp(6), 0, 0);
         int colW = (a.getResources().getDisplayMetrics().widthPixels - dp(32) - dp(24)) / 3;
-        int ch = Math.min(colW * 4 / 3, a.getResources().getDisplayMetrics().heightPixels / 4);   // 横屏 / 小屏：封面别把一页占满
+        int ch = Math.min(colW * 4 / 3, a.getResources().getDisplayMetrics().heightPixels / 4);   // landscape / small screens: covers must not fill the page
         List<Lib.Book> missing = new ArrayList<Lib.Book>();
         for (int i = 0; i < 3; i++) {
             LinearLayout col = new LinearLayout(a);
@@ -764,8 +771,8 @@ final class BlocksHome {
                 t.setPadding(0, dp(4), 0, 0);
                 col.addView(t);
                 LinearLayout meta = new LinearLayout(a);
-                meta.addView(Ui.text(a, b.percent >= 100 ? "已读完" : b.percent + "%", 12, false), Blocks.weight(1));
-                meta.addView(Ui.text(a, b.lastRead > 1 ? BlocksCards.ago(b.lastRead) : "未读", 12, false));
+                meta.addView(Ui.text(a, b.percent >= 100 ? L.s("Finished", "已读完") : b.percent + "%", 12, false), Blocks.weight(1));
+                meta.addView(Ui.text(a, b.lastRead > 1 ? BlocksCards.ago(b.lastRead) : L.s("Unread", "未读"), 12, false));
                 col.addView(meta);
                 col.setClickable(true);
                 col.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Lib.open(a, b); } });
@@ -798,17 +805,17 @@ final class BlocksHome {
         String[] lun = Lunar.lunar(y, m, today);
         LinearLayout head = new LinearLayout(a);
         head.setGravity(Gravity.BOTTOM);
-        head.addView(Blocks.titled(a, "Calendar", y + "年" + m + "月", 18, true), Blocks.weight(1));
-        head.addView(Ui.text(a, (lun != null ? "农历" + lun[0] + lun[1] : "") + "  星期" + BlocksCards.weekday(now), 14, false));
+        head.addView(Blocks.titled(a, "Calendar", L.zh() ? y + "年" + m + "月" : new java.text.SimpleDateFormat("MMMM yyyy", java.util.Locale.US).format(now.getTime()), 18, true), Blocks.weight(1));
+        head.addView(Ui.text(a, (lun != null ? L.s("Lunar ", "农历") + lun[0] + lun[1] : "") + "  " + BlocksCards.weekdayLabel(now), 14, false));
         card.addView(head);
         Calendar first = (Calendar) now.clone();
         first.set(Calendar.DAY_OF_MONTH, 1);
-        int lead = first.get(Calendar.DAY_OF_WEEK) - 1;   // 周日在最左
+        int lead = first.get(Calendar.DAY_OF_WEEK) - 1;   // Sunday is leftmost
         int days = now.getActualMaximum(Calendar.DAY_OF_MONTH);
         String[] labels = BlocksCards.monthLabels(y, m, days);
         LinearLayout wk = new LinearLayout(a);
         wk.setPadding(0, dp(6), 0, dp(2));
-        for (String s : new String[] { "日", "一", "二", "三", "四", "五", "六" }) {
+        for (String s : L.a(new String[] { "S", "M", "T", "W", "T", "F", "S" }, new String[] { "日", "一", "二", "三", "四", "五", "六" })) {
             TextView t = Ui.text(a, s, 13, true);
             t.setGravity(Gravity.CENTER);
             wk.addView(t, Blocks.weight(1));
@@ -829,7 +836,7 @@ final class BlocksHome {
                 TextView n = Ui.text(a, String.valueOf(d), 15, on);
                 TextView l = Ui.text(a, labels[d], 9, false);
                 l.setSingleLine(true);
-                n.setGravity(Gravity.CENTER);   // 竖排 LinearLayout 的子控件默认占满宽度：字要自己居中
+                n.setGravity(Gravity.CENTER);   // children of a vertical LinearLayout fill its width by default: centre the text itself
                 l.setGravity(Gravity.CENTER);
                 if (on) { cell.setBackgroundColor(Color.BLACK); n.setTextColor(Color.WHITE); l.setTextColor(Color.WHITE); }
                 cell.addView(n);
@@ -858,7 +865,7 @@ final class BlocksHome {
 
     private View quickAppsCard() {
         LinearLayout card = Blocks.card(a);
-        card.addView(Blocks.titled(a, "Quick apps", "快捷应用", 17, true));
+        card.addView(Blocks.titled(a, "Quick apps", L.s("Quick apps", "快捷应用"), 17, true));
         LinearLayout row = new LinearLayout(a);
         row.setPadding(0, dp(6), 0, 0);
         int n = 0;
@@ -880,7 +887,7 @@ final class BlocksHome {
             row.addView(c, Blocks.weight(1));
             if (++n == 5) break;
         }
-        if (n == 0) { card.addView(Blocks.empty(a, Icons.Kind.GRID, "还没挑应用", "我的／首页卡片／快捷应用", false), Blocks.match()); return card; }
+        if (n == 0) { card.addView(Blocks.empty(a, Icons.Kind.GRID, L.s("No apps picked yet", "还没挑应用"), L.s("Me / Home cards / Quick apps", "我的／首页卡片／快捷应用"), false), Blocks.match()); return card; }
         for (; n < 5; n++) row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
         card.addView(row);
         return card;
@@ -890,12 +897,12 @@ final class BlocksHome {
         LinearLayout card = Blocks.card(a);
         card.setPadding(dp(4), dp(4), dp(4), dp(4));
         View w = BlocksCards.widgetView(a, id);
-        if (w == null) { card.addView(Ui.text(a, "这个小部件已经不在了（应用被卸载？）。在“我的／首页卡片”里移除。", 14, false)); return card; }
+        if (w == null) { card.addView(Ui.text(a, L.s("This widget is gone (app uninstalled?). Remove it in Me / Home cards.", "这个小部件已经不在了（应用被卸载？）。在“我的／首页卡片”里移除。"), 14, false)); return card; }
         card.addView(w, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BlocksCards.widgetHeightDp(a, id))));
         return card;
     }
 
-    // ------------------------------------------------------------------ 全部书（首页“最近阅读”的“全部”）
+    // ------------------------------------------------------------------ all books ("All" on Home's Recently read)
 
     private int libSort, libPage, libPer;
     private LinearLayout libGrid;
@@ -904,12 +911,12 @@ final class BlocksHome {
     private View buildLibrary() {
         LinearLayout pg = new LinearLayout(a);
         pg.setOrientation(LinearLayout.VERTICAL);
-        pg.addView(Blocks.pageHead(a, "Library / " + Lib.all().size() + " books", "全部书", Blocks.squareButton(a, Icons.Kind.BACK, new View.OnClickListener() {
+        pg.addView(Blocks.pageHead(a, "Library / " + Lib.all().size() + " books", L.s("All books", "全部书"), Blocks.squareButton(a, Icons.Kind.BACK, new View.OnClickListener() {
             @Override public void onClick(View v) { back(); } })));
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), 0, dp(16), dp(6));
-        box.addView(new Blocks.SegBar(a, new String[] { "最近", "书名", "作者", "最近添加" }, libSort, new Blocks.SegBar.Listener() {
+        box.addView(new Blocks.SegBar(a, L.a(new String[] { "Recent", "Title", "Author", "Added" }, new String[] { "最近", "书名", "作者", "最近添加" }), libSort, new Blocks.SegBar.Listener() {
             @Override public void onPick(int i) { libSort = i; libPage = 0; renderLibrary(); a.changed(); } }), Blocks.match());
         PagedBox grid = new PagedBox(a);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -934,7 +941,7 @@ final class BlocksHome {
 
     private int libCellH() {
         int w = (a.getResources().getDisplayMetrics().widthPixels - dp(32) - dp(24)) / 3;
-        // 一页至少两排：封面高度不超过（屏幕高 - 顶栏、分段、翻页条）的一半
+        // at least two rows per page: cover height at most half of (screen height - header, segments, pager)
         int avail = a.getResources().getDisplayMetrics().heightPixels - dp(300);
         return Math.min(w * 4 / 3 + dp(44) + Blocks.shade(a), Math.max(dp(160), avail / 2));
     }
@@ -981,12 +988,12 @@ final class BlocksHome {
             row.addView(col, cp);
         }
         if (row != null) for (int k = (to - from) % 3; k != 0 && k < 3; k++) row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
-        if (all.isEmpty()) libGrid.addView(Blocks.empty(a, Icons.Kind.BOOK, "书库里还没有书", "用传书网页传进来，或者放进 Books 文件夹", false), Blocks.match());
+        if (all.isEmpty()) libGrid.addView(Blocks.empty(a, Icons.Kind.BOOK, L.s("No books in the library yet", "书库里还没有书"), L.s("Send some with the Transfer web page, or put them in the Books folder", "用传书网页传进来，或者放进 Books 文件夹"), false), Blocks.match());
         if (!missing.isEmpty()) Lib.generate(a, missing);
         libPager.set(libPage + 1, pages);
     }
 
-    // ------------------------------------------------------------------ 应用
+    // ------------------------------------------------------------------ Apps
 
     private int appPage;
     private LinearLayout appGrid;
@@ -998,18 +1005,18 @@ final class BlocksHome {
         appsVerBuilt = a.appsVersion();
         LinearLayout pg = new LinearLayout(a);
         pg.setOrientation(LinearLayout.VERTICAL);
-        pg.addView(Blocks.pageHead(a, "Apps / " + a.appList().size() + " installed", "应用", null));
-        // 一行工具：排序（点一下换下一种）、显示隐藏的应用
+        pg.addView(Blocks.pageHead(a, "Apps / " + a.appList().size() + " installed", L.s("Apps", "应用"), null));
+        // a tool row: sort (tap for the next order), show hidden apps
         LinearLayout tools = new LinearLayout(a);
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setPadding(dp(16), 0, dp(16), dp(4));
-        final String[] sorts = { "最近使用", "最久未用", "名称", "包名", "最近安装" };
-        TextView sortBtn = Blocks.button(a, "排序：" + sorts[Math.max(0, Math.min(4, prefs.getInt("sort", 0)))], false, new View.OnClickListener() {
+        final String[] sorts = L.a(new String[] { "Recently used", "Least recently used", "Name", "Package", "Recently installed" }, new String[] { "最近使用", "最久未用", "名称", "包名", "最近安装" });
+        TextView sortBtn = Blocks.button(a, L.s("Sort: ", "排序：") + sorts[Math.max(0, Math.min(4, prefs.getInt("sort", 0)))], false, new View.OnClickListener() {
             @Override public void onClick(View v) { a.setAppSort((prefs.getInt("sort", 0) + 1) % 5); } });
         tools.addView(sortBtn);
         tools.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
         int nh = hidden().size();
-        if (nh > 0) tools.addView(Blocks.button(a, showHidden ? "藏起隐藏的应用" : "显示隐藏的（" + nh + "）", false, new View.OnClickListener() {
+        if (nh > 0) tools.addView(Blocks.button(a, showHidden ? L.s("Hide hidden apps", "藏起隐藏的应用") : L.s("Show hidden (", "显示隐藏的（") + nh + L.s(")", "）"), false, new View.OnClickListener() {
             @Override public void onClick(View v) { showHidden = !showHidden; invalidate(APPS); show(APPS); a.changed(); } }));
         pg.addView(tools);
         PagedBox grid = new PagedBox(a);
@@ -1092,7 +1099,7 @@ final class BlocksHome {
         c.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.launch(ri); } });
         c.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { appMenu(ri); return true; } });
         if (pins().contains(ri.activityInfo.packageName) || hidden().contains(ri.activityInfo.packageName)) {
-            TextView tag = Ui.text(a, hidden().contains(ri.activityInfo.packageName) ? "已隐藏" : "置顶", 10, true);
+            TextView tag = Ui.text(a, hidden().contains(ri.activityInfo.packageName) ? L.s("Hidden", "已隐藏") : L.s("Pinned", "置顶"), 10, true);
             tag.setTextColor(Color.WHITE);
             tag.setBackgroundColor(Color.BLACK);
             tag.setPadding(dp(4), 0, dp(4), 0);
@@ -1106,7 +1113,7 @@ final class BlocksHome {
     List<String> pins() { return list("blk_pins"); }
     List<String> hidden() { return list("blk_hidden"); }
 
-    /** 置顶的在前（按置顶的先后），隐藏的不显示（除非点了“显示隐藏的”），其余按应用排序设置。 */
+    /** Pinned apps first (in pin order), hidden ones left out (unless "Show hidden" is on), the rest in the app sort order. */
     private List<ResolveInfo> visibleApps() {
         List<String> pin = pins(), hid = hidden();
         List<ResolveInfo> top = new ArrayList<ResolveInfo>(), rest = new ArrayList<ResolveInfo>();
@@ -1128,8 +1135,9 @@ final class BlocksHome {
     private void appMenu(final ResolveInfo ri) {
         final String pkg = ri.activityInfo.packageName;
         String[] items = Blocks.color(a)
-            ? new String[] { "打开", pins().contains(pkg) ? "取消置顶" : "置顶", "更多（图标、名字、应用优化、卸载…）" }
-            : new String[] { "打开", pins().contains(pkg) ? "取消置顶" : "置顶", hidden().contains(pkg) ? "取消隐藏" : "隐藏", "更多（图标、名字、应用优化、保持后台、卸载…）" };
+            ? new String[] { L.s("Open", "打开"), pins().contains(pkg) ? L.s("Unpin", "取消置顶") : L.s("Pin", "置顶"), L.s("More (icon, name, app tuning, uninstall…)", "更多（图标、名字、应用优化、卸载…）") }
+            : new String[] { L.s("Open", "打开"), pins().contains(pkg) ? L.s("Unpin", "取消置顶") : L.s("Pin", "置顶"), hidden().contains(pkg) ? L.s("Unhide", "取消隐藏") : L.s("Hide", "隐藏"),
+                    L.s("More (icon, name, app tuning, keep in background, uninstall…)", "更多（图标、名字、应用优化、保持后台、卸载…）") };
         new VeraDialog.Builder(a).title(a.labelFor(ri)).items(items,
             new VeraDialog.OnPick() { @Override public void onPick(int w) {
                 switch (w) {
@@ -1138,19 +1146,20 @@ final class BlocksHome {
                 case 2: if (Blocks.color(a)) a.appMenu(ri); else toggleIn("blk_hidden", pkg); break;
                 default: a.appMenu(ri); break;
                 }
-            } }).negative("取消", null).show();
+            } }).negative(L.s("Cancel", "取消"), null).show();
     }
 
     /**
-     * 应用列表变了（装卸、改名、换图标）。正显示着“应用”页、标题里的个数也没变：只重排格子（不整页重搭，也不排两遍）。
-     * 手指按着的时候不动控件树（抬手再做，见 HomeActivity.touching）。
+     * The app list changed (install / uninstall, rename, new icon). If the Apps page is showing and the count in its title is
+     * unchanged, only re-lay the grid (no page rebuild, no double layout). The view tree is not touched while a finger is
+     * down (done after release, see HomeActivity.touching).
      */
     private final Runnable appsChangedLater = new Runnable() { @Override public void run() { appsChanged(); } };
     void appsChanged() {
         if (a.touching()) { a.afterTouch(appsChangedLater); return; }
         if (pages.get(APPS) != null && appPerPage > 0 && cur == APPS && appsHeadN == a.appList().size()) {
             String old = sigs.get(APPS), caps = Blocks.caps(a) + "/" + Fonts.weight(a);
-            // 只有应用列表的版本不一样（排序、列数、置顶 / 隐藏都没变）
+            // only the app list version differs (sort, columns, pinned / hidden unchanged)
             if (old != null && old.equals(appsSig(caps, appsVerBuilt)) && appsVerBuilt != a.appsVersion()) {
                 renderApps();
                 appsVerBuilt = a.appsVersion();
@@ -1162,7 +1171,7 @@ final class BlocksHome {
     private int appsHeadN = -1;
     private long appsVerBuilt = -1;
 
-    // ------------------------------------------------------------------ 我的
+    // ------------------------------------------------------------------ Me
 
     private TextView meBattery, meBatterySub;
     private Icons.IconView meWifi;
@@ -1177,13 +1186,14 @@ final class BlocksHome {
         LinearLayout pg = new LinearLayout(a);
         pg.setOrientation(LinearLayout.VERTICAL);
 
-        // 顶部：日期 + 右上角状态栏（Wi-Fi / 电量 / 时间），和首页一致；不再显示“我的”标题
+        // top: date + status at the top right (Wi-Fi / battery / time), same as Home; no "Me" title any more
         Calendar meNow = Calendar.getInstance();
         LinearLayout head = new LinearLayout(a);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(dp(16), dp(6), dp(16), dp(8));
-        TextView meDate = Ui.text(a, meNow.get(Calendar.YEAR) + "年" + (meNow.get(Calendar.MONTH) + 1) + "月"
-                + meNow.get(Calendar.DAY_OF_MONTH) + "日  星期" + BlocksCards.weekday(meNow), 12, false);
+        TextView meDate = Ui.text(a, L.zh() ? meNow.get(Calendar.YEAR) + "年" + (meNow.get(Calendar.MONTH) + 1) + "月"
+                + meNow.get(Calendar.DAY_OF_MONTH) + "日  " + BlocksCards.weekdayLabel(meNow)
+                : new java.text.SimpleDateFormat("EEEE, MMMM d, yyyy", java.util.Locale.US).format(meNow.getTime()), 12, false);
         meDate.setTextColor(Palette.MUTED);
         head.addView(meDate, Blocks.weight(1));
         int[] meLive = Ui.liveBattery(a);
@@ -1211,9 +1221,9 @@ final class BlocksHome {
             @Override public void onClick(View v) { a.finish(); }
         }));
         head.addView(status);
-        pg.addView(head, Blocks.match());   // 顶栏固定在顶部，不跟着内容滚动
+        pg.addView(head, Blocks.match());   // the top bar stays fixed and does not scroll with the content
 
-        // 设备卡片：机器 / 电量 / 存储 / 版本
+        // device card: model / battery / storage / version
         LinearLayout devBox = new LinearLayout(a);
         devBox.setOrientation(LinearLayout.VERTICAL);
         devBox.setBackground(Palette.roundStroke(a, Palette.PAPER, Palette.INK, 3, 24));
@@ -1233,7 +1243,7 @@ final class BlocksHome {
         TextView cap = Blocks.cap(a, "Local device");
         cap.setTextColor(Palette.GREEN);
         dc.addView(cap);
-        // 名字 + 一支铅笔：点名字或铅笔都能改名（这里不是二级页面，所以不放右箭头）
+        // name + a pencil: tap to rename (not a sub-page, so no right arrow)
         LinearLayout nameRow = new LinearLayout(a);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
         nameRow.addView(BlocksCards.line(a, prefs.getString("name", "Colorful You").length() > 0 ? prefs.getString("name", "Colorful You") : "Colorful You", 18, true));
@@ -1245,7 +1255,7 @@ final class BlocksHome {
         LinearLayout.LayoutParams ep = Blocks.lp(dp(28), dp(28));
         ep.leftMargin = dp(4);
         nameRow.addView(editBox, ep);
-        // 只有铅笔能改名：名字本身不再响应点击
+        // only the pencil renames: the name itself no longer responds to taps
         editBox.setClickable(true);
         editBox.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.titleDialog(); } });
         Blocks.fast(editBox);
@@ -1259,9 +1269,9 @@ final class BlocksHome {
         int[] live = Ui.liveBattery(a);
         String initBat = live != null ? String.valueOf(live[0]) : Ui.clampBat(st.get("battery"));
         boolean initChg = live != null ? (live[1] == 1) : "1".equals(st.get("charging"));
-        String[][] cells = { { (initBat == null ? "—" : initBat) + "%", initChg ? "充电中" : "剩余电量", "Battery" },
-            { storageUsed() + "%", "存储已用", "Storage" }, { version(), "桌面版本", "Version" } };
-        // 三个数值：底色是同一个色相的浅色，主文字用同一色相压深，背景和文字是“一家人”
+        String[][] cells = { { (initBat == null ? "—" : initBat) + "%", initChg ? L.s("Charging", "充电中") : L.s("Battery left", "剩余电量"), "Battery" },
+            { storageUsed() + "%", L.s("Storage used", "存储已用"), "Storage" }, { version(), L.s("Launcher version", "桌面版本"), "Version" } };
+        // three values: background is a light tint of one hue and the main text a darker shade of the same hue, so they match
         int[] cellHue = { Palette.GREEN, Palette.AMBER, Palette.SKY };
         for (int i = 0; i < 3; i++) {
             int bg = Palette.blend(cellHue[i], Palette.PAPER, 0.82f);
@@ -1275,7 +1285,7 @@ final class BlocksHome {
             v.setTextColor(ink);
             v.setGravity(Gravity.CENTER);
             TextView sub = BlocksCards.line(a, cells[i][1], 12, false);
-            sub.setTextColor(Palette.MUTED);   // 小字统一灰色，不跟块的颜色走
+            sub.setTextColor(Palette.MUTED);   // small text is always gray, not the cell colour
             sub.setGravity(Gravity.CENTER);
             if (i == 0) { meBattery = v; meBatterySub = sub; }
             cl.addView(v);
@@ -1289,13 +1299,13 @@ final class BlocksHome {
 
         content.addView(TaskCards.strip(a), Blocks.match());
 
-        // 常用功能：传输 / 屏保
-        content.addView(section("常用"), Blocks.gap(a, 12));
+        // common features: Transfer / Screensaver
+        content.addView(section(L.s("Common", "常用")), Blocks.gap(a, 12));
         LinearLayout common = Blocks.group(a, null);
-        addMeRow(common, Icons.Kind.UPLOAD, Palette.GREEN, "传输", "网络传输 · 应用、壁纸、字体", new View.OnClickListener() {
+        addMeRow(common, Icons.Kind.UPLOAD, Palette.GREEN, L.s("Transfer", "传输"), L.s("Wireless transfer · apps, wallpapers, fonts", "网络传输 · 应用、壁纸、字体"), new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); a.overridePendingTransition(0, 0); }
         });
-        addMeRow(common, Icons.Kind.IMAGE, Palette.PLUM, "屏保", "休眠时显示的壁纸", new View.OnClickListener() {
+        addMeRow(common, Icons.Kind.IMAGE, Palette.PLUM, L.s("Screensaver", "屏保"), L.s("Wallpaper shown during sleep", "休眠时显示的壁纸"), new View.OnClickListener() {
             @Override public void onClick(View v) {
                 a.startActivity(new Intent(a, ScreensaverActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
                 a.overridePendingTransition(0, 0);
@@ -1303,15 +1313,15 @@ final class BlocksHome {
         });
         content.addView(common, Blocks.gap(a, 4));
 
-        // 设备与设置
-        content.addView(section("设置"), Blocks.gap(a, 12));
+        // device and settings
+        content.addView(section(L.s("Settings", "设置")), Blocks.gap(a, 12));
         LinearLayout list = Blocks.group(a, null);
         String[][] rows = {
-            { "显示与刷新", "刷新 · 对比度 · 系统字体" },
-            { "手势与按键", "翻页键 · 底边上滑 · 屏幕旋转" },
-            { "电源与睡眠", "自动休眠 · 前光超时 · 后台应用 · 时间日期" },
-            { "网络与存储", BluetoothActivity.supported() ? "Wi-Fi · 蓝牙 · DNS · 传书 · 存储空间" : "Wi-Fi · DNS · 传书 · 存储空间" },
-            { "系统与关于", "微信读书维护 · 系统与性能 · 使用统计 · 版本" } };
+            { L.s("Display & refresh", "显示与刷新"), L.s("Refresh · Contrast · System font", "刷新 · 对比度 · 系统字体") },
+            { L.s("Gestures & buttons", "手势与按键"), L.s("Page keys · Bottom-edge swipe · Rotation", "翻页键 · 底边上滑 · 屏幕旋转") },
+            { L.s("Power & sleep", "电源与睡眠"), L.s("Auto sleep · Front light timeout · Background apps · Date & time", "自动休眠 · 前光超时 · 后台应用 · 时间日期") },
+            { L.s("Network & storage", "网络与存储"), BluetoothActivity.supported() ? L.s("Wi-Fi · Bluetooth · DNS · Transfer · Storage", "Wi-Fi · 蓝牙 · DNS · 传书 · 存储空间") : L.s("Wi-Fi · DNS · Transfer · Storage", "Wi-Fi · DNS · 传书 · 存储空间") },
+            { L.s("System & about", "系统与关于"), L.s("WeRead maintenance · System & performance · Usage stats · Version", "微信读书维护 · 系统与性能 · 使用统计 · 版本") } };
         final int[] keys = { S_DISPLAY, S_CONTROLS, S_POWER, S_STORAGE, S_ABOUT };
         final Icons.Kind[] icons = { Icons.Kind.SUN_L, Icons.Kind.SWIPE, Icons.Kind.POWER, Icons.Kind.WIFI, Icons.Kind.INFO };
         final int[] inks = { Palette.AMBER, Palette.TEAL, Palette.GREEN, Palette.SKY, Palette.MUTED };
@@ -1323,17 +1333,17 @@ final class BlocksHome {
         }
         content.addView(list, Blocks.gap(a, 4));
 
-        // 电源：从下拉面板收进“我的”
-        content.addView(section("电源"), Blocks.gap(a, 12));
+        // power: moved from the pull-down panel into Me
+        content.addView(section(L.s("Power", "电源")), Blocks.gap(a, 12));
         LinearLayout power = Blocks.group(a, null);
-        addMeRow(power, Icons.Kind.EXIT, Palette.SKY, "返回 Kobo", "退出 VeraDroid，回到 Kobo 系统", new View.OnClickListener() {
-            @Override public void onClick(View v) { confirm("返回 Kobo？", "VeraDroid 将退出，回到 Kobo 系统。", "exit"); }
+        addMeRow(power, Icons.Kind.EXIT, Palette.SKY, L.s("Back to Kobo", "返回 Kobo"), L.s("Quit VeraDroid and return to the Kobo system", "退出 VeraDroid，回到 Kobo 系统"), new View.OnClickListener() {
+            @Override public void onClick(View v) { confirm(L.s("Back to Kobo?", "返回 Kobo？"), L.s("VeraDroid will quit and return to the Kobo system.", "VeraDroid 将退出，回到 Kobo 系统。"), "exit"); }
         });
-        addMeRow(power, Icons.Kind.ANDROID, Palette.GREEN, "重启安卓", "关闭并重新启动 Android", new View.OnClickListener() {
-            @Override public void onClick(View v) { confirm("重启 Android？", "正在运行的应用会被关闭。", "restart"); }
+        addMeRow(power, Icons.Kind.ANDROID, Palette.GREEN, L.s("Restart Android", "重启安卓"), L.s("Shut down and restart Android", "关闭并重新启动 Android"), new View.OnClickListener() {
+            @Override public void onClick(View v) { confirm(L.s("Restart Android?", "重启 Android？"), L.s("Running apps will be closed.", "正在运行的应用会被关闭。"), "restart"); }
         });
-        addMeRow(power, Icons.Kind.POWER, Palette.PLUM, "重启机器", "重启整台 Kobo", new View.OnClickListener() {
-            @Override public void onClick(View v) { confirm("重启机器？", "Kobo 会重新启动。", "reboot"); }
+        addMeRow(power, Icons.Kind.POWER, Palette.PLUM, L.s("Reboot device", "重启机器"), L.s("Reboot the whole Kobo", "重启整台 Kobo"), new View.OnClickListener() {
+            @Override public void onClick(View v) { confirm(L.s("Reboot device?", "重启机器？"), L.s("The Kobo will restart.", "Kobo 会重新启动。"), "reboot"); }
         });
         content.addView(power, Blocks.gap(a, 4));
 
@@ -1386,7 +1396,7 @@ final class BlocksHome {
         r.addView(mid, Blocks.weight(1));
 
         Icons.IconView chev = new Icons.IconView(a, Icons.Kind.CHEV_R);
-        chev.setColor(Palette.INK);   // 行尾箭头统一黑色（和设置页一致）
+        chev.setColor(Palette.INK);   // row-end arrows are always black (same as the settings pages)
         r.addView(chev, Blocks.lp(dp(16), dp(16)));
 
         r.setClickable(true);
@@ -1396,12 +1406,12 @@ final class BlocksHome {
     }
 
     private void confirm(String title, String message, final String cmd) {
-        new VeraDialog.Builder(a).title(title).message(message).negative("取消", null).positive("确定", new Runnable() {
+        new VeraDialog.Builder(a).title(title).message(message).negative(L.s("Cancel", "取消"), null).positive(L.s("OK", "确定"), new Runnable() {
             @Override public void run() { HostLink.cmd(cmd); }
         }).show();
     }
 
-    /** “我的”页的紧凑统计格与设置行，让整页（含全部“设备与设置”）在单屏内完整显示。 */
+    /** Compact stat cells and settings rows for Me, so the whole page (including all of "Device & settings") fits on one screen. */
     private LinearLayout meStat(String value, String zh, String en) {
         LinearLayout t = new LinearLayout(a);
         t.setOrientation(LinearLayout.VERTICAL);
@@ -1450,7 +1460,7 @@ final class BlocksHome {
         return p;
     }
 
-    /** 电量每次进“我的”或收到电池广播都实时更新：只改那一格的字。 */
+    /** Battery updates live on every visit to Me or battery broadcast: only that cell's text changes. */
     private void refreshMe() {
         if (meBattery == null) return;
         int[] live = Ui.liveBattery(a);
@@ -1460,10 +1470,10 @@ final class BlocksHome {
         String s = (b == null ? "—" : b) + "%";
         if (!s.contentEquals(meBattery.getText())) meBattery.setText(s);
         if (meBatterySub != null) {
-            String sub = chg ? "充电中" : "剩余电量";
+            String sub = chg ? L.s("Charging", "充电中") : L.s("Battery left", "剩余电量");
             if (!sub.contentEquals(meBatterySub.getText())) meBatterySub.setText(sub);
         }
-        // 顶部状态栏：和首页同一套 wifi / 电量 / 时间
+        // top status: the same Wi-Fi / battery / time as Home
         int pct = live != null ? live[0] : 60;
         if (meBatIcon != null) meBatIcon.set(pct, chg);
         if (meBatPct != null) {
@@ -1489,7 +1499,7 @@ final class BlocksHome {
         try {
             String v = a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
             if (v == null) return "?";
-            int i = v.indexOf('-');            // 1.1.6-kobo-multi -> 1.1.6（我的页只显示版本号）
+            int i = v.indexOf('-');            // 1.1.6-kobo-multi -> 1.1.6 (Me shows only the version number)
             return i > 0 ? v.substring(0, i) : v;
         } catch (Throwable t) { return "?"; }
     }

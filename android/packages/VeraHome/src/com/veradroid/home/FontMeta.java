@@ -5,8 +5,8 @@ import java.io.File;
 import java.io.RandomAccessFile;
 
 /**
- * 读 TTF / OTF / TTC 内部 name 表里的字体名（优先完整名，其次家族名），
- * 字体弹窗里显示“字体名字”而不是文件名（例如 LXGW WenKai Mono 而不是 LXGWWenKaiMono.ttf）。
+ * Reads the font name from the name table inside TTF / OTF / TTC (full name first, then family name),
+ * so the font dialog shows "font names" instead of file names (e.g. LXGW WenKai Mono rather than LXGWWenKaiMono.ttf).
  */
 final class FontMeta {
     private FontMeta() { }
@@ -29,13 +29,13 @@ final class FontMeta {
         r.seek(0);
         int tag = r.readInt();
         long base = 0;
-        if (tag == 0x74746366) {                 // 'ttcf'：字体集合，读第一个字体
+        if (tag == 0x74746366) {                 // 'ttcf': font collection, read the first font
             r.skipBytes(4);
             long n = u32(r);
             if (n <= 0 || n > 256) return null;
             base = u32(r);
         } else if (!(tag == 0x00010000 || tag == 0x4F54544F || tag == 0x74727565)) {
-            return null;                          // 不是 sfnt 字体
+            return null;                          // not an sfnt font
         }
         if (base < 0 || base + 12 > len) return null;
         r.seek(base);
@@ -50,7 +50,7 @@ final class FontMeta {
             int t = r.readInt();
             r.skipBytes(4);
             long off = u32(r);
-            u32(r);                               // length（不用）
+            u32(r);                               // length (unused)
             if (t == 0x6E616D65) { nameOff = off; break; }   // 'name'
         }
         if (nameOff < 0 || nameOff + 6 > len) return null;
@@ -89,8 +89,8 @@ final class FontMeta {
                 else if (famAny == null) famAny = v;
             }
         }
-        // 和 Windows 里看到的一致：中文完整名（含“輕便版”这类样式）优先，其次中文家族名，
-        // 再英文家族名；都没有才用英文完整名。
+        // matches what Windows shows: Chinese full name (including styles like "輕便版") first, then Chinese family name,
+        // then English family name; English full name only if none of those exist.
         return fullZh != null ? fullZh
              : famZh != null ? famZh
              : famEn != null ? famEn

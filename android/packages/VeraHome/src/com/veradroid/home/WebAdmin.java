@@ -51,8 +51,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * the existing fixed FIFO commands.
  */
 final class WebAdmin {
-    // 走 /sdcard（FUSE），不要直接读 /data/media/0：别的应用创建的目录（例如 KOReader 的
-    // /sdcard/koreader）底层可能是 0700/属于该应用 UID，系统应用直接 list 会得到空列表。
+    // Go through /sdcard (FUSE), not /data/media/0 directly: folders created by other apps (e.g. KOReader's
+    // /sdcard/koreader) may be 0700 / owned by that app's UID underneath, and a system app listing them gets nothing.
     static final String SD = "/sdcard";
     private final Transfer t;
     private final Context ctx;
@@ -86,7 +86,7 @@ final class WebAdmin {
             if (p.equals("/api/du")) { Transfer.json(out, 200, kvJson(HostReq.run(ctx, "du", null, null, 180000))); return true; }
             return false;
         }
-        // 只读自己的接口的请求体：上传（/api/upload）等老接口的请求体要原样留给 Transfer
+        // Only read the body for our own endpoints: the body of older endpoints such as upload (/api/upload) must be left untouched for Transfer
         if (!(p.startsWith("/api/fs/") || p.startsWith("/api/app/") || p.startsWith("/api/ssh/") || p.startsWith("/api/adb/") || p.startsWith("/api/sys/") || p.startsWith("/api/bt/") || p.equals("/api/fonts/delete") || p.equals("/api/theme/icon/clear"))) return false;
         JSONObject b;
         try { b = new JSONObject(new String(t.body(r, in, 16384), "UTF-8")); }
@@ -99,14 +99,14 @@ final class WebAdmin {
         if (p.equals("/api/app/clearcache")) { Transfer.json(out, 200, clearCache(b.optString("pkg"))); return true; }
         if (p.equals("/api/theme/icon/clear")) {
             PackageInfo pi = installed(b.optString("pkg"));
-            if (pi == null) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", "没有这个应用")); return true; }
+            if (pi == null) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", L.s("No such app", "没有这个应用"))); return true; }
             Theme.clearIcon(pi.packageName);
             Transfer.json(out, 200, Transfer.obj("ok", true));
             return true;
         }
         if (p.equals("/api/app/display")) { Transfer.json(out, 200, appDisplay(b.optString("pkg"))); return true; }
         if (p.equals("/api/ssh/start")) {
-            toast("管理网页正在打开 SSH（端口 2222）");
+            toast(L.s("The web admin page is turning on SSH (port 2222)", "管理网页正在打开 SSH（端口 2222）"));
             Transfer.json(out, 200, ssh(HostReq.run(ctx, "sshstart", null, null, 150000)));
             return true;
         }
@@ -114,15 +114,15 @@ final class WebAdmin {
         if (p.equals("/api/ssh/key")) { Transfer.json(out, 200, sshKey(b.optString("key"), b.optString("pin"))); return true; }
         if (p.equals("/api/ssh/keydel")) {
             int n = b.optInt("n", 0);
-            if (n < 1 || n > 100) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", "编号不对")); return true; }
+            if (n < 1 || n > 100) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", L.s("Invalid number", "编号不对"))); return true; }
             Transfer.json(out, 200, ssh(HostReq.run(ctx, "sshkeydel", String.valueOf(n), null, 30000)));
             return true;
         }
         if (p.equals("/api/adb/start")) {
-            // 开无线调试 = 让有公钥的电脑拿到 Android 的 shell（userdebug 镜像上 adb root 还能拿到 root）：和加公钥一样再输一次 PIN
+            // Wireless debugging = a computer with a known key gets an Android shell (and root via adb root on userdebug images): ask for the PIN again, like adding a key
             int v = t.checkPin(b.optString("pin"));
-            if (v != 0) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", v == 2 ? "输错次数太多，请 1 分钟后再试" : "PIN 不对")); return true; }
-            toast("管理网页打开了无线调试（adb，端口 5555）");
+            if (v != 0) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", v == 2 ? L.s("Too many wrong tries, try again in 1 minute", "输错次数太多，请 1 分钟后再试") : L.s("Wrong PIN", "PIN 不对"))); return true; }
+            toast(L.s("The web admin page turned on wireless debugging (adb, port 5555)", "管理网页打开了无线调试（adb，端口 5555）"));
             Transfer.json(out, 200, adb(HostReq.run(ctx, "adbstart", String.valueOf(AdbWifi.minutes(b.optInt("min", 30))), null, 30000)));
             return true;
         }
@@ -130,14 +130,15 @@ final class WebAdmin {
         if (p.equals("/api/adb/key")) { Transfer.json(out, 200, adbKey(b.optString("key"), b.optString("pin"))); return true; }
         if (p.equals("/api/adb/keydel")) {
             int n = b.optInt("n", 0);
-            if (n < 1 || n > 100) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", "编号不对")); return true; }
+            if (n < 1 || n > 100) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", L.s("Invalid number", "编号不对"))); return true; }
             Transfer.json(out, 200, adb(HostReq.run(ctx, "adbkeydel", String.valueOf(n), null, 30000)));
             return true;
         }
         if (p.equals("/api/sys/display")) { Transfer.json(out, 200, setDisplay(b.optString("key"), b.optString("value"))); return true; }
         if (p.equals("/api/sys/light")) { Transfer.json(out, 200, setLight(b.optString("what"), b.optInt("value", -1))); return true; }
-        // 存储空间（宿主 boot/lib/storage.sh，docs/host-settings.md “存储空间”）。在线扩大要等它做完（FAT 上要写满新增的空间）；
-        // 离线调整（缩小 / 不能在线扩）宿主先答复 mode=offline，随后 Android 被关掉、调整完自动重新启动。
+        // Storage size (host boot/lib/storage.sh, docs/host-settings.md "Storage"). An online grow is waited for (on FAT the new
+        // space has to be written out); for an offline resize (shrink / no online grow) the host first answers mode=offline,
+        // then Android is shut down and restarts by itself when the resize is done.
         if (p.equals("/api/sys/storage/resize")) {
             int mb = b.optInt("mb", -1);
             if (mb < 256 || mb > 65536) { Transfer.json(out, 200, Transfer.obj("ok", false, "error", "nan")); return true; }
@@ -164,18 +165,19 @@ final class WebAdmin {
 
     // ================================================================== bluetooth
 
-    // 和 BluetoothActivity 一样经命令 FIFO 发 "bt …" 给宿主（host/*/boot/lib/bt.sh），读 ctl/bt.list、ctl/bt.result、ctl/status。
-    // 这些命令没有 root 级后果（只是 Kobo 的蓝牙配对 / 按键映射），所以不走 HostReq；
-    // 宿主自己也会校验参数。这里再严格校验一次：操作白名单、MAC 必须是大写的 AA:BB:CC:DD:EE:FF。
+    // Like BluetoothActivity: sends "bt …" to the host over the command FIFO (host/*/boot/lib/bt.sh) and reads ctl/bt.list,
+    // ctl/bt.result, ctl/status. These commands have no root-level consequences (only Kobo Bluetooth pairing / key mapping),
+    // so they do not go through HostReq; the host validates the arguments too. Checked strictly here as well: whitelisted
+    // operations, and the MAC must be upper-case AA:BB:CC:DD:EE:FF.
     private static final java.util.regex.Pattern BT_MAC = java.util.regex.Pattern.compile("^([0-9A-F]{2}:){5}[0-9A-F]{2}$");
 
-    /** 宿主状态 + 设备列表 + 最近一次操作结果。refresh=1 时先让宿主重写 status 和列表（页面刚打开时用，轮询时不用）。 */
+    /** Host state + device list + result of the last operation. refresh=1 first has the host rewrite status and the list (used when the page opens, not when polling). */
     private JSONObject btState(boolean refresh) throws Exception {
         if (refresh) { HostLink.cmd("status"); HostLink.cmd("bt list"); try { Thread.sleep(700); } catch (InterruptedException ignored) { } }
         Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         JSONObject o = Transfer.obj("ok", true);
         String sup = st.get("btsupported");
-        o.put("supported", sup == null ? "old" : "1".equals(sup) ? "yes" : "no");   // old = 宿主太旧没有这个键
+        o.put("supported", sup == null ? "old" : "1".equals(sup) ? "yes" : "no");   // old = host too old to have this key
         o.put("on", "1".equals(st.get("bton")));
         o.put("bridgeRunning", "1".equals(st.get("bt")));
         o.put("bridge", st.get("btbridge") == null ? "" : st.get("btbridge"));
@@ -186,7 +188,7 @@ final class WebAdmin {
         if (dev != null && dev.length() > 0) for (String d : dev.split(",")) {
             int c = d.indexOf(':');
             String n = c >= 0 ? d.substring(c + 1) : d;
-            used.put(n.equals("kindle-input-pt") ? "Kobo 翻页器" : n);
+            used.put(n.equals("kindle-input-pt") ? L.s("Kobo page turner", "Kobo 翻页器") : n);
         }
         o.put("devUsed", used);
         org.json.JSONArray devs = new org.json.JSONArray();
@@ -209,8 +211,8 @@ final class WebAdmin {
     private JSONObject btCmd(String op, String mac) throws Exception {
         boolean needMac = op.equals("bond") || op.equals("connect") || op.equals("disconnect") || op.equals("unbond");
         if (!(needMac || op.equals("scan") || op.equals("list") || op.equals("enable") || op.equals("disable")))
-            return Transfer.obj("ok", false, "msg", "不支持的操作");
-        if (needMac && !BT_MAC.matcher(mac).matches()) return Transfer.obj("ok", false, "msg", "设备地址不对");
+            return Transfer.obj("ok", false, "msg", L.s("Unsupported operation", "不支持的操作"));
+        if (needMac && !BT_MAC.matcher(mac).matches()) return Transfer.obj("ok", false, "msg", L.s("Invalid device address", "设备地址不对"));
         long since = System.currentTimeMillis();
         HostLink.cmd("bt " + op + (needMac ? " " + mac : ""));
         return Transfer.obj("ok", true, "since", since);
@@ -220,7 +222,7 @@ final class WebAdmin {
         boolean good = key.equals("map") ? (value.equals("volume") || value.equals("page") || value.equals("dpad") || value.equals("raw"))
             : key.equals("swap") ? (value.equals("0") || value.equals("1"))
             : key.equals("bridge") && (value.equals("auto") || value.equals("0") || value.equals("1"));
-        if (!good) return Transfer.obj("ok", false, "msg", "设置不对");
+        if (!good) return Transfer.obj("ok", false, "msg", L.s("Invalid setting", "设置不对"));
         HostLink.cmd("bt " + key + " " + value);
         return Transfer.obj("ok", true);
     }
@@ -236,7 +238,7 @@ final class WebAdmin {
         if (c0 != null && c1 != null && c1[0] > c0[0]) o.put("cpu", Math.round((1000.0 * (c1[1] - c0[1])) / (c1[0] - c0[0])) / 10.0);
         boolean fresh = host != null;
         if (host == null && lastHost != null) { host = lastHost; o.put("hostAge", (System.currentTimeMillis() - lastHostAt) / 1000); }
-        if (!fresh) o.put("hostBusy", true);   // 网页过几秒自己再要一次
+        if (!fresh) o.put("hostBusy", true);   // the page asks again a few seconds later
         Map<String, String> h = HostReq.kv(host);
         o.put("host", host != null);
         JSONObject hj = new JSONObject();
@@ -263,8 +265,9 @@ final class WebAdmin {
         return o;
     }
 
-    // 刚开机时 CPU 被占满，宿主的 sysinfo 要二十多秒：以前概览页整整等 20 秒，最后只显示“宿主没有回应”。
-    // 现在问宿主放到后台线程里（最多等 90 秒，同一时间只问一次），页面最多等 6 秒；没等到就先用上一次的结果，网页随后自动重试。
+    // Right after boot the CPU is saturated and the host's sysinfo takes over 20 s: the overview used to wait the full 20 s
+    // and then only show "host not responding". Now the host is asked in a background thread (up to 90 s, one request at a
+    // time) and the page waits at most 6 s; if nothing came yet the previous result is used and the page retries by itself.
     private static volatile byte[] lastHost;
     private static volatile long lastHostAt;
     private static Thread hostFetch;
@@ -289,7 +292,7 @@ final class WebAdmin {
         return !th.isAlive() && lastHostAt >= t0 ? lastHost : null;
     }
 
-    /** 进程 / 设置 / 更新页也要宿主信息：同样最多等 6 秒，等不到用上一次的。 */
+    /** The processes / settings / update pages need host info too: same 6 s limit, falling back to the previous result. */
     private byte[] sysinfoOrLast() { byte[] b = sysinfo(); return b != null ? b : lastHost; }
 
     private static JSONObject statfs(String p) {
@@ -352,7 +355,7 @@ final class WebAdmin {
     }
 
     private static JSONObject kvJson(byte[] raw) throws Exception {
-        if (raw == null) return Transfer.obj("ok", false, "msg", "宿主没有回应（VeraDroid 宿主程序是不是旧版本？）");
+        if (raw == null) return Transfer.obj("ok", false, "msg", L.s("The host is not responding (is the VeraDroid host program an old version?)", "宿主没有回应（VeraDroid 宿主程序是不是旧版本？）"));
         JSONObject o = new JSONObject();
         for (Map.Entry<String, String> e : HostReq.kv(raw).entrySet()) o.put(e.getKey(), e.getValue());
         if (!o.has("ok")) o.put("ok", !o.has("error"));
@@ -415,7 +418,7 @@ final class WebAdmin {
 
     private static boolean hasScriptChild(File dir) {
         String[] names = dir.list();
-        if (names == null) return true;   // 读不了的文件夹不知道里面有什么：按“有脚本”处理（只读），不能放行
+        if (names == null) return true;   // can't tell what an unreadable folder holds: treat it as "has scripts" (read-only), never let it through
         for (String n : names) if (Transfer.isScript(n) && !n.startsWith(".")) return true;
         return false;
     }
@@ -429,11 +432,12 @@ final class WebAdmin {
     static String readOnlyWhy(String which, File dir) {
         String rel = relOf(which, dir);
         if (!"kindle".equals(which)) {
-            if (rel.equals("KindleFonts") || rel.startsWith("KindleFonts/")) return "Kobo 自带字体，只读";
-            if (rel.equals("KindleLibrary") || rel.startsWith("KindleLibrary/")) return "Kobo 书库请在“Kobo 书库”里管理";
+            if (rel.equals("KindleFonts") || rel.startsWith("KindleFonts/")) return L.s("Kobo built-in fonts, read-only", "Kobo 自带字体，只读");
+            if (rel.equals("KindleLibrary") || rel.startsWith("KindleLibrary/")) return L.s("Manage the Kobo library under \"Kobo library\"", "Kobo 书库请在“Kobo 书库”里管理");
             return null;
         }
-        if (rel.length() > 0 && hasScriptChild(dir)) return dir.list() == null ? "这个文件夹 Android 这边读不了，网页里只读" : "这个文件夹里有 Kobo 脚本，网页里只读";
+        if (rel.length() > 0 && hasScriptChild(dir)) return dir.list() == null ? L.s("Android cannot read this folder; read-only on the web page", "这个文件夹 Android 这边读不了，网页里只读")
+            : L.s("This folder contains Kobo scripts; read-only on the web page", "这个文件夹里有 Kobo 脚本，网页里只读");
         return null;
     }
 
@@ -453,9 +457,9 @@ final class WebAdmin {
 
     private JSONObject fsList(String which, String path) throws Exception {
         File d = resolve(which, path);
-        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", "文件夹不存在");
+        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", L.s("Folder does not exist", "文件夹不存在"));
         File[] fs = d.listFiles();
-        if (fs == null) return Transfer.obj("ok", false, "msg", "Android 这边读不了这个文件夹（权限）");
+        if (fs == null) return Transfer.obj("ok", false, "msg", L.s("Android cannot read this folder (permissions)", "Android 这边读不了这个文件夹（权限）"));
         Arrays.sort(fs, new Comparator<File>() {
             @Override public int compare(File x, File y) {
                 boolean dx = x.isDirectory(), dy = y.isDirectory();
@@ -480,10 +484,10 @@ final class WebAdmin {
         return o;
     }
 
-    /** Folder sizes on demand ("查占用"): every child of the folder, without following links. Bounded in time. */
+    /** Folder sizes on demand ("Folder sizes"): every child of the folder, without following links. Bounded in time. */
     private JSONObject fsDu(String which, String path) throws Exception {
         File d = resolve(which, path);
-        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", "文件夹不存在");
+        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", L.s("Folder does not exist", "文件夹不存在"));
         long[] budget = { System.currentTimeMillis() + 40000, 400000 };
         JSONObject sizes = new JSONObject();
         long total = 0;
@@ -511,11 +515,11 @@ final class WebAdmin {
 
     private void fsGet(String which, String path, OutputStream out) throws Exception {
         File f = resolve(which, path);
-        if (f == null || !f.isFile()) { Transfer.send(out, 404, "text/plain; charset=utf-8", "没有这个文件".getBytes("UTF-8"), null); return; }
+        if (f == null || !f.isFile()) { Transfer.send(out, 404, "text/plain; charset=utf-8", L.s("No such file", "没有这个文件").getBytes("UTF-8"), null); return; }
         long len = f.length();
         String n = f.getName();
         String ascii = n.replaceAll("[^A-Za-z0-9._ ()-]", "_");
-        // 一律当附件下载、不让浏览器猜类型：上传的 .html / .svg 不能在这个网页的源里运行
+        // Always a download attachment, no type sniffing: an uploaded .html / .svg must not run in this page's origin
         String head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + len
             + "\r\nContent-Disposition: attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + URLEncoder.encode(n, "UTF-8").replace("+", "%20")
             + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: sandbox\r\nConnection: close\r\n\r\n";
@@ -529,32 +533,32 @@ final class WebAdmin {
 
     private JSONObject fsMkdir(String which, String path, String name) throws Exception {
         File d = resolve(which, path);
-        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", "文件夹不存在");
+        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", L.s("Folder does not exist", "文件夹不存在"));
         String ro = readOnlyWhy(which, d);
         if (ro != null) return Transfer.obj("ok", false, "msg", ro);
         String n = checkName(name);
-        if (n == null) return Transfer.obj("ok", false, "msg", "名字不能用（不能以点开头、不能含 / \\ : * ? \" < > |，也不能是脚本）");
+        if (n == null) return Transfer.obj("ok", false, "msg", L.s("Name not allowed (cannot start with a dot, contain / \\ : * ? \" < > |, or be a script)", "名字不能用（不能以点开头、不能含 / \\ : * ? \" < > |，也不能是脚本）"));
         File f = new File(d, n);
-        if (f.exists()) return Transfer.obj("ok", false, "msg", "已经有同名的文件或文件夹");
-        if (!f.mkdir()) return Transfer.obj("ok", false, "msg", "建不了文件夹");
+        if (f.exists()) return Transfer.obj("ok", false, "msg", L.s("A file or folder with that name already exists", "已经有同名的文件或文件夹"));
+        if (!f.mkdir()) return Transfer.obj("ok", false, "msg", L.s("Could not create the folder", "建不了文件夹"));
         f.setReadable(true, false); f.setWritable(true, false); f.setExecutable(true, false);
         return Transfer.obj("ok", true);
     }
 
     private JSONObject fsRename(String which, String path, String name, String to) throws Exception {
         File d = resolve(which, path);
-        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", "文件夹不存在");
+        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", L.s("Folder does not exist", "文件夹不存在"));
         String ro = readOnlyWhy(which, d);
         if (ro != null) return Transfer.obj("ok", false, "msg", ro);
-        if (name == null || name.indexOf('/') >= 0 || name.startsWith(".") || isProtected(name)) return Transfer.obj("ok", false, "msg", "这个文件不能改名");
+        if (name == null || name.indexOf('/') >= 0 || name.startsWith(".") || isProtected(name)) return Transfer.obj("ok", false, "msg", L.s("This file cannot be renamed", "这个文件不能改名"));
         File f = resolve(which, (path == null ? "" : path) + "/" + name);
-        if (f == null || !f.exists() || isLink(f)) return Transfer.obj("ok", false, "msg", "文件不存在");
-        if (f.isDirectory() && (readOnlyWhy(which, f) != null || containsLocked(f, 0, new int[] { 50000 }))) return Transfer.obj("ok", false, "msg", "这个文件夹里有 Kobo 脚本，不能改名");
-        if (!"kindle".equals(which) && d.equals(rootDir(which)) && (name.equals("KindleLibrary") || name.equals("KindleFonts") || name.equals("Fonts"))) return Transfer.obj("ok", false, "msg", "这个文件夹不能改名");
+        if (f == null || !f.exists() || isLink(f)) return Transfer.obj("ok", false, "msg", L.s("File does not exist", "文件不存在"));
+        if (f.isDirectory() && (readOnlyWhy(which, f) != null || containsLocked(f, 0, new int[] { 50000 }))) return Transfer.obj("ok", false, "msg", L.s("This folder contains Kobo scripts and cannot be renamed", "这个文件夹里有 Kobo 脚本，不能改名"));
+        if (!"kindle".equals(which) && d.equals(rootDir(which)) && (name.equals("KindleLibrary") || name.equals("KindleFonts") || name.equals("Fonts"))) return Transfer.obj("ok", false, "msg", L.s("This folder cannot be renamed", "这个文件夹不能改名"));
         String n = checkName(to);
-        if (n == null) return Transfer.obj("ok", false, "msg", "新名字不能用（不能以点开头、不能含 / \\ : * ? \" < > |，也不能是脚本）");
+        if (n == null) return Transfer.obj("ok", false, "msg", L.s("New name not allowed (cannot start with a dot, contain / \\ : * ? \" < > |, or be a script)", "新名字不能用（不能以点开头、不能含 / \\ : * ? \" < > |，也不能是脚本）"));
         File g = new File(d, n);
-        if (g.exists() && !g.getName().equalsIgnoreCase(f.getName())) return Transfer.obj("ok", false, "msg", "已经有同名的文件或文件夹");
+        if (g.exists() && !g.getName().equalsIgnoreCase(f.getName())) return Transfer.obj("ok", false, "msg", L.s("A file or folder with that name already exists", "已经有同名的文件或文件夹"));
         return Transfer.obj("ok", f.renameTo(g), "msg", "");
     }
 
@@ -562,7 +566,7 @@ final class WebAdmin {
     private boolean containsLocked(File d, int depth, int[] budget) {
         if (depth > 64 || --budget[0] <= 0) return true;
         File[] fs = d.listFiles();
-        if (fs == null) return true;   // 读不了：当作受保护
+        if (fs == null) return true;   // unreadable: treat as protected
         for (File f : fs) {
             if (isLink(f)) continue;
             if (isProtected(f.getName())) return true;
@@ -573,24 +577,24 @@ final class WebAdmin {
 
     private JSONObject fsDelete(String which, String path, JSONArray names) throws Exception {
         File d = resolve(which, path);
-        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", "文件夹不存在");
+        if (d == null || !d.isDirectory()) return Transfer.obj("ok", false, "msg", L.s("Folder does not exist", "文件夹不存在"));
         String ro = readOnlyWhy(which, d);
         if (ro != null) return Transfer.obj("ok", false, "msg", ro);
-        if (names == null || names.length() == 0 || names.length() > 500) return Transfer.obj("ok", false, "msg", "没有选文件");
+        if (names == null || names.length() == 0 || names.length() > 500) return Transfer.obj("ok", false, "msg", L.s("No files selected", "没有选文件"));
         int done = 0;
         JSONArray failed = new JSONArray();
         for (int i = 0; i < names.length(); i++) {
             String n = names.optString(i);
-            if (n.length() == 0 || n.indexOf('/') >= 0 || n.startsWith(".") || isProtected(n)) { failed.put(n + "（受保护）"); continue; }
-            if (!"kindle".equals(which) && d.equals(rootDir(which)) && (n.equals("KindleLibrary") || n.equals("KindleFonts") || n.equals("Fonts"))) { failed.put(n + "（受保护）"); continue; }
+            if (n.length() == 0 || n.indexOf('/') >= 0 || n.startsWith(".") || isProtected(n)) { failed.put(n + L.s(" (protected)", "（受保护）")); continue; }
+            if (!"kindle".equals(which) && d.equals(rootDir(which)) && (n.equals("KindleLibrary") || n.equals("KindleFonts") || n.equals("Fonts"))) { failed.put(n + L.s(" (protected)", "（受保护）")); continue; }
             File f = new File(d, n);
-            if (isLink(f)) { if (f.delete()) done++; else failed.put(n); continue; }   // 只删链接本身
+            if (isLink(f)) { if (f.delete()) done++; else failed.put(n); continue; }   // delete only the link itself
             File rf = resolve(which, (path == null ? "" : path) + "/" + n);
             if (rf == null || !rf.exists()) { failed.put(n); continue; }
-            if (rf.isDirectory() && containsLocked(rf, 0, new int[] { 200000 })) { failed.put(n + "（里面有脚本或受保护的文件）"); continue; }
+            if (rf.isDirectory() && containsLocked(rf, 0, new int[] { 200000 })) { failed.put(n + L.s(" (contains scripts or protected files)", "（里面有脚本或受保护的文件）")); continue; }
             if (deleteTree(rf, 0)) done++; else failed.put(n);
         }
-        return Transfer.obj("ok", failed.length() == 0, "deleted", done, "failed", failed, "msg", failed.length() == 0 ? "" : "有些没有删掉");
+        return Transfer.obj("ok", failed.length() == 0, "deleted", done, "failed", failed, "msg", failed.length() == 0 ? "" : L.s("Some items were not deleted", "有些没有删掉"));
     }
 
     private static boolean deleteTree(File f, int depth) {
@@ -605,7 +609,7 @@ final class WebAdmin {
     /** Upload target folder for /api/upload?to=dir&root=..&path=..; null + message if not allowed. */
     static File uploadDir(String which, String path, String[] why) {
         File d = resolve(which, path);
-        if (d == null || !d.isDirectory()) { why[0] = "文件夹不存在"; return null; }
+        if (d == null || !d.isDirectory()) { why[0] = L.s("Folder does not exist", "文件夹不存在"); return null; }
         String ro = readOnlyWhy(which, d);
         if (ro != null) { why[0] = ro; return null; }
         return d;
@@ -674,18 +678,18 @@ final class WebAdmin {
 
     private JSONObject forceStop(String pkg) {
         PackageInfo pi = installed(pkg);
-        if (pi == null) return Transfer.obj("ok", false, "msg", "没有这个应用");
+        if (pi == null) return Transfer.obj("ok", false, "msg", L.s("No such app", "没有这个应用"));
         if (pkg.equals(ctx.getPackageName()) || pkg.equals("android") || (pi.applicationInfo.flags & ApplicationInfo.FLAG_PERSISTENT) != 0)
-            return Transfer.obj("ok", false, "msg", "系统常驻程序不能停止");
+            return Transfer.obj("ok", false, "msg", L.s("Persistent system apps cannot be stopped", "系统常驻程序不能停止"));
         try {
             ActivityManager.class.getMethod("forceStopPackage", String.class)
                 .invoke((ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE), pkg);
             return Transfer.obj("ok", true);
-        } catch (Throwable e) { return Transfer.obj("ok", false, "msg", "停止失败：" + e.getMessage()); }
+        } catch (Throwable e) { return Transfer.obj("ok", false, "msg", L.s("Stop failed: ", "停止失败：") + e.getMessage()); }
     }
 
     private JSONObject clearCache(String pkg) {
-        if (installed(pkg) == null) return Transfer.obj("ok", false, "msg", "没有这个应用");
+        if (installed(pkg) == null) return Transfer.obj("ok", false, "msg", L.s("No such app", "没有这个应用"));
         final CountDownLatch l = new CountDownLatch(1);
         final AtomicBoolean ok = new AtomicBoolean(false);
         try {
@@ -694,13 +698,13 @@ final class WebAdmin {
                     @Override public void onRemoveCompleted(String p, boolean succeeded) { ok.set(succeeded); l.countDown(); }
                 });
             l.await(15, TimeUnit.SECONDS);
-        } catch (Throwable e) { return Transfer.obj("ok", false, "msg", "清除失败：" + e.getMessage()); }
-        return Transfer.obj("ok", ok.get(), "msg", ok.get() ? "" : "清除失败");
+        } catch (Throwable e) { return Transfer.obj("ok", false, "msg", L.s("Clearing failed: ", "清除失败：") + e.getMessage()); }
+        return Transfer.obj("ok", ok.get(), "msg", ok.get() ? "" : L.s("Clearing failed", "清除失败"));
     }
 
     private JSONObject appDisplay(String pkg) {
         PackageInfo pi = installed(pkg);
-        if (pi == null) return Transfer.obj("ok", false, "msg", "没有这个应用");
+        if (pi == null) return Transfer.obj("ok", false, "msg", L.s("No such app", "没有这个应用"));
         final Intent i = new Intent(ctx, AppDisplayActivity.class).putExtra("pkg", pkg)
             .putExtra("label", String.valueOf(pi.applicationInfo.loadLabel(ctx.getPackageManager()))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         main.post(new Runnable() { @Override public void run() { try { ctx.startActivity(i); } catch (Throwable ignored) { } } });
@@ -844,7 +848,7 @@ final class WebAdmin {
     // ================================================================== SSH
 
     private static JSONObject ssh(byte[] raw) throws Exception {
-        if (raw == null) return Transfer.obj("ok", false, "msg", "宿主没有回应（VeraDroid 宿主程序是不是旧版本？）");
+        if (raw == null) return Transfer.obj("ok", false, "msg", L.s("The host is not responding (is the VeraDroid host program an old version?)", "宿主没有回应（VeraDroid 宿主程序是不是旧版本？）"));
         JSONObject o = Transfer.obj("ok", true);
         JSONArray keys = new JSONArray();
         StringBuilder outLines = new StringBuilder();
@@ -865,28 +869,29 @@ final class WebAdmin {
     }
 
     private static String sshError(String e) {
-        if (e.equals("noscript")) return "Kobo 上还没有 SSH 诊断包：把 VeraDroid-SSH 文件夹拷进 Kobo 的 documents（见说明）";
-        if (e.equals("badkey")) return "公钥格式不对";
-        if (e.equals("toomany")) return "公钥太多了（最多 20 把）";
-        if (e.equals("symlink")) return "公钥文件是一个链接，拒绝写入";
-        return "失败：" + e;
+        if (e.equals("noscript")) return L.s("The SSH diagnostics package is not on the Kobo yet: copy the VeraDroid-SSH folder into the Kobo's documents (see the instructions)", "Kobo 上还没有 SSH 诊断包：把 VeraDroid-SSH 文件夹拷进 Kobo 的 documents（见说明）");
+        if (e.equals("badkey")) return L.s("Invalid public key format", "公钥格式不对");
+        if (e.equals("toomany")) return L.s("Too many public keys (20 at most)", "公钥太多了（最多 20 把）");
+        if (e.equals("symlink")) return L.s("The public key file is a link; refusing to write it", "公钥文件是一个链接，拒绝写入");
+        return L.s("Failed: ", "失败：") + e;
     }
 
     private static final String[] KEY_TYPES = { "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521" };
 
     /** Exactly one OpenSSH public key line; returns the normalised line or null. */
     static String checkPublicKey(String s, String[] why) {
-        why[0] = "公钥格式不对：要的是电脑上 .pub 文件里那一整行（ssh-ed25519 / ssh-rsa / ecdsa-sha2-… 开头）";
+        why[0] = L.s("Invalid public key: paste the whole line from the .pub file on your computer (starting with ssh-ed25519 / ssh-rsa / ecdsa-sha2-…)",
+            "公钥格式不对：要的是电脑上 .pub 文件里那一整行（ssh-ed25519 / ssh-rsa / ecdsa-sha2-… 开头）");
         if (s == null) return null;
-        if (s.contains("PRIVATE KEY")) { why[0] = "这是私钥！私钥绝不要拷给别人或传到任何设备上，请改用 .pub 文件里的公钥"; return null; }
+        if (s.contains("PRIVATE KEY")) { why[0] = L.s("This is a private key! Never give a private key to anyone or copy it to any device; use the public key from the .pub file", "这是私钥！私钥绝不要拷给别人或传到任何设备上，请改用 .pub 文件里的公钥"); return null; }
         s = s.replace("﻿", "").trim();
-        if (s.length() > 8192 || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0) { why[0] = "一次只能添加一把公钥（一行）"; return null; }
+        if (s.length() > 8192 || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0) { why[0] = L.s("Add one public key (one line) at a time", "一次只能添加一把公钥（一行）"); return null; }
         String[] f = s.split("[ \t]+");
         if (f.length < 2) return null;
         String type = f[0], b64 = f[1];
         boolean known = false;
         for (String k : KEY_TYPES) if (k.equals(type)) known = true;
-        if (!known) { why[0] = "不支持的公钥类型（可以用 ssh-ed25519、ssh-rsa、ecdsa-sha2-nistp256/384/521；不接受带 command= 之类选项的行）"; return null; }
+        if (!known) { why[0] = L.s("Unsupported key type (use ssh-ed25519, ssh-rsa, ecdsa-sha2-nistp256/384/521; lines with options such as command= are not accepted)", "不支持的公钥类型（可以用 ssh-ed25519、ssh-rsa、ecdsa-sha2-nistp256/384/521；不接受带 command= 之类选项的行）"); return null; }
         if (!b64.matches("AAAA[A-Za-z0-9+/]+={0,3}") || b64.length() < 60) return null;
         byte[] blob;
         try { blob = android.util.Base64.decode(b64, android.util.Base64.NO_WRAP); } catch (Exception e) { return null; }
@@ -897,7 +902,7 @@ final class WebAdmin {
         try { inner = new String(blob, 4, n, "US-ASCII"); } catch (Exception e) { return null; }
         if (!inner.equals(type)) return null;
         if (type.equals("ssh-ed25519") && blob.length != 51) return null;
-        if (type.equals("ssh-rsa") && blob.length < 270) { why[0] = "RSA 公钥太短（至少 2048 位）"; return null; }
+        if (type.equals("ssh-rsa") && blob.length < 270) { why[0] = L.s("RSA key too short (2048 bits at least)", "RSA 公钥太短（至少 2048 位）"); return null; }
         StringBuilder c = new StringBuilder();
         for (int i = 2; i < f.length; i++) {
             String w = f[i].replaceAll("[^A-Za-z0-9@._+:=-]", "");
@@ -910,22 +915,22 @@ final class WebAdmin {
     }
 
     private JSONObject sshKey(String key, String pin) throws Exception {
-        // 加公钥 = 让这把钥匙的主人以后能 root 登录 Kobo：再输一次 PIN（和登录共用错误计数 / 锁定）
+        // Adding a key = its owner can log in to the Kobo as root from now on: ask for the PIN again (shares the login's failure count / lockout)
         int v = t.checkPin(pin);
-        if (v == 2) return Transfer.obj("ok", false, "msg", "输错次数太多，请 1 分钟后再试");
-        if (v != 0) return Transfer.obj("ok", false, "msg", "PIN 不对");
+        if (v == 2) return Transfer.obj("ok", false, "msg", L.s("Too many wrong tries, try again in 1 minute", "输错次数太多，请 1 分钟后再试"));
+        if (v != 0) return Transfer.obj("ok", false, "msg", L.s("Wrong PIN", "PIN 不对"));
         String[] why = new String[1];
         String line = checkPublicKey(key, why);
         if (line == null) return Transfer.obj("ok", false, "msg", why[0]);
         JSONObject o = ssh(HostReq.run(ctx, "sshkeyadd", null, line, 15000));
-        if (o.optBoolean("ok")) toast("管理网页添加了一把 SSH 公钥");
+        if (o.optBoolean("ok")) toast(L.s("The web admin page added an SSH public key", "管理网页添加了一把 SSH 公钥"));
         return o;
     }
 
-    // ================================================================== 无线调试（adb）
+    // ================================================================== wireless debugging (adb)
 
     static JSONObject adb(byte[] raw) throws Exception {
-        if (raw == null) return Transfer.obj("ok", false, "msg", "宿主没有回应（VeraDroid 宿主程序是不是旧版本？）");
+        if (raw == null) return Transfer.obj("ok", false, "msg", L.s("The host is not responding (is the VeraDroid host program an old version?)", "宿主没有回应（VeraDroid 宿主程序是不是旧版本？）"));
         JSONObject o = Transfer.obj("ok", true);
         JSONArray keys = new JSONArray();
         for (String line : new String(raw, "UTF-8").split("\n")) {
@@ -944,13 +949,13 @@ final class WebAdmin {
 
     private JSONObject adbKey(String key, String pin) throws Exception {
         int v = t.checkPin(pin);
-        if (v == 2) return Transfer.obj("ok", false, "msg", "输错次数太多，请 1 分钟后再试");
-        if (v != 0) return Transfer.obj("ok", false, "msg", "PIN 不对");
+        if (v == 2) return Transfer.obj("ok", false, "msg", L.s("Too many wrong tries, try again in 1 minute", "输错次数太多，请 1 分钟后再试"));
+        if (v != 0) return Transfer.obj("ok", false, "msg", L.s("Wrong PIN", "PIN 不对"));
         String[] why = new String[1];
         String line = AdbWifi.checkKey(key, why);
         if (line == null) return Transfer.obj("ok", false, "msg", why[0]);
         JSONObject o = adb(HostReq.run(ctx, "adbkeyadd", null, line, 15000));
-        if (o.optBoolean("ok")) toast("管理网页添加了一把 adb 公钥");
+        if (o.optBoolean("ok")) toast(L.s("The web admin page added an adb public key", "管理网页添加了一把 adb 公钥"));
         return o;
     }
 
@@ -961,7 +966,7 @@ final class WebAdmin {
         try { lines = Math.max(1, Math.min(2000, Integer.parseInt(n))); } catch (Exception ignored) { }
         if (which == null || !(which.equals("main") || which.equals("update") || which.equals("ssh") || which.equals("fsck"))) which = "main";
         byte[] raw = HostReq.run(ctx, "logtail", lines + " " + which, null, 30000);
-        if (raw == null) return Transfer.obj("ok", false, "msg", "宿主没有回应");
+        if (raw == null) return Transfer.obj("ok", false, "msg", L.s("The host is not responding", "宿主没有回应"));
         return Transfer.obj("ok", true, "text", new String(raw, "UTF-8"));
     }
 
@@ -991,7 +996,7 @@ final class WebAdmin {
                 png = bo.toByteArray();
             }
         }
-        if (png == null) { Transfer.send(out, 500, "text/plain; charset=utf-8", "截屏失败".getBytes("UTF-8"), null); return; }
+        if (png == null) { Transfer.send(out, 500, "text/plain; charset=utf-8", L.s("Screenshot failed", "截屏失败").getBytes("UTF-8"), null); return; }
         String name = "kobo-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new java.util.Date()) + ".png";
         Transfer.send(out, 200, "image/png", png, "Content-Disposition: inline; filename=\"" + name + "\"\r\n");
     }
@@ -1024,7 +1029,7 @@ final class WebAdmin {
 
     private JSONObject setDisplay(String key, String value) {
         String[] ok = DISPLAY.get(key);
-        if (ok == null || !Arrays.asList(ok).contains(value)) return Transfer.obj("ok", false, "msg", "不支持的设置");
+        if (ok == null || !Arrays.asList(ok).contains(value)) return Transfer.obj("ok", false, "msg", L.s("Unsupported setting", "不支持的设置"));
         return Transfer.obj("ok", HostLink.settings(key + "=" + value + "\n"));
     }
 
@@ -1032,24 +1037,24 @@ final class WebAdmin {
         Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         if ("light".equals(what)) {
             int max = HostLink.num(st, "lightmax", 24);
-            if (v < 0 || v > max) return Transfer.obj("ok", false, "msg", "超出范围");
+            if (v < 0 || v > max) return Transfer.obj("ok", false, "msg", L.s("Out of range", "超出范围"));
             HostLink.cmd("light " + v);
         } else if ("warmth".equals(what)) {
-            if (!"1".equals(st.get("haswarmth")) || v < 0 || v > 24) return Transfer.obj("ok", false, "msg", "这台机器不能调色温");
+            if (!"1".equals(st.get("haswarmth")) || v < 0 || v > 24) return Transfer.obj("ok", false, "msg", L.s("This device has no adjustable warmth", "这台机器不能调色温"));
             HostLink.cmd("warmth " + v);
-        } else return Transfer.obj("ok", false, "msg", "不支持");
+        } else return Transfer.obj("ok", false, "msg", L.s("Not supported", "不支持"));
         HostLink.cmd("status");
         return Transfer.obj("ok", true);
     }
 
 
     private JSONObject clipboard(final String text) {
-        if (text == null || text.length() == 0 || text.length() > 20000) return Transfer.obj("ok", false, "msg", "文字为空或太长（最多 2 万字）");
+        if (text == null || text.length() == 0 || text.length() > 20000) return Transfer.obj("ok", false, "msg", L.s("Text is empty or too long (20,000 characters at most)", "文字为空或太长（最多 2 万字）"));
         main.post(new Runnable() {
             @Override public void run() {
                 try {
                     ((ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("VeraDroid", text));
-                    VeraToast.show(ctx, "电脑发来的文字已放进剪贴板");
+                    VeraToast.show(ctx, L.s("Text from the computer is on the clipboard", "电脑发来的文字已放进剪贴板"));
                 } catch (Throwable ignored) { }
             }
         });
@@ -1057,7 +1062,7 @@ final class WebAdmin {
     }
 
 
-    // ------------------------------------------------------------------ 字体
+    // ------------------------------------------------------------------ fonts
 
     private static final File FONT_DIR = new File("/data/media/0/Fonts");
 
@@ -1086,12 +1091,12 @@ final class WebAdmin {
     private JSONObject fontDelete(String name) throws Exception {
         if (name == null || name.length() == 0 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
             || name.startsWith(".") || !isFontName(name)) {
-            return Transfer.obj("ok", false, "msg", "文件名不对");
+            return Transfer.obj("ok", false, "msg", L.s("Invalid file name", "文件名不对"));
         }
         java.util.Map<String, String> kv = HostReq.kv(HostReq.run(ctx, "fontdel", "", name, 20000));
         if ("1".equals(kv.get("ok"))) return Transfer.obj("ok", true);
-        String e = kv.containsKey("error") ? kv.get("error") : "宿主没有回应";
+        String e = kv.containsKey("error") ? kv.get("error") : L.s("The host is not responding", "宿主没有回应");
         return Transfer.obj("ok", false, "msg",
-            "notfound".equals(e) ? "没有这个字体" : "delete".equals(e) ? "删除失败" : e);
+            "notfound".equals(e) ? L.s("No such font", "没有这个字体") : "delete".equals(e) ? L.s("Delete failed", "删除失败") : e);
     }
 }

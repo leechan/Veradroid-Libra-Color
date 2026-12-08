@@ -6,8 +6,8 @@ import android.content.Intent;
 import android.os.Bundle;
 
 /**
- * 书库现在是主页里的一个标签（见 {@link LibraryPage}），不再是单独的页面。
- * 这个类只为旧的入口留着：谁启动它，就转到主页的“书库”标签。
+ * The library is now a tab on the home screen (see {@link LibraryPage}), no longer a separate screen.
+ * This class is kept only for old entry points: whoever starts it is sent to the home screen's Library tab.
  */
 public class BookshelfActivity extends Activity {
     @Override protected void onCreate(Bundle b) {

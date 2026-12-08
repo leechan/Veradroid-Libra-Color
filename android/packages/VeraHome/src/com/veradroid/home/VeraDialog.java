@@ -54,7 +54,7 @@ final class VeraDialog {
             box.setBackground(Ui.dialogBg(a));
             final boolean blk = Blocks.on(a);
 
-            // 标题栏固定：标题在左，「取消」在右
+            // fixed title bar: title on the left, "Cancel" on the right
             LinearLayout header = new LinearLayout(a);
             header.setGravity(Gravity.CENTER_VERTICAL);
             boolean hasHeader = (title != null && title.length() > 0) || negative != null;
@@ -77,7 +77,7 @@ final class VeraDialog {
             }
             if (hasHeader) box.addView(header);
 
-            // 中间内容
+            // content in the middle
             LinearLayout body = new LinearLayout(a);
             body.setOrientation(LinearLayout.VERTICAL);
             if (message != null && message.length() > 0) {
@@ -112,7 +112,7 @@ final class VeraDialog {
                 }
             }
 
-            // 先把内容量一遍，再给滚动区一个确定的高度（省得 ScrollView 在 WRAP 里被量成 0）
+            // measure the content first, then give the scroll area a definite height (otherwise ScrollView inside WRAP measures as 0)
             final int innerW = Math.max(1, boxW - dp(40) - (blk ? Blocks.shade(a) : 0));
             body.measure(View.MeasureSpec.makeMeasureSpec(innerW, View.MeasureSpec.AT_MOST),
                          View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
@@ -123,7 +123,7 @@ final class VeraDialog {
             sv.addView(body, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bodyH));
 
-            // 底部固定：只放确认按钮（「取消」已经在标题那一行了）
+            // fixed bottom: only the confirm button ("Cancel" is already in the title row)
             if (positive != null) {
                 LinearLayout row = new LinearLayout(a);
                 row.setGravity(Gravity.END);
@@ -136,7 +136,7 @@ final class VeraDialog {
                 box.addView(row);
             }
 
-            // 遮罩和弹窗在同一个窗口里：窗口一关遮罩必然一起消失，不会残留
+            // the scrim and the dialog are in the same window: when the window closes, the scrim always goes with it, nothing left behind
             FrameLayout root = new FrameLayout(a);
             View scrim = new View(a);
             scrim.setBackgroundColor(0x40000000);
@@ -147,7 +147,7 @@ final class VeraDialog {
             d.show();
             Window w = d.getWindow();
             if (w != null) {
-                w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // 主题 dim 在这套墨水屏合成链上会盖住内容
+                w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // the theme's dim covers the content in this e-ink compositing chain
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setWindowAnimations(0);
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);

@@ -1,120 +1,120 @@
-# 第三方组件
+# Third-party components
 
-本文列出 VeraDroid 的安装包和本仓库里带有、链接或分发的第三方组件，以及它们的许可和源码获取方式。
-VeraDroid 自己的代码是 GPL-3.0-or-later（见 `LICENSE`）。
-本仓库以源码为主：除 `host/kobo/kmod/4.9.77/` 内为 Kobo Libra Colour 实机验证过的内核模块外，预编译二进制、APK、字体和系统镜像不入库。下表“在哪里”一栏指安装包里的位置。
+This document lists the third-party components that VeraDroid's packages and this repository contain, link or distribute, with their licences and where to get their source.
+VeraDroid's own code is GPL-3.0-or-later (see `LICENSE`).
+This repository is mainly source: apart from the kernel modules in `host/kobo/kmod/4.9.77/`, which were verified on a real Kobo Libra Colour, prebuilt binaries, APKs, fonts and system images are not committed. The "Where" column below refers to the location inside the package.
 
-标注“未确认”的条目是维护者还没核实的信息，不要当作结论。发现错误请提 issue。
+Entries marked "unconfirmed" are information the maintainers have not verified yet; do not treat them as conclusions. If you find an error, please open an issue.
 
-## 一览
+## Overview
 
-| 组件 | 版本 | 许可 | 在哪里 | 形式 |
+| Component | Version | Licence | Where | Form |
 |---|---|---|---|---|
-| FBInk | v1.25.0-543-g886f25f + 本地补丁 | GPL-3.0-or-later | `bin/fbink`；静态链接进 `veradroid-epd` | 静态二进制 |
-| slirp4netns | v1.3.7 | GPL-2.0-or-later | `bin/slirp4netns`（来源见 `third_party/README.md`） | 官方静态二进制，未修改 |
-| GNU C 库（glibc） | 2.23（Ubuntu 16.04）/ 2.19（Ubuntu 14.04） | LGPL-2.1-or-later | 静态链接进全部自编宿主程序 | 静态链接 |
-| GCC 运行库（libgcc） | GCC 5.4 / 4.8 | GPL-3.0-or-later + GCC 运行库例外 | 同上 | 静态链接 |
-| AOSP | android-7.1.1_r61 | 主要是 Apache-2.0，另有多种许可 | `rootfs.tar.gz`、`libandroid_runtime.so` | 编译产物（带本项目补丁） |
-| Mozilla 根证书 | 构建时的版本 | MPL-2.0 | 补进 rootfs 的 `/system/etc/security/cacerts` | 数据文件 |
-| 霞鹜文楷 LXGW WenKai | 1.510 | SIL OFL 1.1 | `fonts/LXGWWenKai-Regular.ttf`（构建时从上游下载） | 字体文件，未修改 |
-| pinyin-data、phrase-pinyin-data、jieba 词频 | 构建时的版本 | MIT | `android/packages/VeraIME/assets/pinyin.tsv` | 提取后的数据 |
-| Dropbear SSH | 2026.92（KOReader 构建） | MIT 式（含少量其他宽松许可） | 单独发布的 SSH 调试包 | 预编译二进制 |
-| e2fsprogs（e2fsck、resize2fs） | 1.47.1 | GPL-2.0-only（库部分 LGPL-2.1 / BSD / MIT） | `bin/e2fsck`、`bin/resize2fs`（调整系统镜像大小） | 官方源码 tarball 的静态编译，未修改；构建脚本 `tools/cross/build-e2fs.sh` |
-| Linux binder 驱动及其头文件 | AOSP `kernel/common` `deprecated/android-3.0`；NXP `rel_imx_3.0.35_4.1.0_ga_caf` | GPL-2.0-only | 老机型的外挂内核模块（由 `tools/kmod/` 构建，未入库） | 内核模块 |
-| Kobo Libra Colour 4.9.77 内核模块 | `binder32` 协议 7 binder、`kobo_madvise`、`kobo_pagecache` | GPL-2.0-only | `host/kobo/kmod/4.9.77/*.ko`（内核 4.9.77 / 固件 4.42.23303） | 预编译内核模块（源码见 `host/kobo/kmod/4.9.77/README.md`，可用 `tools/kobo/fetch-libra-colour-kmod.sh` 重新获取） |
+| FBInk | v1.25.0-543-g886f25f + local patch | GPL-3.0-or-later | `bin/fbink`; statically linked into `veradroid-epd` | static binary |
+| slirp4netns | v1.3.7 | GPL-2.0-or-later | `bin/slirp4netns` (source in `third_party/README.md`) | official static binary, unmodified |
+| GNU C Library (glibc) | 2.23 (Ubuntu 16.04) / 2.19 (Ubuntu 14.04) | LGPL-2.1-or-later | statically linked into all self-built host programs | static linking |
+| GCC runtime library (libgcc) | GCC 5.4 / 4.8 | GPL-3.0-or-later + GCC runtime library exception | same as above | static linking |
+| AOSP | android-7.1.1_r61 | mainly Apache-2.0, plus various others | `rootfs.tar.gz`, `libandroid_runtime.so` | build output (with this project's patches) |
+| Mozilla root certificates | version at build time | MPL-2.0 | added to the rootfs at `/system/etc/security/cacerts` | data files |
+| LXGW WenKai | 1.510 | SIL OFL 1.1 | `fonts/LXGWWenKai-Regular.ttf` (downloaded from upstream at build time) | font file, unmodified |
+| pinyin-data, phrase-pinyin-data, jieba word frequencies | version at build time | MIT | `android/packages/VeraIME/assets/pinyin.tsv` | extracted data |
+| Dropbear SSH | 2026.92 (KOReader build) | MIT-style (with a few other permissive licences) | separately released SSH debugging package | prebuilt binary |
+| e2fsprogs (e2fsck, resize2fs) | 1.47.1 | GPL-2.0-only (library parts LGPL-2.1 / BSD / MIT) | `bin/e2fsck`, `bin/resize2fs` (resizing the system image) | static build of the official source tarball, unmodified; build script `tools/cross/build-e2fs.sh` |
+| Linux binder driver and its headers | AOSP `kernel/common` `deprecated/android-3.0`; NXP `rel_imx_3.0.35_4.1.0_ga_caf` | GPL-2.0-only | external kernel modules for older devices (built by `tools/kmod/`, not committed) | kernel modules |
+| Kobo Libra Colour 4.9.77 kernel modules | `binder32` protocol-7 binder, `kobo_madvise`, `kobo_pagecache` | GPL-2.0-only | `host/kobo/kmod/4.9.77/*.ko` (kernel 4.9.77 / firmware 4.42.23303) | prebuilt kernel modules (source in `host/kobo/kmod/4.9.77/README.md`; re-fetch with `tools/kobo/fetch-libra-colour-kmod.sh`) |
 
-不随安装包分发、只在开发时使用的：eink-emulator（QEMU，测试用）、Docker 构建镜像里的 Ubuntu 软件包（以各自的许可为准）。
+Used only during development and not shipped in packages: eink-emulator (QEMU, for testing), Ubuntu packages in the Docker build images (under their own licences).
 
-**busybox**：本项目不带 busybox。宿主脚本使用 Kindle 固件自带的 busybox / 系统工具；Android 一侧是 AOSP 自带的 toybox 和 mksh。
+**busybox**: this project does not ship busybox. The host scripts use the busybox / system tools that come with the Kindle firmware; the Android side uses AOSP's own toybox and mksh.
 
-## 详细说明
+## Details
 
-### FBInk（GPL-3.0-or-later）
+### FBInk (GPL-3.0-or-later)
 
-- 上游：https://github.com/NiLuJe/FBInk ，提交 `886f25f`（`v1.25.0-543-g886f25f`）。
-- 本地补丁：`patches/fbink-state-dump-args.patch`。上游 `fbink_state_dump()` 在非 Kobo 构建上少传一个参数，`fbink -e` 在 Kindle 上会段错误；补丁补上这个参数。
-- 用法：独立的 `fbink` 静态二进制（开机画面、状态文字），以及 `display/epd.c` 静态链接 `libfbink.a`（编译时 `MINIMAL=1 IMAGE=1 DRAW=1`）。
-  因此 `veradroid-epd` 整体按 GPL-3.0-or-later 分发。
-- FBInk 源码里自带了一些第三方代码（图像解码、字体等），许可见 FBInk 仓库里的说明文件；本项目没有逐个核对，属于**未确认**。
-- 对应源码：上游提交 + 本仓库的补丁 + `display/epd.c`。
+- Upstream: https://github.com/NiLuJe/FBInk , commit `886f25f` (`v1.25.0-543-g886f25f`).
+- Local patch: `patches/fbink-state-dump-args.patch`. Upstream `fbink_state_dump()` passes one argument too few on non-Kobo builds, so `fbink -e` segfaults on the Kindle; the patch adds the argument.
+- Usage: the standalone `fbink` static binary (boot screen, status text), and `display/epd.c` statically linking `libfbink.a` (built with `MINIMAL=1 IMAGE=1 DRAW=1`).
+  So `veradroid-epd` as a whole is distributed under GPL-3.0-or-later.
+- The FBInk source bundles some third-party code (image decoding, fonts, etc.); see the notices in the FBInk repository. This project has not checked them one by one: **unconfirmed**.
+- Corresponding source: the upstream commit + this repository's patch + `display/epd.c`.
 
-### slirp4netns（GPL-2.0-or-later）
+### slirp4netns (GPL-2.0-or-later)
 
-- 来源：https://github.com/rootless-containers/slirp4netns/releases/tag/v1.3.7 官方发布的 armv7l 静态二进制，未修改。
-  SHA-256 `91b54c16e093208b40e93f8e13bcbaf932016b800895f245c1f62bd711c753f5`（见 `third_party/README.md`）。
-- 对应源码：https://github.com/rootless-containers/slirp4netns/archive/refs/tags/v1.3.7.tar.gz
-- 这个静态二进制还包含 libslirp（BSD-3-Clause）以及上游构建时静态链接的其他库（据上游的构建脚本应包括 glib、libcap、libseccomp 等，
-  多为 LGPL-2.1-or-later）。具体清单以上游的发布构建脚本为准，本项目**未逐个确认**。
+- Source: the official armv7l static binary from https://github.com/rootless-containers/slirp4netns/releases/tag/v1.3.7 , unmodified.
+  SHA-256 `91b54c16e093208b40e93f8e13bcbaf932016b800895f245c1f62bd711c753f5` (see `third_party/README.md`).
+- Corresponding source: https://github.com/rootless-containers/slirp4netns/archive/refs/tags/v1.3.7.tar.gz
+- This static binary also contains libslirp (BSD-3-Clause) and other libraries statically linked by the upstream build (according to the upstream build scripts these should include glib, libcap, libseccomp, etc.,
+  mostly LGPL-2.1-or-later). The exact list is defined by upstream's release build scripts; this project has **not confirmed them one by one**.
 
-### glibc 和 GCC 运行库
+### glibc and the GCC runtime library
 
-宿主程序（`veradroid-epd`、`veradroid-input`、`pivot_init`、`slirpctl`、`vdlmk`、`vdshutwatch`、`vdxattr`、蓝牙相关小程序）用 Ubuntu 的交叉工具链
-静态编译：新机型是 Ubuntu 16.04 的 GCC 5.4 + glibc 2.23，老机型是 `tools/cross/Dockerfile.legacy`（GCC 5 + Ubuntu 14.04 的 glibc 2.19）；
-部分程序由 GCC 4.8 编译（二进制里的编译器标记）。glibc 是 LGPL-2.1-or-later：因为本项目全部源码公开，用户可以用自己修改过的 glibc 重新链接。
-glibc 源码可从 Ubuntu 的源码包获取（`apt-get source glibc`，对应发行版本）或 https://www.gnu.org/software/libc/ 。
+The host programs (`veradroid-epd`, `veradroid-input`, `pivot_init`, `slirpctl`, `vdlmk`, `vdshutwatch`, `vdxattr`, the Bluetooth helpers) are statically compiled with Ubuntu cross toolchains:
+newer devices use GCC 5.4 + glibc 2.23 from Ubuntu 16.04, older devices use `tools/cross/Dockerfile.legacy` (GCC 5 + glibc 2.19 from Ubuntu 14.04);
+some programs were built with GCC 4.8 (per the compiler tag in the binary). glibc is LGPL-2.1-or-later: since all of this project's source is public, users can relink with their own modified glibc.
+glibc source is available from Ubuntu's source packages (`apt-get source glibc` for the matching release) or https://www.gnu.org/software/libc/ .
 
-### AOSP 7.1.1（Apache-2.0 等）
+### AOSP 7.1.1 (Apache-2.0 and others)
 
-- 基础：`android-7.1.1_r61`，https://android.googlesource.com/ （`repo init -b android-7.1.1_r61`）。
-- 本项目的改动全部在 `android/`：设备配置 `android/device/veradroid/`、整文件覆盖 `android/overlay/`（沿用被覆盖文件原来的许可，例如
-  `gralloc/framebuffer.cpp` 是 Apache-2.0）、精确字符串替换的小补丁 `android/small-patches.py`。
-- 系统镜像（安装包里的 `rootfs.tar.gz`）和 `libandroid_runtime.so` 是由上述源码编译出的。AOSP 由许多项目组成，许可各不相同，
-  其中有 GPL / LGPL 的组件（例如 iptables 等用户态工具，以构建产物里的 `NOTICE` 文件为准，**未逐个确认**）。
-  分发系统镜像时，源码提供方式是：AOSP 上游标签 + 本仓库 `android/` 下的全部补丁。
-- 镜像使用 AOSP 自带的测试签名密钥（`build/target/product/security/`），见 `SECURITY.md`。
-- rootfs 里额外加入了当前的 Mozilla 根证书（MPL-2.0），因为 2016 年的根证书已过期或缺失。来源和时间点由构建者决定（`android/mk-rootfs.sh` 读取 `cacerts-extra/`）。
+- Base: `android-7.1.1_r61`, https://android.googlesource.com/ (`repo init -b android-7.1.1_r61`).
+- All of this project's changes are in `android/`: device configuration `android/device/veradroid/`, whole-file overlays `android/overlay/` (keeping the licence of the overlaid file, e.g.
+  `gralloc/framebuffer.cpp` is Apache-2.0), and small exact-string-replacement patches `android/small-patches.py`.
+- The system image (`rootfs.tar.gz` in the package) and `libandroid_runtime.so` are built from the sources above. AOSP consists of many projects with different licences,
+  including GPL / LGPL components (e.g. user-space tools such as iptables; the `NOTICE` files in the build output are authoritative; **not confirmed one by one**).
+  When the system image is distributed, the source is offered as: the AOSP upstream tag + all patches under this repository's `android/`.
+- The image uses AOSP's own test signing keys (`build/target/product/security/`); see `SECURITY.md`.
+- Current Mozilla root certificates (MPL-2.0) are added to the rootfs, because the 2016 root certificates are expired or missing. The source and snapshot date are up to the builder (`android/mk-rootfs.sh` reads `cacerts-extra/`).
 
-### 霞鹜文楷（SIL OFL 1.1）
+### LXGW WenKai (SIL OFL 1.1)
 
-- 上游：https://github.com/lxgw/LxgwWenKai ，字体内名称表写明版本 1.510（2025-01-16）。它基于 Klee One（同为 OFL 1.1）。
-- 许可文本：`fonts/OFL.txt`（安装包里在 `fonts/OFL.txt`）。字体未修改，按 OFL 要求和许可文本一起分发；本仓库不带字体文件本身，构建时从上游下载。
+- Upstream: https://github.com/lxgw/LxgwWenKai ; the font's name table states version 1.510 (2025-01-16). It is based on Klee One (also OFL 1.1).
+- Licence text: `fonts/OFL.txt` (`fonts/OFL.txt` in the package). The font is unmodified and distributed together with the licence text as the OFL requires; this repository does not contain the font file itself, it is downloaded from upstream at build time.
 
-### VeraIME 拼音数据（MIT）
+### VeraIME pinyin data (MIT)
 
-`android/packages/VeraIME/assets/pinyin.tsv` 由 `tools/gen_dict.py` 从以下 MIT 项目提取字、词、拼音和词频生成，说明见 `assets/NOTICE-pinyin.txt`：
+`android/packages/VeraIME/assets/pinyin.tsv` is generated by `tools/gen_dict.py` from characters, words, pinyin and word frequencies extracted from the following MIT projects; see `assets/NOTICE-pinyin.txt`:
 
 - https://github.com/mozillazg/pinyin-data
 - https://github.com/mozillazg/phrase-pinyin-data
 - https://github.com/fxsjy/jieba
 
-MIT 许可要求保留版权声明：发布 APK 时应把这三个项目的 LICENSE 文本放进 `NOTICE-pinyin.txt` 或单独的文件（目前只列了项目地址，待补全）。
+The MIT licence requires keeping the copyright notices: when releasing the APK, the LICENSE texts of these three projects should go into `NOTICE-pinyin.txt` or a separate file (currently only the project URLs are listed; to be completed).
 
-### Dropbear（MIT 式）
+### Dropbear (MIT-style)
 
-- SSH 调试包里的 `dropbear` 是 KOReader 为 Kindle 构建的版本（二进制标识 `dropbear_2026.92 (KOReader)`），动态链接。
-- 上游：https://github.com/mkj/dropbear （许可见其 `LICENSE`：主体 MIT 式，部分文件来自 libtomcrypt / libtommath 等，属公有领域或宽松许可）；
-  KOReader 的构建方式见 https://github.com/koreader/koreader-base 。
-- 只在调试用的 SSH 包里，不在主安装包里；本仓库不带这个二进制。
+- The `dropbear` in the SSH debugging package is KOReader's build for Kindle (binary identifier `dropbear_2026.92 (KOReader)`), dynamically linked.
+- Upstream: https://github.com/mkj/dropbear (licence in its `LICENSE`: mainly MIT-style, some files from libtomcrypt / libtommath etc. are public domain or permissively licensed);
+  for how KOReader builds it see https://github.com/koreader/koreader-base .
+- Only in the debugging SSH package, not in the main package; this repository does not contain the binary.
 
-### 老机型的内核模块（GPL-2.0-only）
+### Kernel modules for older devices (GPL-2.0-only)
 
-`tools/kmod/build-binder.sh`、`build.sh` 用 AOSP `kernel/common` 的 binder 驱动、NXP i.MX 内核头文件和 kernel.org 源码，为没有 binder / tun / uinput
-的 Kindle 内核编外挂模块。这些模块和 `tools/kmod/vd_compat.h`、`vd_uaccess.h`（编进模块的胶水代码）都受内核的 GPL-2.0-only 约束；
-因此这两个头文件没有加本项目的 GPL-3.0 标识，按 GPL-2.0-only 提供。编出的 `.ko` 未入库。
+`tools/kmod/build-binder.sh` and `build.sh` use the AOSP `kernel/common` binder driver, NXP i.MX kernel headers and kernel.org sources to build external modules for Kindle kernels without binder / tun / uinput.
+These modules and `tools/kmod/vd_compat.h`, `vd_uaccess.h` (glue code compiled into the modules) are bound by the kernel's GPL-2.0-only;
+so these two headers do not carry this project's GPL-3.0 identifier and are provided under GPL-2.0-only. The built `.ko` files are not committed.
 
-### e2fsprogs（GPL-2.0-only）
+### e2fsprogs (GPL-2.0-only)
 
-- 上游：https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.1/e2fsprogs-1.47.1.tar.gz ，未打补丁。
-- 构建：`tools/cross/build-e2fs.sh`（Docker 交叉编译镜像 `vdcross-legacy:gcc5-glibc219`，静态链接，`-Os`）。脚本会打印 tarball 的 SHA-256。
-- 对应源码 = 上面的 tarball + 这个构建脚本。
+- Upstream: https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.1/e2fsprogs-1.47.1.tar.gz , unpatched.
+- Build: `tools/cross/build-e2fs.sh` (Docker cross-compile image `vdcross-legacy:gcc5-glibc219`, statically linked, `-Os`). The script prints the tarball's SHA-256.
+- Corresponding source = the tarball above + this build script.
 
-### 自编的 hwcomposer 和系统库
+### Self-built hwcomposer and system libraries
 
-- 安装包里的 `bin/hwcomposer.kindle.so` 由 `android/hwcomposer/hwc_kindle.c` 编出（本项目自己的代码）；
-  `libandroid_runtime.so` 是 AOSP 7.1.1 的 `libandroid_runtime` 加本项目补丁（`android/overlay/`、`android/small-patches.py`）。
-- 不包含亚马逊的任何文件：仓库里没有亚马逊固件、内核镜像、内核模块（`.ko`）或从固件里提取的库。
-  需要亚马逊内核 GPL 源码的步骤（`tools/kmod/build-*.sh`）要求使用者自己下载 `Kindle_src_*.tar.gz`。
+- `bin/hwcomposer.kindle.so` in the package is built from `android/hwcomposer/hwc_kindle.c` (this project's own code);
+  `libandroid_runtime.so` is AOSP 7.1.1's `libandroid_runtime` plus this project's patches (`android/overlay/`, `android/small-patches.py`).
+- No Amazon files are included: the repository contains no Amazon firmware, kernel image, kernel module (`.ko`) or library extracted from firmware.
+  Steps that need Amazon's kernel GPL source (`tools/kmod/build-*.sh`) require users to download `Kindle_src_*.tar.gz` themselves.
 
-## GPL 组件的源码提供方式
+## How source is offered for GPL components
 
-本项目分发的 GPL 二进制有 FBInk、显示桥 `veradroid-epd`、slirp4netns、e2fsprogs，以及（老机型的）内核模块；系统镜像里另有 AOSP 自带的 GPL 用户态组件。
-做法：
+The GPL binaries distributed by this project are FBInk, the display bridge `veradroid-epd`, slirp4netns, e2fsprogs and (for older devices) kernel modules; the system image also contains AOSP's own GPL user-space components.
+Approach:
 
-1. 每个发布的安装包都对应一个公开的 git 标签，本仓库包含全部自有源码、构建脚本和补丁。
-2. 上游源码地址和精确版本写在本文里；发布页面同时给出这些链接。
-3. 如果上游地址失效，维护者需要在发布页面附上对应源码的归档（GPL-3.0 第 6 条、GPL-2.0 第 3 条）。
+1. Every released package corresponds to a public git tag; this repository contains all of our own source, build scripts and patches.
+2. Upstream source URLs and exact versions are listed in this document; the release page gives the same links.
+3. If an upstream URL disappears, the maintainers must attach an archive of the corresponding source to the release page (GPL-3.0 section 6, GPL-2.0 section 3).
 
-## 其他资源
+## Other resources
 
-- `host/*/boot/poems.txt`：开机画面显示的古诗文名句，作者均为古代人物，属公有领域。
-- 界面图标由 `VeraHome` 的 `Icons.java` 用代码绘制，不含第三方图标。
+- `host/*/boot/poems.txt`: famous lines of classical Chinese poetry and prose shown on the boot screen; all authors are historical figures, so they are in the public domain.
+- Interface icons are drawn in code by `VeraHome`'s `Icons.java`; no third-party icons are included.

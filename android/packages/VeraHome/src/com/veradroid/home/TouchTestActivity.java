@@ -11,7 +11,7 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 
-/** 触摸覆盖测试：全屏网格，触摸点会画十字并标坐标；用于检查四角/边缘/状态栏区域。 */
+/** Touch coverage test: full-screen grid; touches draw a cross with coordinates; for checking corners / edges / the status bar area. */
 public class TouchTestActivity extends Activity {
     private TouchView view;
 

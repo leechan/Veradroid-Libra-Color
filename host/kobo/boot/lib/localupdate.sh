@@ -51,6 +51,9 @@ done
 mkdir -p "$VD/logs" "$VD/state" "$UPD" "$W" 2>/dev/null || true
 lg() { echo "[$(date '+%F %T')] $*" >> "$LOG" 2>/dev/null || true; }
 say() { [ "$QUIET" = 1 ] || echo "$*"; lg "$*"; }
+# UI language for user-facing messages (this script can run standalone, without common.sh/settings.sh)
+UI_LANG=${UI_LANG:-$(sed -n 's/^UI_LANG=//p' "$VD/sys/settings.conf" 2>/dev/null | tail -n 1)}
+L() { if [ "${UI_LANG:-en}" = zh ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 
 cur_ver() {
     head -n 1 "$VD/VERSION" 2>/dev/null | sed 's/-.*//' | tr -cd '0-9.'
@@ -118,13 +121,13 @@ fi
 # Refuse live overwrite while Android container is running
 pid=$(cat "$W/pid" 2>/dev/null || true)
 if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-    say "VeraDroid 正在运行，请先停止后再应用升级包。"
+    say "$(L "VeraDroid is running. Stop it before applying the upgrade package." "VeraDroid 正在运行，请先停止后再应用升级包。")"
     exit 1
 fi
 
 found=$(find_best_zip || true)
 if [ -z "$found" ]; then
-    say "未在 update/ 目录发现升级包（${PKG_NAME}-<版本>-upgrade.zip）。"
+    say "$(L "No upgrade package found in update/ (${PKG_NAME}-<version>-upgrade.zip)." "未在 update/ 目录发现升级包（${PKG_NAME}-<版本>-upgrade.zip）。")"
     exit 3
 fi
 
@@ -135,9 +138,9 @@ BN=${ZIP##*/}
 
 if [ "$FORCE" = 0 ] && [ -n "$CURVER" ] && ! ver_gt "$NEWVER" "$CURVER"; then
     if [ "$NEWVER" = "$CURVER" ]; then
-        say "已是当前版本 $CURVER，跳过 $BN（如需覆盖请使用 --force）。"
+        say "$(L "Already on version $CURVER, skipped $BN (use --force to reinstall)." "已是当前版本 $CURVER，跳过 $BN（如需覆盖请使用 --force）。")"
     else
-        say "升级包版本 $NEWVER 不高于当前版本 $CURVER，已跳过 $BN。"
+        say "$(L "Package version $NEWVER is not newer than installed $CURVER, skipped $BN." "升级包版本 $NEWVER 不高于当前版本 $CURVER，已跳过 $BN。")"
     fi
     mv -f "$ZIP" "$ZIP.skipped" 2>/dev/null || true
     write_result "result=skipped" "file=$BN" "from=$CURVER" "to=$NEWVER" "reason=not-newer"
@@ -148,7 +151,7 @@ fi
 if ! mkdir "$W/localupdate.lock" 2>/dev/null; then
     op=$(cat "$W/localupdate.lock/pid" 2>/dev/null || true)
     if [ -n "$op" ] && kill -0 "$op" 2>/dev/null; then
-        say "另一个更新任务正在进行中。"
+        say "$(L "Another update is already in progress." "另一个更新任务正在进行中。")"
         exit 1
     fi
     rm -rf "$W/localupdate.lock"
@@ -158,51 +161,51 @@ echo $$ > "$W/localupdate.lock/pid"
 trap 'rm -rf "$W/localupdate.lock" "$STAGE"' EXIT
 
 fail() {
-    say "升级失败：$1"
+    say "$(L "Upgrade failed: " "升级失败：")$1"
     write_result "result=failed" "file=$BN" "from=$CURVER" "to=$NEWVER" "reason=$1"
     mv -f "$ZIP" "$ZIP.failed" 2>/dev/null || true
     exit 1
 }
 
 lg "starting offline update: $BN ($CURVER -> $NEWVER)"
-command -v unzip >/dev/null 2>&1 || fail "系统缺少 unzip 命令"
-unzip -tq "$ZIP" >/dev/null 2>&1 || fail "压缩包损坏或下载不完整"
+command -v unzip >/dev/null 2>&1 || fail "$(L "unzip command is missing" "系统缺少 unzip 命令")"
+unzip -tq "$ZIP" >/dev/null 2>&1 || fail "$(L "archive is corrupt or incompletely downloaded" "压缩包损坏或下载不完整")"
 
 rm -rf "$STAGE"
-mkdir -p "$STAGE" || fail "无法创建临时解压目录"
-unzip -o -q "$ZIP" -d "$STAGE" 2>/dev/null || fail "解压升级包失败（存储空间不足？）"
+mkdir -p "$STAGE" || fail "$(L "cannot create temporary extraction folder" "无法创建临时解压目录")"
+unzip -o -q "$ZIP" -d "$STAGE" 2>/dev/null || fail "$(L "failed to extract package (out of storage space?)" "解压升级包失败（存储空间不足？）")"
 
 SRC=
 for cand in "$STAGE/.adds/$PKG_NAME"; do
     [ -d "$cand" ] && { SRC=$cand; break; }
 done
-[ -n "$SRC" ] || fail "升级包目录结构无效（缺少 .adds/$PKG_NAME）"
-[ -f "$SRC/manifest.json" ] || fail "升级包缺少 manifest.json"
+[ -n "$SRC" ] || fail "$(L "invalid package layout (missing .adds/$PKG_NAME)" "升级包目录结构无效（缺少 .adds/$PKG_NAME）")"
+[ -f "$SRC/manifest.json" ] || fail "$(L "package is missing manifest.json" "升级包缺少 manifest.json")"
 prod=$(sed -n 's/.*"product"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/manifest.json" | head -n 1)
 mdl=$(sed -n 's/.*"model"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/manifest.json" | head -n 1)
 case "$prod" in
     veradroid-kobo-libra2|veradroid-kobo-libracolour) ;;
-    *) fail "非 Kobo 专用安装包（product=${prod:-?}）" ;;
+    *) fail "$(L "not a Kobo package (product=${prod:-?})" "非 Kobo 专用安装包（product=${prod:-?}）")" ;;
 esac
 case "$mdl" in
     libra2|libracolour) ;;
-    *) fail "安装包机型无效（model=${mdl:-?}）" ;;
+    *) fail "$(L "invalid package model (model=${mdl:-?})" "安装包机型无效（model=${mdl:-?}）")" ;;
 esac
-[ -d "$SRC/kmod/$(uname -r)" ] || fail "安装包不含当前内核 $(uname -r) 的内核模块（不支持该固件）"
-[ -f "$SRC/boot/veradroid.sh" ] && sh -n "$SRC/boot/veradroid.sh" 2>/dev/null || fail "升级包启动脚本校验失败"
+[ -d "$SRC/kmod/$(uname -r)" ] || fail "$(L "package has no kernel modules for kernel $(uname -r) (this firmware is not supported)" "安装包不含当前内核 $(uname -r) 的内核模块（不支持该固件）")"
+[ -f "$SRC/boot/veradroid.sh" ] && sh -n "$SRC/boot/veradroid.sh" 2>/dev/null || fail "$(L "package boot script failed validation" "升级包启动脚本校验失败")"
 
 # Verify SHA256SUMS when present and sha256sum is available
 if [ -f "$SRC/SHA256SUMS" ] && command -v sha256sum >/dev/null 2>&1; then
     bad=
     while read -r want rel; do
         [ -n "$want" ] && [ -n "$rel" ] || continue
-        case "$rel" in /*|*..*) bad="非法路径 $rel"; break ;; esac
+        case "$rel" in /*|*..*) bad="$(L "invalid path" "非法路径") $rel"; break ;; esac
         if [ ! -f "$SRC/$rel" ]; then
-            bad="缺少文件 $rel"; break
+            bad="$(L "missing file" "缺少文件") $rel"; break
         fi
         got=$(sha256sum "$SRC/$rel" | awk '{print $1}')
         if [ "$got" != "$want" ]; then
-            bad="SHA-256 校验失败: $rel"; break
+            bad="$(L "SHA-256 mismatch" "SHA-256 校验失败"): $rel"; break
         fi
     done < "$SRC/SHA256SUMS"
     [ -z "$bad" ] || fail "$bad"
@@ -211,7 +214,7 @@ fi
 
 # Backup current runtime code for rollback (never touches veradroid-sys.img or user data)
 rm -rf "$BAK"
-mkdir -p "$BAK" || fail "无法创建回滚备份目录"
+mkdir -p "$BAK" || fail "$(L "cannot create rollback backup folder" "无法创建回滚备份目录")"
 for item in VERSION boot bin models; do
     [ -e "$VD/$item" ] && cp -a "$VD/$item" "$BAK/" 2>/dev/null || true
 done
@@ -231,7 +234,7 @@ rollback() {
 for d in boot bin models kmod koplugin nm seed; do
     if [ -d "$SRC/$d" ]; then
         mkdir -p "$VD/$d"
-        cp -a "$SRC/$d/." "$VD/$d/" || rollback "复制 $d 目录失败"
+        cp -a "$SRC/$d/." "$VD/$d/" || rollback "$(L "failed to copy folder $d" "复制 $d 目录失败")"
     fi
 done
 # Only copy bundled font if not already present (preserves user's fonts/ folder)
@@ -243,11 +246,11 @@ if [ -d "$SRC/fonts" ]; then
     done
 fi
 for f in VERSION manifest.json install.sh; do
-    [ -f "$SRC/$f" ] && { cp -f "$SRC/$f" "$VD/$f" || rollback "复制 $f 失败"; }
+    [ -f "$SRC/$f" ] && { cp -f "$SRC/$f" "$VD/$f" || rollback "$(L "failed to copy $f" "复制 $f 失败")"; }
 done
 # Stage rootfs.tar.gz if included in a full bundle (veradroid.sh will compare SHA-256 and upgrade only if changed)
 if [ -f "$SRC/rootfs.tar.gz" ]; then
-    mv -f "$SRC/rootfs.tar.gz" "$VD/rootfs.tar.gz" || rollback "暂存 rootfs.tar.gz 失败"
+    mv -f "$SRC/rootfs.tar.gz" "$VD/rootfs.tar.gz" || rollback "$(L "failed to stage rootfs.tar.gz" "暂存 rootfs.tar.gz 失败")"
 fi
 
 chmod 755 "$VD/bin/"* "$VD/boot/"*.sh 2>/dev/null || true
@@ -268,5 +271,5 @@ sync
 rm -rf "$BAK" "$STAGE"
 rm -f "$ZIP" "$ZIP.sha256" 2>/dev/null || true
 write_result "result=ok" "file=$BN" "from=${CURVER:-0}" "to=$NEWVER" "entries=${updated_entries:-none}"
-say "升级成功：${CURVER:-旧版} -> $NEWVER（已保留全部应用与数据，入口同步：${updated_entries:-保持原样}）。"
+say "$(L "Upgrade complete: ${CURVER:-old} -> $NEWVER (all apps and data kept; entries synced: ${updated_entries:-unchanged})." "升级成功：${CURVER:-旧版} -> $NEWVER（已保留全部应用与数据，入口同步：${updated_entries:-保持原样}）。")"
 exit 0

@@ -59,6 +59,7 @@ settings_defaults() {
     G_TWO_LONG_ACT=invert
     SAVER_EXIT_H=0
     SLEEP_TIMEOUT=600
+    UI_LANG=en          # UI language for host messages: en (default) or zh; set from VeraHome Settings → Language
     STORAGE_AUTO=1
     KFB_HWC=1
     KFB_HZ=20
@@ -146,9 +147,9 @@ model_sub() { kobo_model; }
 
 smooth_apply() {
     case "$KFB_SMOOTH" in
-        1) KFB_PACE=1; KFB_HOLD=0;  KFB_CLEAN=500; KFB_REAGL_MIN=85; KFB_MODE=0 ;;                 # 流畅优先：马上快刷（DU），跟着面板走，停下来再补一遍灰度
-        2) KFB_PACE=1; KFB_HOLD=70; KFB_CLEAN=0;   KFB_REAGL_MIN=35; KFB_MODE=0 ;;                 # 均衡：按钮高亮和整页合成一次刷新；变化超过 35% 直接用 REAGL
-        3) KFB_PACE=1; KFB_HOLD=70; KFB_CLEAN=0;   KFB_REAGL_MIN=35; KFB_MODE=3; KFB_SETTLE=120 ;; # 画质优先：驱动自动选波形（整页 REAGL / 灰度 GC16），防碰撞合并中间帧
+        1) KFB_PACE=1; KFB_HOLD=0;  KFB_CLEAN=500; KFB_REAGL_MIN=85; KFB_MODE=0 ;;                 # Smoothness first: fast refresh (DU) right away, follow the panel, then a grey cleanup pass once it stops
+        2) KFB_PACE=1; KFB_HOLD=70; KFB_CLEAN=0;   KFB_REAGL_MIN=35; KFB_MODE=0 ;;                 # Balanced: button highlight and full page merged into one refresh; over 35% change goes straight to REAGL
+        3) KFB_PACE=1; KFB_HOLD=70; KFB_CLEAN=0;   KFB_REAGL_MIN=35; KFB_MODE=3; KFB_SETTLE=120 ;; # Quality first: driver picks the waveform (full-page REAGL / grey GC16), collision-safe merging of intermediate frames
         *) KFB_SMOOTH=0 ;;
     esac
 }
@@ -179,11 +180,11 @@ settings_load() {
     # and do not clamp the idle ceiling below 1.5 GHz.
     if [ "$MODEL_ID" = libracolour ]; then
         case "$BOOST_MS" in ''|*[!0-9]*) BOOST_MS=400 ;; *) [ "$BOOST_MS" -lt 400 ] && BOOST_MS=400 ;; esac
-        G_BACK_REVEAL=0      # 底边上滑直接执行，不再先弹“返回”按钮（旧 settings.conf 也盖掉）
+        G_BACK_REVEAL=0      # Bottom-edge swipe up acts at once, no "Back" button first (overrides old settings.conf too)
         case "$IDLE_CAP_KHZ" in ''|*[!0-9]*) IDLE_CAP_KHZ=1500000 ;; *) [ "$IDLE_CAP_KHZ" -lt 1500000 ] && IDLE_CAP_KHZ=1500000 ;; esac
     fi
     [ -f "$VD/settings.test" ] && . "$VD/settings.test"
-    # 底边上滑：第一下直接返回，不要中间的“返回”按钮（任何机型 / 旧 settings.conf 都不能改回来）
+    # Bottom-edge swipe up: go back on the first swipe, no intermediate "Back" button (no model / old settings.conf may turn it back on)
     G_BACK_REVEAL=0
     G_BACK_REVEAL_MS=4000
     for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_PACE KFB_CLEAN KFB_REAGL_MIN KFB_SCROLLDU KFB_IMG KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_GCN KFB_NEWWIN KFB_ECLIPSE KFB_DARKCRUSH KFB_HEAVY_FLASH KFB_IMG_DITHER; do
@@ -212,8 +213,8 @@ settings_publish() {
     return 0
 }
 
-# 1.0.0 的「使用手」选项曾把 PAGE_KEYS_SWAP 写成 0；Libra Colour 的机型默认是 1
-#（gpio-keys 193=上键=上一页，194=下键=下一页）。这里一次性修回，之后尊重用户自己的设置。
+# 1.0.0's "handedness" option wrote PAGE_KEYS_SWAP=0; the Libra Colour model default is 1
+# (gpio-keys 193 = up key = previous page, 194 = down key = next page). Fix it once here, then respect the user's own setting.
 settings_fix_keyswap_default() {
     [ "$MODEL_ID" = libracolour ] || return 0
     [ -f "$SYS/keyswap-default-fix.done" ] && return 0
@@ -234,15 +235,17 @@ settings_apply() {
     touch "$SYS/settings.conf"
     dns_changed=0
     tf_changed=0
+    lang_changed=0
     while IFS='=' read -r k v; do
         case "$k" in
-            KFB_CONTRAST|KFB_DITHER|KFB_FLASH|KFB_INVERT|KFB_LIGHTF|KFB_DARKEN|KFB_MODE|KFB_SETTLE|KFB_HOLD|KFB_ANIM_MODE|KFB_ANIM_DIR|KFB_ANIM_STEPS|KFB_ANIM_MIN|KFB_IMG|KFB_SMOOTH|KFB_REAGL_MIN|KFB_SCROLLDU|KFB_GCN|KFB_NEWWIN|KFB_ECLIPSE|KFB_DARKCRUSH|KFB_HEAVY_FLASH|KFB_IMG_DITHER|KFB_SKIA_OPT|KFB_FONT_GAMMA|IDLE_CAP_MS|IDLE_CAP_KHZ|FL_TIMEOUT|KFB_GESTURES|KFB_ROTATE|KFB_AUTO_ROTATE|PAGE_KEYS_SWAP|KEY_NEXT_LONG|KEY_PREV_LONG|KEY_LONG_MS|RETURN_MODE|LOWMEM|DNS_MODE|G_TL|G_TR|G_BL|G_BR|G_EDGE_BACK|G_EDGE_PANEL|G_EDGE_LIGHT|G_EDGE_LIGHT_SWAP|G_EDGE_THIRDS|G_EB_L|G_EB_M|G_EB_R|G_EB_HOLD|G_EB_HOLD_MS|G_BACK_REVEAL|G_BACK_REVEAL_MS|G_TWO_TAP|G_TWO_LONG|G_TWO_BACK|G_TWO_SLIDE|G_EDGE_SENS|G_TWO_TAP_ACT|G_TWO_LONG_ACT|STORAGE_AUTO|USB_ASK|WIFI_PS|APP_COMPILE|TIME_12_24|GESTURE_HINT|BOOST_MS|BOOST_KHZ|KFB_SCROLLDELAY|KFB_SCROLLSTYLE|KFB_SCROLLWFM|FAST_DRAG|SLEEP_TIMEOUT)
+            KFB_CONTRAST|KFB_DITHER|KFB_FLASH|KFB_INVERT|KFB_LIGHTF|KFB_DARKEN|KFB_MODE|KFB_SETTLE|KFB_HOLD|KFB_ANIM_MODE|KFB_ANIM_DIR|KFB_ANIM_STEPS|KFB_ANIM_MIN|KFB_IMG|KFB_SMOOTH|KFB_REAGL_MIN|KFB_SCROLLDU|KFB_GCN|KFB_NEWWIN|KFB_ECLIPSE|KFB_DARKCRUSH|KFB_HEAVY_FLASH|KFB_IMG_DITHER|KFB_SKIA_OPT|KFB_FONT_GAMMA|IDLE_CAP_MS|IDLE_CAP_KHZ|FL_TIMEOUT|KFB_GESTURES|KFB_ROTATE|KFB_AUTO_ROTATE|PAGE_KEYS_SWAP|KEY_NEXT_LONG|KEY_PREV_LONG|KEY_LONG_MS|RETURN_MODE|LOWMEM|DNS_MODE|G_TL|G_TR|G_BL|G_BR|G_EDGE_BACK|G_EDGE_PANEL|G_EDGE_LIGHT|G_EDGE_LIGHT_SWAP|G_EDGE_THIRDS|G_EB_L|G_EB_M|G_EB_R|G_EB_HOLD|G_EB_HOLD_MS|G_BACK_REVEAL|G_BACK_REVEAL_MS|G_TWO_TAP|G_TWO_LONG|G_TWO_BACK|G_TWO_SLIDE|G_EDGE_SENS|G_TWO_TAP_ACT|G_TWO_LONG_ACT|STORAGE_AUTO|USB_ASK|WIFI_PS|APP_COMPILE|TIME_12_24|GESTURE_HINT|BOOST_MS|BOOST_KHZ|KFB_SCROLLDELAY|KFB_SCROLLSTYLE|KFB_SCROLLWFM|FAST_DRAG|SLEEP_TIMEOUT|UI_LANG)
                 case "$v" in ''|*[!0-9A-Za-z._,+-]*) continue ;; esac
                 grep -v "^$k=" "$SYS/settings.conf" > "$sfile.conf" 2>/dev/null || true
                 [ "$v" = default ] || echo "$k=$v" >> "$sfile.conf"
                 mv -f "$sfile.conf" "$SYS/settings.conf"
                 [ "$k" = DNS_MODE ] && dns_changed=1
-                [ "$k" = TIME_12_24 ] && tf_changed=1 ;;
+                [ "$k" = TIME_12_24 ] && tf_changed=1
+                [ "$k" = UI_LANG ] && lang_changed=1 ;;
             SYSTEM_FONT)
                 case "$v" in
                     ''|default|none) v= ;;
@@ -269,6 +272,8 @@ settings_apply() {
     gestures_write
     [ "$dns_changed" = 1 ] && ( dns_apply ) </dev/null >>"$LOG" 2>&1 &
     [ "$tf_changed" = 1 ] && type time_format_apply >/dev/null 2>&1 && ( time_format_apply ) </dev/null >>"$LOG" 2>&1 &
+    # Language switched in VeraHome: re-publish host-generated labels (app optimisation knobs) in the new language
+    [ "$lang_changed" = 1 ] && type appprof_publish >/dev/null 2>&1 && ( appprof_publish ) </dev/null >>"$LOG" 2>&1 &
     rotate_apply
     status_write
 }
@@ -330,15 +335,15 @@ gestures_write() {
         echo "FL_TIMEOUT=${FL_TIMEOUT:-0}"
         echo "ROTATE=$(rot_deg)"
     } > "$W/gestures.tmp" && mv -f "$W/gestures.tmp" "$W/gestures"
-    # 留一份在 logs/ 里：插 USB 就能确认底边上滑到底是“直接返回”还是“先弹按钮”
+    # Keep a copy in logs/: plug in USB to check whether the bottom-edge swipe is "go back directly" or "show button first"
     mkdir -p "$VD/logs" 2>/dev/null || true
     cp -f "$W/gestures" "$VD/logs/gestures.txt" 2>/dev/null || true
 }
 
-# Android 当前默认网络的 netId（dumpsys 里 NetworkAgentInfo 的 network{NNN}）。
-# 以前硬编码 100；Wi-Fi 重连后网络 id 可能变了，DNS 就下发到了不存在的网络上。
+# netId of Android's current default network (network{NNN} of NetworkAgentInfo in dumpsys).
+# Used to be hard-coded 100; after a Wi-Fi reconnect the network id can change and DNS went to a network that no longer exists.
 android_netid() {
-    # dumpsys 不便宜：结果缓存 2 分钟，避免每次 dns_apply 都跑一遍
+    # dumpsys is not cheap: cache the result for 2 minutes instead of running it on every dns_apply
     _c="$W/android.netid"
     _now=$(date +%s)
     _mt=$(stat -c %Y "$_c" 2>/dev/null || echo 0)
@@ -357,8 +362,8 @@ dns_apply() {
         tencent) ANDROID_DNS="119.29.29.29 182.254.116.116"; d1=119.29.29.29; d2=182.254.116.116 ;;
         google)  ANDROID_DNS="8.8.8.8 8.8.4.4"; d1=8.8.8.8; d2=8.8.4.4 ;;
         *)
-            # auto：优先用 DHCP / 路由器给的 DNS。公司、校园网经常屏蔽 223.5.5.5 这类外部 DNS，
-            # 硬写它就会出现“已连接、IP 能通，但网页/应用全都解析不了 = 没有网”。外部 DNS 只做兜底。
+            # auto: prefer the DNS from DHCP / the router. Company and campus networks often block external DNS like 223.5.5.5;
+            # hard-coding it gives "connected, IP reachable, but no web page / app can resolve = no internet". External DNS is only a fallback.
             _res=$(readlink -f /etc/resolv.conf 2>/dev/null || echo /etc/resolv.conf)
             _pfx=
             case "$_ip" in *.*.*.*) _pfx=${_ip%.*}. ;; esac
@@ -369,21 +374,21 @@ dns_apply() {
                         function onlink(d) { return (gw != "" && d == gw) || (pfx != "" && index(d, pfx) == 1) }
                         { if (priv($0) && !onlink($0)) next; if (!seen[$0]++) print }
                       ' | head -n 4 | tr '\n' ' ')
-            # 过滤后为空（例如 resolv.conf 里只有旧网络的私网 DNS）就用外部 DNS，
-            # 不能把过滤掉的旧 DNS 再捡回来，否则还是会“连接成功但域名解析不了”。
+            # If filtering leaves nothing (e.g. resolv.conf only has the old network's private DNS), use external DNS;
+            # never pick the filtered-out old DNS back up, or it is "connected but names don't resolve" again.
             if [ -n "$_ddns" ]; then ANDROID_DNS="$_ddns 223.5.5.5"; else ANDROID_DNS="223.5.5.5 223.6.6.6"; fi
             t "dns: auto -> $ANDROID_DNS (ip=${_ip:-?} gw=${_gw:-?})"
             set -- $ANDROID_DNS; d1=$1; d2=${2:-$1} ;;
     esac
     hostnet_write 2>/dev/null || true
-    # 没有地址 / 默认路由时不要碰 netd：Android 还没有可用的默认网络，
-    # 这时反复 setnetdns / flushdefaultif 会把 netd 的 binder 线程卡在 100% CPU，
-    # 整个系统（微信读书、多看）跟着 ANR。等 WiFi 真正拿到租约后再下发。
+    # No address / default route: do not touch netd. Android has no usable default network yet;
+    # repeated setnetdns / flushdefaultif then pins netd's binder threads at 100% CPU
+    # and the whole system (WeRead, Duokan) ANRs with it. Push DNS only once Wi-Fi really has a lease.
     if [ -z "$_ip" ] || [ -z "$_gw" ]; then
         t "dns: no default network yet (ip=${_ip:-?} gw=${_gw:-?}), skip netd"
         return 0
     fi
-    # auto：DNS 由 DHCP / ConnectivityService / VdHostNet 下发，不再额外跑 ndc resolver。
+    # auto: DNS comes from DHCP / ConnectivityService / VdHostNet; no extra ndc resolver run.
     if [ "$DNS_MODE" = auto ]; then
         t "dns: auto: resolver left to DHCP/Android"
         return 0
@@ -393,24 +398,24 @@ dns_apply() {
         P=$pid
         _nid=$(android_netid)
         case "$_nid" in ''|*[!0-9]*) _nid= ;; esac
-        # 只写真实存在的默认网络。以前固定再写一遍 100：Wi-Fi 重连后网络 id
-        # 早就不是 100，往一个不存在的网络写 DNS 没有意义，反而会让 netd 变慢/卡住。
+        # Only write the default network that really exists. We used to also always write 100: after a Wi-Fi reconnect the
+        # network id is long past 100; writing DNS to a non-existent network is pointless and makes netd slow / stuck.
         if [ -n "$_nid" ]; then
             _ids=$_nid
         elif [ "$DNS_MODE" != auto ]; then
-            _ids=100      # 旧版本默认网络 id；只有手动指定 DNS 时才兜底
+            _ids=100      # Old default network id; fallback only when DNS is set manually
         else
             _ids=
             t "dns: auto: no netid yet, keep DHCP DNS"
         fi
         for _id in $_ids; do
-            # ndc 走 chroot 进 Android：容器忙时可能卡很久，限 4 秒，别把连接收尾一起拖住
+            # ndc chroots into Android: can hang a long time when the container is busy; cap at 4 s so it doesn't drag down connection wrap-up
             if type vd_timeout >/dev/null 2>&1; then
                 vd_timeout 4 $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns $_id '' $d1 $d2" >/dev/null 2>&1 || true
             else
                 $(vd_in) /system/bin/sh -c "export ANDROID_DATA=/data ANDROID_ROOT=/system PATH=/system/bin; ndc resolver setnetdns $_id '' $d1 $d2" >/dev/null 2>&1 || true
             fi
         done
-        # 不再 flushdefaultif：没有默认网络时它会让 netd 的 resolver 循环。
+        # No more flushdefaultif: without a default network it makes netd's resolver loop.
     fi
 }

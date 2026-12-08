@@ -142,7 +142,7 @@ wa_logtail() {
         fsck) lf=$VD/logs/resize.log ;;
         *)    lf=$LOG ;;
     esac
-    [ -f "$lf" ] && [ ! -L "$lf" ] || { echo "(暂无日志)"; return; }
+    [ -f "$lf" ] && [ ! -L "$lf" ] || { echo "$(L "(no log yet)" "(暂无日志)")"; return; }
     tail -n "$nl" "$lf" 2>/dev/null | tr -d '\000' | tail -c 524288
 }
 
@@ -185,7 +185,7 @@ wa_wifipsk() {
     echo "ok=1"
 }
 
-# 字体导入：data = "<应用私有目录里的绝对路径>|<文件名>"。root 移进 Fonts 并 chown 给 VeraHome。
+# Font import: data = "<absolute path in the app's private dir>|<file name>". Root moves it into Fonts and chowns it to VeraHome.
 wa_fontput() {
     pair=$1; src=${pair%%|*}; name=${pair#*|}
     case "$name" in ''|.*|*/*) echo "ok=0"; echo "error=name"; return 0 ;; esac
@@ -198,7 +198,7 @@ wa_fontput() {
         *) echo "ok=0"; echo "error=source"; return 0 ;;
     esac
     [ -f "$host_src" ] || { echo "ok=0"; echo "error=nofile"; return 0; }
-    # Android 的 /data/media/0/Fonts 是 bind 到设备包的 fonts/（container.sh），不是 sys/data 下的目录
+    # Android's /data/media/0/Fonts is bind-mounted to the package's fonts/ (container.sh), not a directory under sys/data
     d=$VD/fonts
     mkdir -p "$d" 2>/dev/null || { echo "ok=0"; echo "error=mkdir"; return 0; }
     final=$name; base=${name%.*}; ext=; [ "$base" != "$name" ] && ext=.${name##*.}; k=2

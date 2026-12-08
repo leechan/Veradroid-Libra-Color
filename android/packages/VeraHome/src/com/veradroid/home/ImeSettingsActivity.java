@@ -16,9 +16,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 系统里没有“设置”应用，第三方输入法（讯飞、搜狗、同文、微信输入法等）引导页在“第一步：启用输入法”时
- * 发 android.settings.INPUT_METHOD_SETTINGS 没人接。这里接住：列出全部已安装的输入法，
- * 点选后自动写入 ENABLED_INPUT_METHODS（保留已启用项和自带 VeraIME）并设为默认输入法。
+ * There is no "Settings" app in the system, so when third-party input methods (iFlytek, Sogou, Trime, WeChat Keyboard etc.) reach "Step 1: enable the input method"
+ * in their setup guide, nobody handles android.settings.INPUT_METHOD_SETTINGS. This page does: it lists all installed input methods and,
+ * on selection, writes ENABLED_INPUT_METHODS (keeping already enabled ones and the built-in VeraIME) and makes it the default input method.
  */
 public class ImeSettingsActivity extends Activity {
     private boolean handled;
@@ -30,7 +30,7 @@ public class ImeSettingsActivity extends Activity {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         final List<InputMethodInfo> list = imm == null ? null : imm.getInputMethodList();
         if (list == null || list.isEmpty()) {
-            VeraToast.show(getApplicationContext(), "未找到已安装的输入法");
+            VeraToast.show(getApplicationContext(), L.s("No installed input methods found", "未找到已安装的输入法"));
             setResult(RESULT_CANCELED);
             finish();
             overridePendingTransition(0, 0);
@@ -69,18 +69,18 @@ public class ImeSettingsActivity extends Activity {
             String label = cs != null && cs.length() > 0 ? cs.toString() : id;
             rawLabels[i] = label;
             if (id.equals(currentDefault)) {
-                displayLabels[i] = label + "（当前默认）";
+                displayLabels[i] = label + L.s(" (current default)", "（当前默认）");
                 selected = i;
             } else if (enabledBaseIds.contains(id)) {
-                displayLabels[i] = label + "（已启用）";
+                displayLabels[i] = label + L.s(" (enabled)", "（已启用）");
             } else {
                 displayLabels[i] = label;
             }
         }
 
         Dialog d = new VeraDialog.Builder(this)
-            .title("输入法切换")
-            .message("选择一个已安装的输入法，系统会自动启用并设为默认。")
+            .title(L.s("Input method", "输入法切换"))
+            .message(L.s("Pick an installed input method; it will be enabled and made the default.", "选择一个已安装的输入法，系统会自动启用并设为默认。"))
             .items(displayLabels, new VeraDialog.OnPick() {
                 @Override public void onPick(int index) {
                     handled = true;
@@ -88,7 +88,7 @@ public class ImeSettingsActivity extends Activity {
                 }
             })
             .selected(selected)
-            .negative("取消", new Runnable() {
+            .negative(L.s("Cancel", "取消"), new Runnable() {
                 @Override public void run() {
                     handled = true;
                     setResult(RESULT_CANCELED);
@@ -117,7 +117,7 @@ public class ImeSettingsActivity extends Activity {
         if (!enabledBaseIds.contains(chosenId)) {
             nextEnabled.add(chosenId);
         }
-        // 保留已安装的 VeraIME，避免用户切到异常输入法后失去键盘输入能力
+        // keep the installed VeraIME, so the user does not lose keyboard input after switching to a broken input method
         for (int i = 0; i < list.size(); i++) {
             InputMethodInfo info = list.get(i);
             if ("com.veradroid.ime".equals(info.getPackageName())) {
@@ -140,10 +140,10 @@ public class ImeSettingsActivity extends Activity {
             ok = false;
         }
         if (ok) {
-            VeraToast.show(getApplicationContext(), "已启用并切换为：" + label);
+            VeraToast.show(getApplicationContext(), L.s("Enabled and switched to: ", "已启用并切换为：") + label);
             setResult(RESULT_OK);
         } else {
-            VeraToast.show(getApplicationContext(), "切换输入法失败");
+            VeraToast.show(getApplicationContext(), L.s("Could not switch input method", "切换输入法失败"));
             setResult(RESULT_CANCELED);
         }
         finish();

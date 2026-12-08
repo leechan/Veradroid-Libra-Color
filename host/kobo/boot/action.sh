@@ -15,6 +15,8 @@ if [ "$1" != poke ]; then
     echo "[$(date +%T)] action $1 $2" >> "$AL"
 fi
 [ -f "$SYS/settings.conf" ] && . "$SYS/settings.conf"
+# Badge text in the UI language (UI_LANG from settings.conf above; common.sh is not sourced here)
+type L >/dev/null 2>&1 || L() { if [ "${UI_LANG:-en}" = zh ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 _m=$(kobo_model); [ -f "$VD/models/$_m.conf" ] && . "$VD/models/$_m.conf"
 kobo_light_init
 
@@ -37,7 +39,7 @@ watch_ctl() {
           act.home) echo "[$(date +%T)] no response: $1 -> forced HOME key" >> "$AL"; send home; rm -f "$X/ctl/$1" ;;
           act.back) echo "[$(date +%T)] no response: $1 -> forced BACK key" >> "$AL"; send back; rm -f "$X/ctl/$1" ;;
           act.panel) echo "[$(date +%T)] no response: $1 -> start PanelActivity" >> "$AL"; send panel; rm -f "$X/ctl/$1" ;;
-          *) echo "[$(date +%T)] no response: $1" >> "$AL"; badge 3000 "$POS" stuck "NO RESPONSE|没有响应|长按左下角返回 Kobo" ;;
+          *) echo "[$(date +%T)] no response: $1" >> "$AL"; badge 3000 "$POS" stuck "NO RESPONSE|$(L "No response" "没有响应")|$(L "Long-press bottom-left to return to Kobo" "长按左下角返回 Kobo")" ;;
       esac
     ) </dev/null >/dev/null 2>&1 &
 }
@@ -65,7 +67,7 @@ step_light() {
     [ "$1" = "+" ] && n=$((cur + 10)) || n=$((cur - 10))
     [ "$n" -lt 0 ] && n=0; [ "$n" -gt 100 ] && n=100
     kobo_light_set "$n"
-    hint light "LIGHT|亮度 ${n}%"
+    hint light "LIGHT|$(L "Brightness ${n}%" "亮度 ${n}%")"
 }
 
 step_warmth() {
@@ -73,36 +75,36 @@ step_warmth() {
     [ "$1" = "+" ] && n=$((cur + 3)) || n=$((cur - 3))
     [ "$n" -lt 0 ] && n=0; [ "$n" -gt 24 ] && n=24
     kobo_warmth_set "$n"
-    hint warm "WARMTH|暖光 $((n * 100 / 24))%"
+    hint warm "WARMTH|$(L "Warmth" "暖光") $((n * 100 / 24))%"
 }
 
 run_action() {
     case "$1" in
         ''|none) ;;
         back|home|panel|switch|appopt)
-            # 底边上滑：直接执行，不要再亮 "返回 / 桌面" 的小按钮（每个动作都会亮 800ms）
-            case "$1" in back|home) ;; panel) ;; switch) hint switch "SWITCH APPS|切换" ;; esac
+            # Bottom-edge swipe up: act at once, do not flash the small "Back / Home" button (each action would light it for 800 ms)
+            case "$1" in back|home) ;; panel) ;; switch) hint switch "SWITCH APPS|$(L "Switch" "切换")" ;; esac
             touch "$X/ctl/act.$1"; watch_ctl "act.$1" ;;
-        kindle|return) hint kindle "KOBO|返回 Kobo"; send exit ;;
-        clear|refresh) hint clear "REFRESH|清残影"; [ -p "$X/epd.fifo" ] && kill -0 "$(cat "$W/epd.pid" 2>/dev/null)" 2>/dev/null && fifo_put FULL ;;
-        invert) hint invert "INVERT|反色"; send invert ;;
-        stop) hint power "STOP|关闭 Android"; send stop ;;
-        restart) hint restart "RESTART|重启 Android"; send restart ;;
-        screenshot) hint camera "SCREENSHOT|截图"; send screenshot ;;
+        kindle|return) hint kindle "KOBO|$(L "Back to Kobo" "返回 Kobo")"; send exit ;;
+        clear|refresh) hint clear "REFRESH|$(L "Clear ghosting" "清残影")"; [ -p "$X/epd.fifo" ] && kill -0 "$(cat "$W/epd.pid" 2>/dev/null)" 2>/dev/null && fifo_put FULL ;;
+        invert) hint invert "INVERT|$(L "Invert" "反色")"; send invert ;;
+        stop) hint power "STOP|$(L "Stop Android" "关闭 Android")"; send stop ;;
+        restart) hint restart "RESTART|$(L "Restart Android" "重启 Android")"; send restart ;;
+        screenshot) hint camera "SCREENSHOT|$(L "Screenshot" "截图")"; send screenshot ;;
         frontlight|lighton|lightoff)
             frontlight "$1"
-            [ "$(kobo_light_get)" = 0 ] && hint light "LIGHT|前光 关" || hint light "LIGHT|前光 开" ;;
+            [ "$(kobo_light_get)" = 0 ] && hint light "LIGHT|$(L "Front light off" "前光 关")" || hint light "LIGHT|$(L "Front light on" "前光 开")" ;;
         light+) step_light "+" ;;
         light-) step_light "-" ;;
         sleep) power_send sleep ;;
         wake)  power_send wake ;;
         power) power_send toggle ;;
         wifi)
-            if [ "$(kobo_wifi_enabled)" = 1 ]; then hint wifi "WI-FI|Wi-Fi 关"; send "wifi 0"
-            else hint wifi "WI-FI|Wi-Fi 开"; send "wifi 1"; fi ;;
+            if [ "$(kobo_wifi_enabled)" = 1 ]; then hint wifi "WI-FI|$(L "Wi-Fi off" "Wi-Fi 关")"; send "wifi 0"
+            else hint wifi "WI-FI|$(L "Wi-Fi on" "Wi-Fi 开")"; send "wifi 1"; fi ;;
         app.*)
             pkg=${1#app.}
-            case "$pkg" in ''|*[!A-Za-z0-9._]*) ;; *) hint app "OPEN APP|打开应用"; echo "$pkg" > "$X/ctl/app.tmp" && mv -f "$X/ctl/app.tmp" "$X/ctl/app"; watch_ctl app ;; esac ;;
+            case "$pkg" in ''|*[!A-Za-z0-9._]*) ;; *) hint app "OPEN APP|$(L "Open app" "打开应用")"; echo "$pkg" > "$X/ctl/app.tmp" && mv -f "$X/ctl/app.tmp" "$X/ctl/app"; watch_ctl app ;; esac ;;
     esac
 }
 
@@ -122,7 +124,7 @@ case "$1" in
     power)  power_send toggle ;;
     sleep)  power_send sleep ;;
     wake)   power_send wake ;;
-    hint)   : ;;   # 输入层每次返回都会发 hint back（之前就是它画的 “BACK|返回” 按钮）：不再显示
+    hint)   : ;;   # The input layer sends hint back on every Back (it used to draw the "BACK" button): no longer shown
     poke)   touch "$W/lastinput" "$X/lasttouch" 2>/dev/null || true
             chmod 644 "$X/lasttouch" 2>/dev/null || true
             if [ "${WIFI_PS:-auto}" = auto ] && [ ! -f "$W/wifi.ps" ] && [ ! -f "$W/sleeping" ] && [ ! -f "$W/saver_frozen" ] && [ -w /sys/module/8723ds/parameters/rtw_power_mgnt ]; then

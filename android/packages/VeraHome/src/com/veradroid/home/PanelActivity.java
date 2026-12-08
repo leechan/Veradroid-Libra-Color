@@ -5,7 +5,7 @@ import android.app.Activity;
 import android.os.Bundle;
 
 /**
- * 下拉面板现在是悬浮窗口（见 {@link Panel}），不再是 Activity。这个类只为旧的入口留着：谁启动它，就打开面板然后自己退出。
+ * The pull-down panel is now a floating window (see {@link Panel}), not an Activity. This class only stays for old entry points: whoever starts it opens the panel, then it exits.
  */
 public class PanelActivity extends Activity {
     @Override protected void onCreate(Bundle b) {

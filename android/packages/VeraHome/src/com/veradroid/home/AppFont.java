@@ -7,24 +7,24 @@ import android.content.SharedPreferences;
 import android.provider.Settings;
 
 /**
- * 每个应用单独的字号。Android 7.1 只有一个全局的 Settings.System.FONT_SCALE，所以做法是：
- * 前台换成设了字号的应用时把全局值改成它的，回到桌面（或换到没设的应用）时改回用户自己的全局值。
+ * Per-app font size. Android 7.1 has only one global Settings.System.FONT_SCALE, so:
+ * when an app with its own size comes to the front, set the global value to its size; back on Home (or in an app without one), restore the user's own global value.
  *
- * - 用户自己的全局值存在 home 偏好 font_user；第一次要改之前从系统里记下来。
- * - font_active = 当前全局值是被哪个应用改的（空 = 没改）。开机后系统里留着的可能是上次某个应用的值，
- *   靠这个标记才不会把它当成用户的值记下来。
- * - 只在值真的变了时才写：写一次 FONT_SCALE = 前台应用整个重新排版，墨水屏上就是一次整屏重画。
+ * - The user's own global value is stored in the home pref font_user; read from the system before the first change.
+ * - font_active = which app changed the current global value (empty = unchanged). After boot the system may still hold the last app's value;
+ *   this marker keeps it from being recorded as the user's value.
+ * - Write only when the value really changes: each write of FONT_SCALE re-lays out the whole foreground app, i.e. a full-screen redraw on e-ink.
  */
 final class AppFont {
-    static final String[] LABELS = { "跟随", "小", "标准", "大", "特大" };
+    static final String[] LABELS = L.a(new String[] { "Default", "Small", "Normal", "Large", "Extra large" }, new String[] { "跟随", "小", "标准", "大", "特大" });
     static final float[] VALUES = { 0f, 0.85f, 1.0f, 1.4f, 2.0f };
 
-    /** 我们自己盖在别的应用上面的页面：它们到前台时不动字号（否则一开面板应用就要重排一次）。 */
+    /** Our own pages overlaid on other apps: the font size is not touched when they come to the front (otherwise opening the panel would make the app re-lay out). */
     private static final String[] OVERLAYS = { ".PanelActivity", ".SwitcherActivity", ".WifiActivity", ".BluetoothActivity", ".SettingsActivity", ".HostSettingsActivity", ".AppDisplayActivity" };
 
     private AppFont() { }
 
-    /** cls 是我们自己盖在别的应用上面的页面 */
+    /** cls is one of our own pages overlaid on other apps */
     static boolean overlay(String cls) {
         if (cls == null) return false;
         for (String o : OVERLAYS) if (cls.endsWith(o)) return true;
@@ -33,7 +33,7 @@ final class AppFont {
 
     private static SharedPreferences prefs(Context c) { return Store.prefs(c, "home"); }
 
-    /** 这个应用设的字号；0 = 跟随全局。 */
+    /** Font size set for this app; 0 = follow the global value. */
     static float get(Context c, String pkg) {
         try { return prefs(c).getFloat("appfont_" + pkg, 0f); } catch (Throwable t) { return 0f; }
     }
@@ -49,7 +49,7 @@ final class AppFont {
         e.commit();
     }
 
-    /** 用户在面板 / 设置里改了全局字号：记成用户的值，并且立刻生效。 */
+    /** The user changed the global font size in the panel / settings: record it as the user's value and apply it at once. */
     static synchronized void setUser(Context c, float v) {
         prefs(c).edit().putFloat("font_user", v).putString("font_active", "").commit();
         write(c, v);
@@ -59,17 +59,17 @@ final class AppFont {
         try { return Settings.System.getFloat(c.getContentResolver(), Settings.System.FONT_SCALE, 1.0f); } catch (Throwable t) { return 1.0f; }
     }
 
-    /** 用户自己的全局字号。 */
+    /** The user's own global font size. */
     static synchronized float user(Context c) {
         SharedPreferences p = prefs(c);
         if (p.contains("font_user")) return p.getFloat("font_user", 1.0f);
         float cur = current(c);
-        if (p.getString("font_active", "").length() > 0) return 1.0f;   // 系统里是某个应用的值，不能当成用户的
+        if (p.getString("font_active", "").length() > 0) return 1.0f;   // the system holds some app's value, not the user's
         p.edit().putFloat("font_user", cur).commit();
         return cur;
     }
 
-    /** 前台换了：pkg / cls 是新的前台应用和它最上面的 Activity。 */
+    /** Foreground changed: pkg / cls are the new foreground app and its top Activity. */
     static synchronized void forForeground(Context c, String pkg, String cls) {
         if (pkg == null || pkg.length() == 0) return;
         if (pkg.equals(c.getPackageName())) {
@@ -79,12 +79,12 @@ final class AppFont {
         }
         float want = get(c, pkg);
         if (want <= 0f) { restore(c); return; }
-        user(c);                                        // 先把用户的值记下来（没记过的话）
+        user(c);                                        // record the user's value first (if not recorded yet)
         prefs(c).edit().putString("font_active", pkg).commit();
         write(c, want);
     }
 
-    /** 回到用户自己的全局值（只在之前被某个应用改过时才写）。 */
+    /** Restore the user's own global value (written only if an app changed it before). */
     static synchronized void restore(Context c) {
         SharedPreferences p = prefs(c);
         if (p.getString("font_active", "").length() == 0) return;

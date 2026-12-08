@@ -4,12 +4,12 @@ import android.content.Context;
 import android.content.Intent;
 
 /**
- * 盖在当前应用上面的“设置”（下拉面板的 设置 / 全部设置、宿主的 settings 动作）：单独的任务（taskAffinity
- * com.veradroid.home.settings，不进最近任务），用 NEW_TASK 打开。在根页按返回或点右上角 ✕ 就 finish，
- * 回到原来在前台的那个应用——那个应用没有被切到桌面、也不会重开。
+ * "Settings" overlaid on the current app (Settings / All settings in the pull-down panel, the host's settings action): a separate task (taskAffinity
+ * com.veradroid.home.settings, not in recents), opened with NEW_TASK. Back on the root page or the ✕ at the top right finishes it,
+ * returning to the app that was in front; that app was never switched to Home and does not reopen.
  *
- * 界面和桌面里“我的”下面的设置是同一套代码：它就是 HomeActivity 换了个模式（standalone），只搭“我的”和点开的设置页
- * （方块风格），或者经典的设置分类（经典风格）；不搭首页 / 文件 / 应用、不预先搭别的页、不挂小部件宿主、不做桌面的那些事。
+ * The UI is the same code as the settings under "Me" on Home: it is HomeActivity in another mode (standalone), building only "Me" and the opened settings page
+ * (block style) or the classic settings categories (classic style); no home / files / apps pages, no pre-building, no widget host, none of the launcher work.
  */
 public class SettingsActivity extends HomeActivity {
     static void open(Context c) {

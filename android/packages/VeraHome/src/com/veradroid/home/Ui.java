@@ -19,7 +19,7 @@ import android.widget.TextView;
 
 /** Plain black-and-white widgets for the e-ink panel: thin black frames, pressed = inverted, no shadows or ripples. */
 final class Ui {
-    /** 时间格式：设置 → 外观里可以选 12 小时制（默认 24 小时）。 */
+    /** Time format: Settings → Appearance can choose 12-hour (24-hour by default). */
     static String clockPattern(Context c) {
         try { return Store.prefs(c, "home").getBoolean("clock12", false) ? "a h:mm" : "HH:mm"; } catch (Throwable t) { return "HH:mm"; }
     }
@@ -47,7 +47,7 @@ final class Ui {
         return null;
     }
 
-    /** 电量百分比钳位至 0..100（防止满电/驱动异常时显示 105% 等越界值）。 */
+    /** Clamp battery percentage to 0..100 (avoids out-of-range values like 105% when full or on driver glitches). */
     static String clampBat(String raw) {
         if (raw == null) return null;
         try {
@@ -60,7 +60,7 @@ final class Ui {
         }
     }
 
-    /** 消除 Holo 主题默认在顶部绘制的 ~1.5mm 灰色阴影横条（windowContentOverlay）。 */
+    /** Remove the ~1.5mm gray shadow bar the Holo theme draws at the top by default (windowContentOverlay). */
     static void noOverlay(android.app.Activity a) {
         if (a == null) return;
         try {
@@ -72,17 +72,17 @@ final class Ui {
     private Ui() { }
 
     /**
-     * 后台线程（扫书库、读应用列表、解码图标 / 封面 / 壁纸……）一开始调一下：降成后台优先级。单核的老机型（PW4 i.MX6SLL）上
-     * 后台线程和主线程同优先级时各分一半 CPU，主页的第一帧和点按后的重画都要多等一倍；降下来以后主线程闲着时它照样全速跑。
+     * Call at the start of background threads (library scan, app list, decoding icons / covers / wallpapers...): drops to background priority. On old single-core models (PW4 i.MX6SLL)
+     * a background thread at the main thread's priority gets half the CPU, so Home's first frame and redraws after a tap take twice as long; lowered, it still runs at full speed when the main thread is idle.
      */
-    /** 单核机型（PW4 i.MX6SLL、KT4 等）：主线程上能省的预先工作（预搭设置页之类）少做一些。 */
+    /** Single-core models (PW4 i.MX6SLL, KT4 etc.): do less optional up-front work on the main thread (such as pre-building the settings page). */
     static final boolean ONE_CORE = Runtime.getRuntime().availableProcessors() <= 1;
 
     static void lowPriority() {
         try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); } catch (Throwable ignored) { }
     }
 
-    /** 后台优先级的单线程执行器（{@link #lowPriority}）。 */
+    /** Single-thread executor at background priority ({@link #lowPriority}). */
     static java.util.concurrent.ExecutorService lowExecutor(final String name) {
         return java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
             @Override public Thread newThread(final Runnable r) {
@@ -105,7 +105,7 @@ final class Ui {
     }
 
     static Drawable frame(Context c, boolean filled) {
-        // 方块风格：直角黑框（墨水屏上不画按下状态，见 fast()），和 Blocks 的控件一样
+        // block style: square black frame (no pressed state drawn on e-ink, see fast()), same as Blocks controls
         if (Blocks.on(c)) return filled ? Blocks.plainFilled(c) : Blocks.plain(c);
         GradientDrawable normal = new GradientDrawable();
         normal.setColor(filled ? Color.BLACK : Color.WHITE);
@@ -145,11 +145,11 @@ final class Ui {
     }
 
     /**
-     * 点按在抬手时立刻生效，不先画“按下”状态：墨水屏上按下高亮是多出来的一帧（显示桥还要为这块小变化等 70 ms），
-     * 以前的流程是 按下→高亮帧→抬起→（排队）点击→新页面。可以长按的控件不动，仍走系统的处理。
-     * 手指移出控件（或被外面的滚动接管）就不算点击。
+     * A tap takes effect immediately on release without first drawing a "pressed" state: on e-ink the pressed highlight is an extra frame (the display bridge also waits 70 ms for that small change);
+     * the old flow was press → highlight frame → release → (queued) click → new page. Views that can be long-pressed are left alone and use the system's handling.
+     * Moving the finger out of the view (or a scroll outside taking over) cancels the click.
      */
-    /** 所有弹窗共用的底：白纸 + 2px 黑边 + 14dp 圆角（以前各处 4/6/直角混用）。 */
+    /** Shared base for all dialogs: white paper + 2px black border + 14dp rounded corners (various places used to mix 4/6/square). */
     static GradientDrawable dialogBg(Context c) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.WHITE);
@@ -158,7 +158,7 @@ final class Ui {
         return bg;
     }
 
-    /** 弹窗后面的遮罩：整页压一层浅灰，弹窗区域更突出（墨水屏只多刷一次，不会一直闪）。 */
+    /** Scrim behind dialogs: a light gray layer over the whole page so the dialog stands out (only one extra e-ink refresh, no constant flashing). */
     static void dimBehind(android.app.Dialog d) {
         Window w = d.getWindow();
         if (w == null) return;
@@ -166,7 +166,7 @@ final class Ui {
         w.setDimAmount(0.22f);
     }
 
-    /** 弹窗里是整页内容时，用硬件翻页键 / 音量键 / 方向键翻页。 */
+    /** When a dialog holds a whole page of content, turn pages with hardware page keys / volume keys / arrow keys. */
     static void pageKeys(final android.app.Dialog d, final PageScrollView sv) {
         d.setOnKeyListener(new android.content.DialogInterface.OnKeyListener() {
             @Override public boolean onKey(android.content.DialogInterface di, int code, KeyEvent e) {
@@ -175,7 +175,7 @@ final class Ui {
                 if (code == KeyEvent.KEYCODE_PAGE_DOWN || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_DPAD_DOWN) dir = 1;
                 else if (code == KeyEvent.KEYCODE_PAGE_UP || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_DPAD_UP) dir = -1;
                 if (dir == 0) return false;
-                if (e.getRepeatCount() > 0) return true;   // 长按重复事件吃掉，但不再翻（否则一按就一串刷新）
+                if (e.getRepeatCount() > 0) return true;   // swallow long-press repeats without turning (otherwise one press means a string of refreshes)
                 if (sv.page(dir)) sv.postInvalidate();
                 return true;
             }
@@ -208,9 +208,9 @@ final class Ui {
     }
 
     /**
-     * 抬手的点按排到这次触摸分发之后再执行（和系统 View.onTouchEvent 的 PerformClick 一样 post 出去）。
-     * 点按常常重搭页面（removeAllViews / 换页）：在分发途中同步改控件树，ViewGroup 正在遍历的 TouchTarget 会指向已回收的
-     * 对象，resetCancelNextUpFlag 空指针，主页崩溃（KT5 上有卡住的第二个触点时）。只是往后排一条消息，不会变慢。
+     * Run the tap on release after this touch dispatch (posted, like the PerformClick in the system's View.onTouchEvent).
+     * Taps often rebuild the page (removeAllViews / page change): changing the view tree synchronously mid-dispatch leaves the TouchTarget the ViewGroup is iterating pointing
+     * at a recycled object, resetCancelNextUpFlag throws an NPE and Home crashes (on KT5 with a stuck second touch point). It only queues one message, no slowdown.
      */
     static void clickAfterDispatch(final View v) {
         if (!v.post(new Runnable() { @Override public void run() { if (v.isAttachedToWindow()) v.performClick(); } })) v.performClick();

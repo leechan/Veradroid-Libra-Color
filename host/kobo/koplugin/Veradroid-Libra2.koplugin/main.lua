@@ -8,6 +8,13 @@ local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local _ = require("gettext")
 
+-- Menu texts follow KOReader's UI language: Chinese when it starts with "zh", English otherwise.
+local function T(en, zh)
+    local lang = G_reader_settings and G_reader_settings:readSetting("language") or ""
+    if type(lang) == "string" and lang:sub(1, 2) == "zh" then return zh end
+    return en
+end
+
 local VeradroidLibra2 = WidgetContainer:extend {
     name = "Veradroid-Libra2",
     is_doc_only = false,
@@ -48,38 +55,39 @@ function VeradroidLibra2:addToMainMenu(menu_items)
         sorting_hint = "tools",
         sub_item_table = {
             {
-                text = _("启动 Veradroid-Libra2 (Android)"),
+                text = T("Start Veradroid-Libra2 (Android)", "启动 Veradroid-Libra2 (Android)"),
                 callback = function()
                     self:startVeraDroid()
                 end,
             },
             {
-                text = _("停止 Veradroid-Libra2"),
+                text = T("Stop Veradroid-Libra2", "停止 Veradroid-Libra2"),
                 callback = function()
                     os.execute("/bin/sh " .. STOP .. " </dev/null >/dev/null 2>&1 &")
                     UIManager:show(InfoMessage:new {
-                        text = _("已发送停止指令。"),
+                        text = T("Stop command sent.", "已发送停止指令。"),
                         timeout = 2,
                     })
                 end,
             },
             {
-                text = _("应用离线升级包"),
+                text = T("Apply offline update package", "应用离线升级包"),
                 callback = function()
                     self:applyUpdate()
                 end,
             },
             {
-                text = _("查看运行状态与版本"),
+                text = T("Status and version", "查看运行状态与版本"),
                 callback = function()
-                    local st = isRunning() and "运行中" or "未运行"
-                    local ver = readLine(VD .. "/VERSION") or "未知"
-                    local img = fileExists(VD .. "/veradroid-sys.img") and "已初始化" or "未初始化（首次启动将自动创建）"
+                    local st = isRunning() and T("running", "运行中") or T("not running", "未运行")
+                    local ver = readLine(VD .. "/VERSION") or T("unknown", "未知")
+                    local img = fileExists(VD .. "/veradroid-sys.img") and T("initialized", "已初始化")
+                        or T("not initialized (created automatically on first start)", "未初始化（首次启动将自动创建）")
                     UIManager:show(InfoMessage:new {
-                        text = "Veradroid-Libra2 状态：" .. st
-                            .. "\n当前版本：" .. ver
-                            .. "\n系统镜像：" .. img
-                            .. "\n安装目录：" .. VD,
+                        text = T("Veradroid-Libra2 status: ", "Veradroid-Libra2 状态：") .. st
+                            .. T("\nVersion: ", "\n当前版本：") .. ver
+                            .. T("\nSystem image: ", "\n系统镜像：") .. img
+                            .. T("\nInstall folder: ", "\n安装目录：") .. VD,
                     })
                 end,
             },
@@ -90,13 +98,13 @@ end
 function VeradroidLibra2:startVeraDroid()
     if not fileExists(BOOT) then
         UIManager:show(InfoMessage:new {
-            text = "未找到 Veradroid-Libra2 启动脚本：\n" .. BOOT,
+            text = T("Veradroid-Libra2 launch script not found:\n", "未找到 Veradroid-Libra2 启动脚本：\n") .. BOOT,
         })
         return
     end
     local msg = fileExists(VD .. "/veradroid-sys.img")
-        and _("正在启动 Veradroid-Libra2，请稍候…")
-        or _("首次启动：将自动初始化 Android 系统镜像（约 1–2 分钟），请稍候…")
+        and T("Starting Veradroid-Libra2, please wait…", "正在启动 Veradroid-Libra2，请稍候…")
+        or T("First start: the Android system image will be set up automatically (about 1–2 min), please wait…", "首次启动：将自动初始化 Android 系统镜像（约 1–2 分钟），请稍候…")
     UIManager:show(InfoMessage:new {
         text = msg,
         timeout = 3,
@@ -108,7 +116,7 @@ end
 function VeradroidLibra2:applyUpdate()
     if not fileExists(UPDATER) then
         UIManager:show(InfoMessage:new {
-            text = "未找到离线升级脚本：\n" .. UPDATER,
+            text = T("Offline update script not found:\n", "未找到离线升级脚本：\n") .. UPDATER,
         })
         return
     end
@@ -117,7 +125,7 @@ function VeradroidLibra2:applyUpdate()
     if p then p:close() end
     out = out:gsub("^%s+", ""):gsub("%s+$", "")
     if out == "" then
-        out = "未在 update/ 目录发现可用的升级包。\n请将 Veradroid-Libra2-*.zip 放入：\n" .. VD .. "/update/"
+        out = T("No usable update package found in update/.\nPut Veradroid-Libra2-*.zip into:\n", "未在 update/ 目录发现可用的升级包。\n请将 Veradroid-Libra2-*.zip 放入：\n") .. VD .. "/update/"
     end
     UIManager:show(InfoMessage:new {
         text = out,

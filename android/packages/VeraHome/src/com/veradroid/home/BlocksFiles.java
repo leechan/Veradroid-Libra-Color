@@ -26,20 +26,24 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 方块风格的“文件”标签：最近 / 书籍 / 图片 / 笔记，一页一页翻。只浏览和打开，不删不改（删书在长按菜单里，和经典书库同一套）。
- *  - 最近：书库索引里的书，最近读过 / 放进来的在前（{@link Lib}）。
- *  - 书籍：按文件夹浏览 Books、下载、Kobo 书库。内部存储的文件夹当场列；Kobo 书库走 FUSE 会卡，在后台列，列完再画。
- *  - 图片：{@link Theme#findImages()}（后台找，有缓存）。点一张全屏看，可以设成壁纸。
- *  - 笔记：所有书的书签（阅读器还没有摘录 / 批注）。点一条打开那本书。
+ * Blocks-style "Files" tab: Recent / Books / Images / Notes, turned page by page. Browse and open only, no deleting or editing
+ * (deleting books is in the long-press menu, shared with the classic library).
+ *  - Recent: books in the library index, most recently read / added first ({@link Lib}).
+ *  - Books: browse Books, Download and the Kobo library by folder. Internal-storage folders are listed on the spot; the Kobo library
+ *    goes through FUSE and can stall, so it is listed in the background and drawn when done.
+ *  - Images: {@link Theme#findImages()} (searched in the background, cached). Tap one to view full screen; it can be set as wallpaper.
+ *  - Notes: bookmarks of all books (the reader has no highlights / annotations yet). Tap one to open that book.
  */
 final class BlocksFiles {
-    private static final String[] SEGS = { "最近", "书籍", "图片", "笔记" };
+    private static final String[] SEGS = L.a(new String[] { "Recent", "Books", "Images", "Notes" }, new String[] { "最近", "书籍", "图片", "笔记" });
+    /** Name of the "up one level" row (also how filtered() recognises it). */
+    private static final String UP = L.s("Up one level", "上一级");
     private static final String ROOT = "";
 
     private final BlocksHome h;
     private final HomeActivity a;
     private int seg, page, perPage;
-    /** 排序：0 名称，1 时间（新的在前），2 大小（大的在前）。搜索：只留名字里有这段字的。多选：选中的文件路径。 */
+    /** Sort: 0 name, 1 time (newest first), 2 size (largest first). Search: keep only names containing the text. Multi-select: paths of the picked files. */
     private int sortBy;
     private String query = "";
     private boolean selecting;
@@ -64,13 +68,13 @@ final class BlocksFiles {
 
     void showSeg(int s) { seg = s; page = 0; if (segBar != null) segBar.select(s); render(); }
 
-    /** 点“文件”标签时已经在文件页：回到书籍的最上层。 */
+    /** "Files" tab tapped while already on the files page: go back to the top level of Books. */
     boolean toRoot() {
         if (seg == 1 && !ROOT.equals(path)) { path = ROOT; page = 0; render(); return true; }
         return false;
     }
 
-    /** 返回键：书籍里往上一级。 */
+    /** Back key: go up one level in Books. */
     boolean up() {
         if (seg != 1 || ROOT.equals(path)) return false;
         String p = path;
@@ -83,13 +87,13 @@ final class BlocksFiles {
     }
 
     private static String[][] roots() {
-        return new String[][] { { "Books（内部存储）", Transfer.BOOKS }, { "下载", "/data/media/0/Download" }, { "Kobo 书库", Transfer.KINDLE } };
+        return new String[][] { { L.s("Books (internal storage)", "Books（内部存储）"), Transfer.BOOKS }, { L.s("Download", "下载"), "/data/media/0/Download" }, { L.s("Kobo library", "Kobo 书库"), Transfer.KINDLE } };
     }
 
     View build() {
         LinearLayout pg = new LinearLayout(a);
         pg.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout head = Blocks.pageHead(a, "Local storage / " + BlocksHome.storageUsed() + "% used", "文件", Blocks.squareButton(a, Icons.Kind.MORE, new View.OnClickListener() {
+        LinearLayout head = Blocks.pageHead(a, "Local storage / " + BlocksHome.storageUsed() + "% used", L.s("Files", "文件"), Blocks.squareButton(a, Icons.Kind.MORE, new View.OnClickListener() {
             @Override public void onClick(View v) { menu(); }
         }));
         pg.addView(head);
@@ -100,7 +104,7 @@ final class BlocksFiles {
             @Override public void onPick(int i) { seg = i; page = 0; render(); a.changed(); }
         });
         box.addView(segBar, Blocks.match());
-        // 路径条：左边路径，右边条数
+        // Path bar: path on the left, item count on the right
         LinearLayout pb = new LinearLayout(a);
         pb.setGravity(Gravity.CENTER_VERTICAL);
         pb.setBackground(Blocks.frame(a));
@@ -127,16 +131,16 @@ final class BlocksFiles {
         box.addView(pbox, lp);
         pager = new Blocks.Pager(a, new Blocks.Pager.Listener() { @Override public void onPage(int dir) { turn(dir); } });
         box.addView(pager, Blocks.gap(a, 8));
-        // 多选时翻页条下面一排：已选几个、移动、删除、完成
+        // Row under the pager while multi-selecting: number selected, Move, Delete, Done
         actionBar = new LinearLayout(a);
         actionBar.setGravity(Gravity.CENTER_VERTICAL);
         actionCount = Ui.text(a, "", 15, true);
         actionBar.addView(actionCount, Blocks.weight(1));
-        actionBar.addView(Blocks.button(a, "移动…", false, new View.OnClickListener() { @Override public void onClick(View v) { moveDialog(new ArrayList<String>(picked)); } }));
+        actionBar.addView(Blocks.button(a, L.s("Move…", "移动…"), false, new View.OnClickListener() { @Override public void onClick(View v) { moveDialog(new ArrayList<String>(picked)); } }));
         actionBar.addView(new View(a), Blocks.lp(dp(8), 1));
-        actionBar.addView(Blocks.button(a, "删除…", false, new View.OnClickListener() { @Override public void onClick(View v) { deleteDialog(new ArrayList<String>(picked)); } }));
+        actionBar.addView(Blocks.button(a, L.s("Delete…", "删除…"), false, new View.OnClickListener() { @Override public void onClick(View v) { deleteDialog(new ArrayList<String>(picked)); } }));
         actionBar.addView(new View(a), Blocks.lp(dp(8), 1));
-        actionBar.addView(Blocks.button(a, "完成", true, new View.OnClickListener() { @Override public void onClick(View v) { endSelect(); } }));
+        actionBar.addView(Blocks.button(a, L.s("Done", "完成"), true, new View.OnClickListener() { @Override public void onClick(View v) { endSelect(); } }));
         actionBar.setVisibility(View.GONE);
         box.addView(actionBar, Blocks.gap(a, 8));
         pg.addView(box, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -160,14 +164,14 @@ final class BlocksFiles {
         if (page != before) a.changed();
     }
 
-    /** 一行：左边类型（文件夹图标 / 格式角标），中间名字，右边说明；整行可点。 */
+    /** One row: type on the left (folder icon / format badge), name in the middle, details on the right; the whole row is tappable. */
     private interface Item { String name(); String meta(); String type(); void open(); boolean folder(); File file(); }
 
     private void render() {
         if (list == null || perPage <= 0) return;
         List<Item> items = filtered(items());
         if (actionCount != null) {
-            String ac = "已选 " + picked.size() + " 个";
+            String ac = L.s("Selected: ", "已选 ") + picked.size() + L.s("", " 个");
             if (!ac.contentEquals(actionCount.getText())) actionCount.setText(ac);
             int av = selecting ? View.VISIBLE : View.GONE;
             if (actionBar.getVisibility() != av) actionBar.setVisibility(av);
@@ -181,10 +185,11 @@ final class BlocksFiles {
             list.addView(row(items.get(i)), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowH() - 1));
         }
         if (items.isEmpty()) list.addView(Blocks.empty(a, seg == 2 ? Icons.Kind.IMAGE : seg == 3 ? Icons.Kind.BOOKMARK : seg == 1 ? Icons.Kind.FOLDER : Icons.Kind.BOOK,
-            query.length() > 0 ? "没有找到“" + query + "”" : empty(), query.length() > 0 ? "点右上角，清除搜索" : emptyHint(), loading()), Blocks.match());
-        String p = query.length() > 0 ? "搜索：" + query : seg == 1 ? (ROOT.equals(path) ? "/" : shortPath(path)) : seg == 0 ? "/书库/最近" : seg == 2 ? "/图片" : "/笔记/书签";
+            query.length() > 0 ? L.s("Nothing found for \"", "没有找到“") + query + L.s("\"", "”") : empty(), query.length() > 0 ? L.s("Tap top right to clear the search", "点右上角，清除搜索") : emptyHint(), loading()), Blocks.match());
+        String p = query.length() > 0 ? L.s("Search: ", "搜索：") + query : seg == 1 ? (ROOT.equals(path) ? "/" : shortPath(path))
+            : seg == 0 ? L.s("/Library/Recent", "/书库/最近") : seg == 2 ? L.s("/Images", "/图片") : L.s("/Notes/Bookmarks", "/笔记/书签");
         if (!p.contentEquals(pathText.getText())) pathText.setText(p);
-        String c = items.size() + " 项";
+        String c = items.size() + L.s(" items", " 项");
         if (!c.contentEquals(countText.getText())) countText.setText(c);
         pager.set(page + 1, pages);
     }
@@ -192,31 +197,32 @@ final class BlocksFiles {
     private boolean loading() { return (seg == 2 && findingImages) || (seg == 1 && !ROOT.equals(path) && path.startsWith(Transfer.KINDLE) && !dirCache.containsKey(path)); }
 
     private String empty() {
-        if (loading()) return seg == 2 ? "正在查找图片" : "正在读取文件夹";
+        if (loading()) return seg == 2 ? L.s("Looking for images", "正在查找图片") : L.s("Reading folder", "正在读取文件夹");
         switch (seg) {
-        case 0: return a.libOn() ? "书库里还没有书" : "书库已关闭";
-        case 2: return "没有找到图片";
-        case 3: return "还没有书签";
-        default: return "这个文件夹是空的";
+        case 0: return a.libOn() ? L.s("No books in the library yet", "书库里还没有书") : L.s("Library is off", "书库已关闭");
+        case 2: return L.s("No images found", "没有找到图片");
+        case 3: return L.s("No bookmarks yet", "还没有书签");
+        default: return L.s("This folder is empty", "这个文件夹是空的");
         }
     }
 
     private String emptyHint() {
-        if (loading()) return "Kobo 书库在另一个文件系统上，第一次要读一会儿";
+        if (loading()) return L.s("The Kobo library is on another file system; the first read takes a while", "Kobo 书库在另一个文件系统上，第一次要读一会儿");
         switch (seg) {
-        case 0: return a.libOn() ? "用传书网页传进来，或者放进 Books 文件夹" : "我的 → 桌面与外观 → 更多桌面与输入法设置 → 书库";
-        case 2: return "放进 Pictures、Download 或 VeraDroid/wallpaper";
-        case 3: return "阅读时点工具栏“系统／加书签”";
+        case 0: return a.libOn() ? L.s("Send books with the Transfer web page, or put them in the Books folder", "用传书网页传进来，或者放进 Books 文件夹")
+            : L.s("Me → Home & appearance → More home & keyboard settings → Library", "我的 → 桌面与外观 → 更多桌面与输入法设置 → 书库");
+        case 2: return L.s("Put them in Pictures, Download or VeraDroid/wallpaper", "放进 Pictures、Download 或 VeraDroid/wallpaper");
+        case 3: return L.s("While reading, tap \"System / Add bookmark\" in the toolbar", "阅读时点工具栏“系统／加书签”");
         default: return "";
         }
     }
 
-    /** 搜索 + 排序（“上一级”永远在最前，文件夹在文件前面）。 */
+    /** Search + sort ("Up one level" always first, folders before files). */
     private List<Item> filtered(List<Item> in) {
         List<Item> keep = new ArrayList<Item>(), head = new ArrayList<Item>();
         String q = query.toLowerCase(Locale.CHINA);
         for (Item it : in) {
-            if ("上一级".equals(it.name()) && it.file() == null) { head.add(it); continue; }
+            if (UP.equals(it.name()) && it.file() == null) { head.add(it); continue; }
             if (q.length() > 0 && !it.name().toLowerCase(Locale.CHINA).contains(q)) continue;
             keep.add(it);
         }
@@ -233,7 +239,7 @@ final class BlocksFiles {
     }
 
     private static String shortPath(String p) {
-        if (p.startsWith(Transfer.KINDLE)) return "/Kobo 书库" + p.substring(Transfer.KINDLE.length());
+        if (p.startsWith(Transfer.KINDLE)) return L.s("/Kobo library", "/Kobo 书库") + p.substring(Transfer.KINDLE.length());
         if (p.startsWith("/data/media/0")) return p.substring("/data/media/0".length());
         return p;
     }
@@ -271,20 +277,24 @@ final class BlocksFiles {
         return r;
     }
 
-    // ------------------------------------------------------------------ 菜单、多选、重命名、移动、删除
+    // ------------------------------------------------------------------ menu, multi-select, rename, move, delete
 
     private void menu() {
-        final String[] items = { "搜索…", query.length() > 0 ? "清除搜索" : null, "排序：" + new String[] { "名称", "时间", "大小" }[sortBy] + "（点一下换）",
-            selecting ? "结束多选" : "多选（批量移动 / 删除）", "更多…" };
+        // Compare the picked label with these strings (not by prefix), so it works in both languages
+        final String mSearch = L.s("Search…", "搜索…"), mClear = L.s("Clear search", "清除搜索");
+        final String mSort = L.s("Sort: ", "排序：") + L.a(new String[] { "name", "time", "size" }, new String[] { "名称", "时间", "大小" })[sortBy] + L.s(" (tap to change)", "（点一下换）");
+        final String mEnd = L.s("End multi-select", "结束多选"), mMulti = L.s("Multi-select (move / delete in bulk)", "多选（批量移动 / 删除）");
+        final String[] items = { mSearch, query.length() > 0 ? mClear : null, mSort,
+            selecting ? mEnd : mMulti, L.s("More…", "更多…") };
         final List<String> shown = new ArrayList<String>();
         for (String x : items) if (x != null) shown.add(x);
         new VeraDialog.Builder(a).items(shown.toArray(new String[0]), new VeraDialog.OnPick() { @Override public void onPick(int w) {
             String x = shown.get(w);
-            if (x.startsWith("搜索")) searchDialog();
-            else if (x.startsWith("清除")) { query = ""; page = 0; render(); a.changed(); }
-            else if (x.startsWith("排序")) { sortBy = (sortBy + 1) % 3; page = 0; render(); a.changed(); }
-            else if (x.startsWith("结束")) endSelect();
-            else if (x.startsWith("多选")) { selecting = true; picked.clear(); render(); a.changed(); }
+            if (x.equals(mSearch)) searchDialog();
+            else if (x.equals(mClear)) { query = ""; page = 0; render(); a.changed(); }
+            else if (x.equals(mSort)) { sortBy = (sortBy + 1) % 3; page = 0; render(); a.changed(); }
+            else if (x.equals(mEnd)) endSelect();
+            else if (x.equals(mMulti)) { selecting = true; picked.clear(); render(); a.changed(); }
             else a.mainMenu();
         } }).show();
     }
@@ -299,13 +309,13 @@ final class BlocksFiles {
         in.setBackground(Blocks.plain(a));
         in.setPadding(dp(12), dp(10), dp(12), dp(10));
         in.setText(query);
-        new VeraDialog.Builder(a).title("搜索文件名").message("只在当前这一栏（" + SEGS[seg] + "）里找。").view(in).negative("取消", null)
-            .positive("搜索", new Runnable() { @Override public void run() { query = in.getText().toString().trim(); page = 0; render(); a.changed(); } }).show();
+        new VeraDialog.Builder(a).title(L.s("Search file names", "搜索文件名")).message(L.s("Searches only the current tab (", "只在当前这一栏（") + SEGS[seg] + L.s(").", "）里找。")).view(in).negative(L.s("Cancel", "取消"), null)
+            .positive(L.s("Search", "搜索"), new Runnable() { @Override public void run() { query = in.getText().toString().trim(); page = 0; render(); a.changed(); } }).show();
     }
 
     private void fileMenu(final Item it) {
         final File f = it.file();
-        new VeraDialog.Builder(a).title(f.getName()).items(new String[] { "打开", "重命名…", "移动到…", "删除…", "多选" }, new VeraDialog.OnPick() {
+        new VeraDialog.Builder(a).title(f.getName()).items(L.a(new String[] { "Open", "Rename…", "Move to…", "Delete…", "Multi-select" }, new String[] { "打开", "重命名…", "移动到…", "删除…", "多选" }), new VeraDialog.OnPick() {
             @Override public void onPick(int w) {
                 List<String> one = new ArrayList<String>(); one.add(f.getAbsolutePath());
                 switch (w) {
@@ -316,7 +326,7 @@ final class BlocksFiles {
                 default: selecting = true; picked.clear(); picked.add(f.getAbsolutePath()); render(); a.changed(); break;
                 }
             }
-        }).negative("取消", null).show();
+        }).negative(L.s("Cancel", "取消"), null).show();
     }
 
     private void renameDialog(final File f) {
@@ -327,25 +337,25 @@ final class BlocksFiles {
         in.setBackground(Blocks.plain(a));
         in.setPadding(dp(12), dp(10), dp(12), dp(10));
         in.setText(f.getName());
-        new VeraDialog.Builder(a).title("重命名").view(in).negative("取消", null).positive("改名", new Runnable() { @Override public void run() {
+        new VeraDialog.Builder(a).title(L.s("Rename", "重命名")).view(in).negative(L.s("Cancel", "取消"), null).positive(L.s("Rename", "改名"), new Runnable() { @Override public void run() {
             String n = in.getText().toString().trim();
             if (n.length() == 0 || n.contains("/") || n.equals(f.getName())) return;
             File to = new File(f.getParentFile(), n);
-            if (to.exists()) { VeraToast.show(a, "已经有同名的文件"); return; }
-            if (!f.renameTo(to)) { VeraToast.show(a, "改不了名（权限或只读）"); return; }
+            if (to.exists()) { VeraToast.show(a, L.s("A file with that name already exists", "已经有同名的文件")); return; }
+            if (!f.renameTo(to)) { VeraToast.show(a, L.s("Could not rename (permission or read-only)", "改不了名（权限或只读）")); return; }
             changedOnDisk(f.getParentFile());
         } }).show();
     }
 
-    /** 移动到：Books、下载、Kobo 书库三个地方之一。 */
+    /** Move to one of three places: Books, Download, Kobo library. */
     private void moveDialog(final List<String> paths) {
-        if (paths.isEmpty()) { VeraToast.show(a, "还没选文件"); return; }
+        if (paths.isEmpty()) { VeraToast.show(a, L.s("No files selected yet", "还没选文件")); return; }
         final String[][] r = roots();
         String[] names = new String[r.length];
         for (int i = 0; i < r.length; i++) names[i] = r[i][0];
-        new VeraDialog.Builder(a).title("把 " + paths.size() + " 个文件移动到").items(names, new VeraDialog.OnPick() { @Override public void onPick(final int w) {
-            new VeraDialog.Builder(a).title("确认移动").message(paths.size() + " 个文件移动到“" + r[w][0] + "”。").negative("取消", null)
-                .positive("移动", new Runnable() { @Override public void run() {
+        new VeraDialog.Builder(a).title(L.s("Move ", "把 ") + paths.size() + L.s(" files to", " 个文件移动到")).items(names, new VeraDialog.OnPick() { @Override public void onPick(final int w) {
+            new VeraDialog.Builder(a).title(L.s("Confirm move", "确认移动")).message(paths.size() + L.s(" files will be moved to \"", " 个文件移动到“") + r[w][0] + L.s("\".", "”。")).negative(L.s("Cancel", "取消"), null)
+                .positive(L.s("Move", "移动"), new Runnable() { @Override public void run() {
                     int ok = 0;
                     File dir = new File(r[w][1]);
                     dir.mkdirs();
@@ -354,25 +364,27 @@ final class BlocksFiles {
                         if (to.exists()) continue;
                         if (f.renameTo(to) || (copy(f, to) && f.delete())) ok++;
                     }
-                    VeraToast.show(a, "移动了 " + ok + " / " + paths.size() + " 个");
+                    VeraToast.show(a, L.s("Moved ", "移动了 ") + ok + " / " + paths.size() + L.s("", " 个"));
                     endSelectQuiet();
                     changedOnDisk(dir);
                 } }).show();
-        } }).negative("取消", null).show();
+        } }).negative(L.s("Cancel", "取消"), null).show();
     }
 
     private void deleteDialog(final List<String> paths) {
-        if (paths.isEmpty()) { VeraToast.show(a, "还没选文件"); return; }
+        if (paths.isEmpty()) { VeraToast.show(a, L.s("No files selected yet", "还没选文件")); return; }
         String first = new File(paths.get(0)).getName();
-        new VeraDialog.Builder(a).title("删除 " + paths.size() + " 个文件？")
-            .message((paths.size() == 1 ? "《" + first + "》" : "包括《" + first + "》") + "会从设备上删掉，不能恢复。").negative("取消", null)
-            .positive("删除", new Runnable() { @Override public void run() {
+        new VeraDialog.Builder(a).title(L.s("Delete ", "删除 ") + paths.size() + L.s(" files?", " 个文件？"))
+            .message(L.zh() ? (paths.size() == 1 ? "《" + first + "》" : "包括《" + first + "》") + "会从设备上删掉，不能恢复。"
+                : (paths.size() == 1 ? "\"" + first + "\"" : "These files, including \"" + first + "\",") + " will be deleted from the device and cannot be recovered.")
+            .negative(L.s("Cancel", "取消"), null)
+            .positive(L.s("Delete", "删除"), new Runnable() { @Override public void run() {
                 int ok = 0;
                 for (String p : paths) {
                     Lib.Book b = known(p);
                     if (b != null ? Lib.delete(a, b) : new File(p).delete()) ok++;
                 }
-                VeraToast.show(a, "删除了 " + ok + " / " + paths.size() + " 个");
+                VeraToast.show(a, L.s("Deleted ", "删除了 ") + ok + " / " + paths.size() + L.s("", " 个"));
                 endSelectQuiet();
                 changedOnDisk(null);
             } }).show();
@@ -380,7 +392,7 @@ final class BlocksFiles {
 
     private void endSelectQuiet() { selecting = false; picked.clear(); }
 
-    /** 文件变了：丢掉文件夹缓存，后台重扫书库，重画这一页。 */
+    /** Files changed: drop the folder cache, rescan the library in the background, redraw this page. */
     private void changedOnDisk(File dir) {
         dirCache.clear();
         images = null;
@@ -413,7 +425,7 @@ final class BlocksFiles {
                 break;
             }
             if (!ROOT.equals(path)) out.add(new Item() {
-                public String name() { return "上一级"; } public String meta() { return ""; } public String type() { return ""; }
+                public String name() { return UP; } public String meta() { return ""; } public String type() { return ""; }
                 public boolean folder() { return true; } public void open() { up(); a.changed(); } public File file() { return null; } });
             File[] fs = list(path);
             if (fs == null) break;
@@ -442,10 +454,10 @@ final class BlocksFiles {
                     out.add(new Item() {
                         public String name() { return b.title; }
                         public String meta() { return markLabel(bp, mark, no); }
-                        public String type() { return "书签"; }
+                        public String type() { return L.s("Bookmark", "书签"); }
                         public boolean folder() { return false; }
                         public File file() { return null; }
-                        public void open() { if (b.file.isFile()) openAt(b, mark); else VeraToast.show(a, "这本书已经不在了"); }
+                        public void open() { if (b.file.isFile()) openAt(b, mark); else VeraToast.show(a, L.s("This book is no longer there", "这本书已经不在了")); }
                     });
                 }
             }
@@ -466,7 +478,7 @@ final class BlocksFiles {
     private Item bookItem(final Lib.Book b) {
         return new Item() {
             public String name() { return b.title; }
-            public String meta() { return b.percent >= 100 ? "已读完" : b.lastRead > 1 ? b.percent + "%" : BlocksCards.size(b.size); }
+            public String meta() { return b.percent >= 100 ? L.s("Finished", "已读完") : b.lastRead > 1 ? b.percent + "%" : BlocksCards.size(b.size); }
             public String type() { return b.ext(); }
             public boolean folder() { return false; }
             public void open() { Lib.open(a, b); }
@@ -487,21 +499,21 @@ final class BlocksFiles {
             public void open() {
                 if (book) Lib.open(a, book(f.getAbsolutePath()));
                 else if (img) viewImage(f);
-                else VeraToast.show(a, "这种文件在这里只能看，不能打开");
+                else VeraToast.show(a, L.s("This kind of file can only be listed here, not opened", "这种文件在这里只能看，不能打开"));
             }
         };
     }
 
-    /** 书签的说明：PDF 是“第 n 页”，文字书是“第 n 章”（章从 1 数）。 */
+    /** Bookmark description: "page n" for PDFs, "chapter n" for text books (chapters counted from 1). */
     private static String markLabel(String path, String mark, int no) {
         try {
-            if (path.toLowerCase(Locale.US).endsWith(".pdf")) return "第 " + (Integer.parseInt(mark) + 1) + " 页";
+            if (path.toLowerCase(Locale.US).endsWith(".pdf")) return L.s("Page ", "第 ") + (Integer.parseInt(mark) + 1) + L.s("", " 页");
             String[] f = mark.split(":");
-            return "书签 " + no + " · 第 " + (Integer.parseInt(f[0]) + 1) + " 章";
-        } catch (Throwable t) { return "书签 " + no; }
+            return L.s("Bookmark ", "书签 ") + no + L.s(" · Chapter ", " · 第 ") + (Integer.parseInt(f[0]) + 1) + L.s("", " 章");
+        } catch (Throwable t) { return L.s("Bookmark ", "书签 ") + no; }
     }
 
-    /** 打开书并停在这个书签：把续读位置改成书签的位置（文字书按章 + 字符，PDF 按页），阅读器照常从续读位置打开（一次刷新）。 */
+    /** Open the book at this bookmark: set the resume position to the bookmark (chapter + character for text books, page for PDFs); the reader opens from the resume position as usual (one refresh). */
     private void openAt(Lib.Book b, String mark) {
         android.content.SharedPreferences.Editor e = Store.prefs(a, "reader").edit();
         try {
@@ -509,7 +521,7 @@ final class BlocksFiles {
             else {
                 String[] f = mark.split(":");
                 e.putInt("c:" + b.path, Integer.parseInt(f[0])).putInt("o:" + b.path, Integer.parseInt(f[1]))
-                    .remove("e:" + b.path).remove("fl:" + b.path);   // 记下的 EPUB 章文件名是旧位置的：不要它，先读整本
+                    .remove("e:" + b.path).remove("fl:" + b.path);   // the saved EPUB chapter file name belongs to the old position: drop it and read the whole book first
             }
         } catch (Throwable ignored) { }
         e.commit();
@@ -524,7 +536,7 @@ final class BlocksFiles {
     private static Lib.Book known(String p) { for (Lib.Book b : Lib.all()) if (b.path.equals(p)) return b; return null; }
     private static Lib.Book book(String p) { Lib.Book b = known(p); return b != null ? b : new Lib.Book(p); }
 
-    /** 列一个文件夹：内部存储当场列；Kobo 书库（FUSE）后台列，列完再画一次。 */
+    /** List a folder: internal storage on the spot; the Kobo library (FUSE) in the background, drawing again when done. */
     private File[] list(final String p) {
         File[] c = dirCache.get(p);
         if (c != null) return c;
@@ -554,7 +566,7 @@ final class BlocksFiles {
         } }, "files-images").start();
     }
 
-    /** 新的书 / 图片进来以后，下次进文件页重新列。 */
+    /** After new books / images arrive, list again the next time the files page opens. */
     void forget() { dirCache.clear(); images = null; }
 
     private void viewImage(final File f) {
@@ -572,13 +584,13 @@ final class BlocksFiles {
         bar.setPadding(dp(16), dp(8), dp(16), dp(12));
         TextView name = BlocksCards.line(a, f.getName(), 14, false);
         bar.addView(name, Blocks.weight(1));
-        bar.addView(Blocks.button(a, "设为壁纸", false, new View.OnClickListener() { @Override public void onClick(View v) {
+        bar.addView(Blocks.button(a, L.s("Set as wallpaper", "设为壁纸"), false, new View.OnClickListener() { @Override public void onClick(View v) {
             d.dismiss();
-            Theme.setWallpaper(a, f, new Theme.Done() { @Override public void done(String err) { VeraToast.show(a, err == null ? "已设为壁纸（主页 / 首页标签显示）" : err); } });
+            Theme.setWallpaper(a, f, new Theme.Done() { @Override public void done(String err) { VeraToast.show(a, err == null ? L.s("Set as wallpaper (shown on the home page / Home tab)", "已设为壁纸（主页 / 首页标签显示）") : err); } });
         } }));
         View sp = new View(a);
         bar.addView(sp, Blocks.lp(dp(8), 1));
-        bar.addView(Blocks.button(a, "关闭", true, new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } }));
+        bar.addView(Blocks.button(a, L.s("Close", "关闭"), true, new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } }));
         box.addView(bar);
         d.setContentView(box);
         d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() { @Override public void onDismiss(android.content.DialogInterface di) { if (bm != null) bm.recycle(); } });

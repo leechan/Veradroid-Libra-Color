@@ -15,8 +15,8 @@ fwd_on() {
 rotate_apply() {
     rnew=$(rot_deg); rold=$(cat "$W/rotate" 2>/dev/null)
     if [ -z "$rold" ]; then
-        # 没有旋转记录（显示层刚重启过）：只要显示和输入都在跑，就按当前设置重新对齐，
-        # 避免出现“屏幕转了、触摸/翻页键没转”这种画面和操作对不上的状态。
+        # No rotation record (the display layer just restarted): as long as display and input are both running, re-align to the current setting,
+        # so we never end up with "screen rotated but touch / page keys not", where picture and input don't match.
         if [ -f "$W/rotate.live" ] && alive "$W/input.pid" && alive "$W/epd.pid"; then
             gestures_write
             epd_send ROT "$rnew"
@@ -44,7 +44,7 @@ _subpid() {
 }
 
 wifi_list() {
-    # supplicant 挂掉时列表只剩配置文件；先把它拉起来（快，socket 在就直接返回）
+    # When supplicant has died the list only has the config file entries; bring it up first (fast: returns at once if the socket exists)
     kobo_wifi_up >/dev/null 2>&1 || true
     _tp="$X/ctl/wifi.list.tmp.$(_subpid)"
     cur=$(kobo_wifi_current)
@@ -68,7 +68,7 @@ wifi_scan() {
     _mp="$X/ctl/wifi.scan.meta.tmp.$(_subpid)"
     if ! wifi_lock scan 40; then
         t "wifi: scan busy (connect in progress)"
-        # 也让界面立刻知道：写一个空结果 + meta，别让它等到超时
+        # Also tell the UI right away: write an empty result + meta so it doesn't wait for the timeout
         : > "$_tp"
         printf 'state=busy\ncount=0\ntime=%s\n' "$(date +%s)" > "$_mp"
         chmod 644 "$_tp" "$_mp" 2>/dev/null
@@ -93,9 +93,9 @@ wifi_scan() {
     return 0
 }
 
-wifi_connect_finish() { # $1 = essid hex, $2 = error（空 = 成功）
+wifi_connect_finish() { # $1 = essid hex, $2 = error (empty = success)
     if [ -z "$2" ]; then
-        # 有 IP 不等于有网：网关都通不了时不能报“已连接”，否则界面显示连上、实际打不开
+        # An IP is not internet: if even the gateway is unreachable, don't report "connected", or the UI shows connected while nothing opens
         if type wifi_net_ok >/dev/null 2>&1 && ! wifi_net_ok; then
             t "wifi: $1 has an address but the gateway is unreachable, renewing once"
             kobo_wifi_dhcp >/dev/null 2>&1 || true
@@ -141,7 +141,7 @@ wifi_connect() {
         fi
     fi
 
-    # 1) supplicant / 接口就绪（唤醒后经常是死的）
+    # 1) supplicant / interface ready (often dead after wake-up)
     if ! kobo_wifi_up; then
         if [ ! -d "/sys/class/net/$dev" ]; then
             t "wifi: $dev missing before connect, WMT power on"
@@ -151,7 +151,7 @@ wifi_connect() {
             type wifi_hard_recover >/dev/null 2>&1 && wifi_hard_recover
         fi
         if ! kobo_wifi_up; then
-            # 接口在但 supplicant 起不来：先做一次射频循环（不动模块）再试
+            # Interface exists but supplicant won't start: do one radio cycle first (modules untouched), then retry
             t "wifi: supplicant not up, radio cycle then retry"
             type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
         fi
@@ -161,14 +161,14 @@ wifi_connect() {
         fi
     fi
 
-    # 2) 先确认这个 SSID 真的在附近：不在就直接报 notfound，
-    #    不去死等、更不重载模块栈（那样会把本来正常的 Wi-Fi 弄没）
+    # 2) First make sure this SSID is really nearby: if not, report notfound at once,
+    #    no waiting it out and certainly no module stack reload (that would kill Wi-Fi that was working fine)
     if ! kobo_wifi_ssid_near "$want"; then
         t "wifi: $want not in range, giving up early"
         wifi_connect_finish "$hex" notfound; return 0
     fi
 
-    # 3) 选网 / 建网
+    # 3) Select / create the network
     if [ -n "$psk" ]; then
         kobo_wifi_connect_new "$want" "$psk" || { wifi_connect_finish "$hex" create; return 0; }
     else
@@ -180,7 +180,7 @@ wifi_connect() {
 
     if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
     if [ "$r" != completed ]; then
-        # 只在 SSID 仍然在附近时才做一次硬恢复（只重启 supplicant，不动模块）
+        # Only do one hard recovery while the SSID is still nearby (restart supplicant only, modules untouched)
         if ! kobo_wifi_ssid_near "$want"; then
             t "wifi: $want disappeared after assoc timeout"
             wifi_connect_finish "$hex" notfound; return 0
@@ -196,7 +196,7 @@ wifi_connect() {
     fi
     if [ "$r" = auth ]; then wifi_connect_finish "$hex" auth; return 0; fi
     if [ "$r" != completed ]; then
-        # 最后一次安全恢复：干净的射频循环 + 重启 supplicant（不重载模块）
+        # Last safe recovery: clean radio cycle + supplicant restart (no module reload)
         t "wifi: connect $want: assoc still $r, clean radio cycle then last try"
         type wifi_diag >/dev/null 2>&1 && wifi_diag "connect $want: radio cycle (assoc=$r)"
         if type wifi_full_recover >/dev/null 2>&1 && wifi_full_recover; then
@@ -214,10 +214,10 @@ wifi_connect() {
         wifi_connect_finish "$hex" timeout; return 0
     fi
 
-    # 3) 关联上了：重新拿地址（切网后旧租约必须释放，这一步以前完全没做）
+    # 3) Associated: get a fresh address (after switching networks the old lease must be released; this step was missing entirely before)
     dh=$(kobo_wifi_dhcp)
     if [ "$dh" != ok ] || [ -z "$(kobo_wifi_ip)" ]; then
-        # 再来一次：有的路由器第一次 DHCP 不回应
+        # Once more: some routers don't answer the first DHCP request
         /sbin/dhcpcd -k "$dev" >/dev/null 2>&1 || true
         sleep 1
         dh=$(kobo_wifi_dhcp)
@@ -227,7 +227,7 @@ wifi_connect() {
         wifi_connect_finish "$hex" noip; return 0
     fi
     if ! wifi_route_ok; then
-        # 只等 DHCP 客户端把路由装好，不再整轮重来（重来会再动一次 dhcpcd，曾经卡住好几分钟）
+        # Just wait for the DHCP client to install the route; no full retry (a retry pokes dhcpcd again and once hung for minutes)
         _i=0; while [ "$_i" -lt 6 ] && ! wifi_route_ok; do sleep 1; _i=$((_i + 1)); done
     fi
     if ! wifi_route_ok; then
@@ -283,7 +283,7 @@ cmd_listen() {
         sleep)   [ -p "$W/power.fifo" ] && ( echo sleep > "$W/power.fifo" ) & ;;
         diag)    ( diag_save; touch "$X/ctl/diag.done"; chmod 644 "$X/ctl/diag.done" 2>/dev/null ) & ;;
         clear)   epd_send FULL ;;
-        # HostService 被 LMK 杀掉/冻结时 ctl/act.* 没人消费：手势兜底用系统键/直接启动面板。
+        # When HostService is killed by LMK / frozen, nobody consumes ctl/act.*: gestures fall back to system keys / launching the panel directly.
         home)    ( adb_sh 'input keyevent KEYCODE_HOME' ) </dev/null >>"$LOG" 2>&1 & ;;
         back)    ( adb_sh 'input keyevent KEYCODE_BACK' ) </dev/null >>"$LOG" 2>&1 & ;;
         panel)   ( adb_sh 'am start -n com.veradroid.home/.PanelActivity' ) </dev/null >>"$LOG" 2>&1 & ;;
@@ -398,8 +398,8 @@ cmd_listen() {
                        fi
                        rm -f "$SYS/wifi.off" 2>/dev/null
                        status_write
-                       # 只做接口 up + supplicant + DHCP，再做一次自动选网；
-                       # 不做 WMT 射频循环：它在 Android 醒着时会把 netd 卡死。
+                       # Only interface up + supplicant + DHCP, then one auto network select;
+                       # no WMT radio cycle: while Android is awake it deadlocks netd.
                        kobo_wifi_set 1
                        if ! wifi_net_ok; then
                            type wifi_autoconnect >/dev/null 2>&1 && wifi_autoconnect
@@ -443,19 +443,19 @@ wrmaint_status() {
     _zip_mb=$(du -sm "$_wr/cache/downloader" 2>/dev/null | awk '{print $1}')
     _lps=$(cat /proc/net/rtl8723ds/wlan0/lps_info 2>/dev/null | awk '/lps_mode/{print $NF; exit}')
     {
-        echo "可用内存：${_ma:-?}（ZRAM 已压缩：${_zr:-0 MB}）"
-        echo "当前 CPU 上限：${_cf:-?}（静止限频：${IDLE_CAP_MS:-10000}ms / $(( ${IDLE_CAP_KHZ:-792000} / 1000 ))MHz）"
-        echo "微信读书热点包 (base.odex)：${_odex:-未编译}"
-        echo "数据库 WAL：${_wal_kb} KB　|　日志：${_log_mb:-0} MB　|　下载包残留：${_zip_mb:-0} MB"
-        echo "笔锋加黑档位：${KFB_FONT_GAMMA:-2}　|　插图智能抖动：${KFB_IMG_DITHER:-1}"
-        echo "无操作自动息灯：${FL_TIMEOUT:-0} 秒　|　Wi-Fi LPS：${_lps:-auto}"
+        echo "$(L "Free memory: ${_ma:-?} (ZRAM compressed: ${_zr:-0 MB})" "可用内存：${_ma:-?}（ZRAM 已压缩：${_zr:-0 MB}）")"
+        echo "$(L "CPU cap now: ${_cf:-?} (idle cap: ${IDLE_CAP_MS:-10000}ms / $(( ${IDLE_CAP_KHZ:-792000} / 1000 ))MHz)" "当前 CPU 上限：${_cf:-?}（静止限频：${IDLE_CAP_MS:-10000}ms / $(( ${IDLE_CAP_KHZ:-792000} / 1000 ))MHz）")"
+        echo "$(L "WeRead hot-code package (base.odex): ${_odex:-not compiled}" "微信读书热点包 (base.odex)：${_odex:-未编译}")"
+        echo "$(L "Database WAL: ${_wal_kb} KB | Logs: ${_log_mb:-0} MB | Leftover downloads: ${_zip_mb:-0} MB" "数据库 WAL：${_wal_kb} KB　|　日志：${_log_mb:-0} MB　|　下载包残留：${_zip_mb:-0} MB")"
+        echo "$(L "Stroke darkening level: ${KFB_FONT_GAMMA:-2} | Smart image dithering: ${KFB_IMG_DITHER:-1}" "笔锋加黑档位：${KFB_FONT_GAMMA:-2}　|　插图智能抖动：${KFB_IMG_DITHER:-1}")"
+        echo "$(L "Auto light-off when idle: ${FL_TIMEOUT:-0} s | Wi-Fi LPS: ${_lps:-auto}" "无操作自动息灯：${FL_TIMEOUT:-0} 秒　|　Wi-Fi LPS：${_lps:-auto}")"
     } > "$X/wrmaint.txt.tmp" && mv -f "$X/wrmaint.txt.tmp" "$X/wrmaint.txt"
 }
 
 wrmaint_cmd() {
     case "$1" in
         wal)
-            echo "正在清理微信读书日志/安装残包并压缩 SQLite WAL..." > "$X/wrmaint.txt"
+            echo "$(L "Cleaning WeRead logs / leftover packages and compacting SQLite WAL..." "正在清理微信读书日志/安装残包并压缩 SQLite WAL...")" > "$X/wrmaint.txt"
             _wr="$SYS/data/data/com.tencent.weread.eink"
             rm -rf "$_wr/files/log"/* \
                    "$_wr/files/logs"/* \
@@ -483,11 +483,11 @@ wrmaint_cmd() {
                 done
             fi
             wrmaint_status
-            echo "✔ 日志/残包清理与数据库 WAL 压缩已完成" >> "$X/wrmaint.txt"
-            [ -p "$X/epd.fifo" ] && echo "BADGE 1200 t clear DONE|微信读书维护完成" > "$X/epd.fifo" 2>/dev/null || true
+            echo "$(L "✔ Log / leftover cleanup and database WAL compaction done" "✔ 日志/残包清理与数据库 WAL 压缩已完成")" >> "$X/wrmaint.txt"
+            [ -p "$X/epd.fifo" ] && echo "BADGE 1200 t clear DONE|$(L "WeRead maintenance done" "微信读书维护完成")" > "$X/epd.fifo" 2>/dev/null || true
             ;;
         profile)
-            echo "正在采集热点并刷新微信读书 speed-profile 编译（后台执行约 1–2 分钟）..." > "$X/wrmaint.txt"
+            echo "$(L "Profiling hot code and refreshing WeRead speed-profile compilation (runs in background, about 1–2 min)..." "正在采集热点并刷新微信读书 speed-profile 编译（后台执行约 1–2 分钟）...")" > "$X/wrmaint.txt"
             if [ -f "$VD/boot/weread-speed-profile.sh" ]; then
                 sh "$VD/boot/weread-speed-profile.sh" >>"$LOG" 2>&1 || true
             elif [ -f "$VD/tools/weread-speed-profile.sh" ]; then
@@ -496,8 +496,8 @@ wrmaint_cmd() {
                 weread_profile_refresh >>"$LOG" 2>&1 || true
             fi
             wrmaint_status
-            echo "✔ 微信读书热点加速编译已刷新" >> "$X/wrmaint.txt"
-            [ -p "$X/epd.fifo" ] && echo "BADGE 1200 t clear DONE|热点编译刷新完成" > "$X/epd.fifo" 2>/dev/null || true
+            echo "$(L "✔ WeRead hot-code compilation refreshed" "✔ 微信读书热点加速编译已刷新")" >> "$X/wrmaint.txt"
+            [ -p "$X/epd.fifo" ] && echo "BADGE 1200 t clear DONE|$(L "Hot-code compilation refreshed" "热点编译刷新完成")" > "$X/epd.fifo" 2>/dev/null || true
             ;;
         *)
             wrmaint_status

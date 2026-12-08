@@ -1,26 +1,26 @@
-# 参与开发
+# Contributing
 
-欢迎提 issue 和 pull request。
+Issues and pull requests are welcome.
 
-## 提 issue
+## Filing an issue
 
-- 写清楚机型、固件版本（Kindle 设置 → 设备信息）、越狱方式、VeraDroid 安装包和版本（例如 PW6 0.92、k49 1.00、legacy 0.8.5）。
-- 附上日志：Kindle 上的 `/mnt/base-us/system/veradroid/veradroid.log`（通过 USB 看到的是用户分区之外的路径，需要 SSH 或诊断功能取出）。
-  **发出前请检查日志里有没有你的 Wi-Fi 名称、IP 地址、账号等个人信息。**
-- 安全问题不要公开提 issue，见 `SECURITY.md`。
+- State the device model, firmware version (Kindle Settings → Device Info), jailbreak method, and the VeraDroid package and version (e.g. PW6 0.92, k49 1.00, legacy 0.8.5).
+- Attach the log: `/mnt/base-us/system/veradroid/veradroid.log` on the Kindle (this path is outside the user partition visible over USB; get it via SSH or the diagnostics feature).
+  **Before posting, check the log for your Wi-Fi name, IP address, account names or other personal information.**
+- Do not report security issues in public issues; see `SECURITY.md`.
 
-## 提交代码
+## Submitting code
 
-- 一个 PR 只做一件事。说明改了什么、为什么、怎么验证的（真机型号 / 模拟器 / 静态测试）。
-- 宿主脚本运行在 Kindle 自带的 busybox `sh` 上：只用 POSIX sh 语法，提交前跑 `sh -n`，并运行 `tests/` 下的相关测试（全部：`sh tests/run-static.sh`，GitHub Actions 也会跑）。
-- `host/pw6/`、`host/k49/`、`host/legacy/` 下的同名文件大多应该保持一致；只改其中一套时请说明原因。
-- 不覆盖 Kindle 系统分区、不改启动分区、不刷内核；会删除用户数据的改动必须有备份和回退。
-- 新文件请在开头加许可标识：shell 脚本放在 shebang 后面 `# SPDX-License-Identifier: GPL-3.0-or-later`，
-  C / Java 放第一行 `// SPDX-License-Identifier: GPL-3.0-or-later`。AOSP 覆盖文件沿用原文件的许可。
-- 引入新的第三方代码或二进制时，同时更新 `THIRD_PARTY.md`（来源、版本、许可、源码地址）。
+- One PR does one thing. Describe what changed, why, and how it was verified (real device model / emulator / static tests).
+- Host scripts run on the Kindle's built-in busybox `sh`: use POSIX sh syntax only, run `sh -n` before submitting, and run the relevant tests under `tests/` (all of them: `sh tests/run-static.sh`; GitHub Actions runs them too).
+- Files with the same name under `host/pw6/`, `host/k49/` and `host/legacy/` should mostly stay identical; if you change only one set, explain why.
+- Do not overwrite the Kindle system partition, change the boot partition or flash the kernel; any change that deletes user data must have a backup and a rollback.
+- Add a licence identifier at the top of new files: for shell scripts, `# SPDX-License-Identifier: GPL-3.0-or-later` after the shebang;
+  for C / Java, `// SPDX-License-Identifier: GPL-3.0-or-later` on the first line. AOSP overlay files keep the licence of the original file.
+- When adding new third-party code or binaries, update `THIRD_PARTY.md` as well (source, version, licence, source URL).
 
-## 许可
+## Licence
 
-提交到本仓库的代码按 GPL-3.0-or-later 授权（AOSP 覆盖文件除外）。提交即表示你有权以这个许可提供这些代码。
+Code submitted to this repository is licensed under GPL-3.0-or-later (except AOSP overlay files). By submitting, you confirm that you have the right to provide the code under this licence.
 
-不要提交任何闭源产品的代码、镜像、授权文件或从中提取的内容。
+Do not submit code, images, licence files or extracted content from any closed-source product.

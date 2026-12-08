@@ -175,15 +175,15 @@ stage_common() {
     cp "$TOP/host/kobo/VERSION" "$vd/VERSION"
     cp "$TOP/host/kobo/install.sh" "$vd/install.sh"
     cp -a "$TOP/host/kobo/boot/." "$vd/boot/"
-    # 随包的默认屏保图：装到 screensaver/（新装立即可见），同时放一份到 seed/screensaver/
-    # （localupdate 会更新 seed/，所以升级用户也能补上这些默认图）。
+    # Bundled default screensaver images: install into screensaver/ (visible right away on a fresh
+    # install) and also into seed/screensaver/ (localupdate refreshes seed/, so upgraded users get them too).
     if [ -d "$TOP/host/kobo/screensaver" ]; then
         mkdir -p "$vd/seed/screensaver"
         cp -a "$TOP/host/kobo/screensaver/." "$vd/screensaver/"
         cp -a "$TOP/host/kobo/screensaver/." "$vd/seed/screensaver/"
     fi
     cp "$TOP/tools/kobo/weread-speed-profile.sh" "$vd/boot/weread-speed-profile.sh"
-    # 诊断探针是开发工具，不进发布包（SHIP_DIAGNOSTICS=1 时才带）
+    # The diagnostics probe is a developer tool and is left out of release packages (included only with SHIP_DIAGNOSTICS=1)
     [ "${SHIP_DIAGNOSTICS:-0}" = 1 ] && [ -d "$TOP/diagnostics/kobo" ] && cp -a "$TOP/diagnostics/kobo" "$vd/diagnostics"
     # Ship only this model's profile: installing the wrong package then fails
     # loudly in install.sh instead of silently booting with wrong hardware paths.
@@ -217,12 +217,12 @@ stage_common() {
 
     # update/ README
     cat > "$vd/update/README.txt" <<EOF
-${PKG_NAME} — 离线升级目录
+${PKG_NAME} — offline upgrade folder
 
-将增量升级包（${PKG_NAME}-<版本>-upgrade.zip）放入本目录，
-然后通过以下任一方式即可自动完成升级（保留全部已安装应用、书籍与设置）：
-  1. 直接启动 ${PKG_NAME}（启动时会检查本目录并应用升级包）；
-  2. 在 KOReader 中点击「工具 → ${PKG_NAME} → 应用离线升级包」。
+Put the incremental upgrade package (${PKG_NAME}-<version>-upgrade.zip) in this folder,
+then use either of the following to upgrade automatically (all installed apps, books and settings are kept):
+  1. Just start ${PKG_NAME} (it checks this folder at startup and applies the package);
+  2. In KOReader, tap "Tools → ${PKG_NAME} → Apply offline upgrade package".
 EOF
 
     # Permissions
@@ -240,63 +240,70 @@ EOF
     MODEL_NOTE=
     if [ "$KOBO_MODEL" = libracolour ]; then
         MODEL_NOTE="
-注意（Libra Colour 彩色屏）：
-- 显示桥按区域检测色度：彩色内容（封面、插图、高亮）走 GCC16/GLRC16 + CFA 彩色波形，
-  纯文字区域走快速灰度波形；不需要额外设置。
-- 必须使用支持 N428 / Libra Colour 的 FBInk（>= 1.25.0-544）构建的 fbink，
-  旧版 FBInk 会报 Unidentified Kobo device code 且屏幕不刷新。
-- 内核模块仅匹配 4.9.77（固件 4.42.23303 / 4.46.23852）；升级 Kobo 固件后需重新获取对应模块。
-- 本系统不包含任何在线服务（无应用商店 / 字体商店 / 天气 / 在线更新 / 账号），
-  唯一联网功能是局域网「传书」网页；系统升级只用离线包。
+Notes (Libra Colour colour screen):
+- The display bridge detects colour per region: colour content (covers, illustrations, highlights)
+  uses the GCC16/GLRC16 + CFA colour waveforms, text-only regions use fast greyscale waveforms;
+  no extra setup needed.
+- fbink must be built from an FBInk that supports N428 / Libra Colour (>= 1.25.0-544);
+  older FBInk reports "Unidentified Kobo device code" and the screen does not refresh.
+- The kernel modules only match 4.9.77 (firmware 4.42.23303 / 4.46.23852); after a Kobo firmware
+  update the matching modules must be fetched again.
+- This system contains no online services (no app store / font store / weather / online updates / accounts);
+  the only network feature is the LAN "Transfer" web page; system upgrades use offline packages only.
 "
     fi
     cat > "$root/README-INSTALL.txt" <<EOF
 ================================================================
 ${PKG_NAME} (${MODEL_NAME} / ${MODEL_CODE})  v${VER} (${pkg_type})
-构建日期：${BUILD_DATE}
-支持固件内核：${FW_TEXT}
-支持启动入口：NickelMenu（无需 KOReader）与 KOReader 插件
+Build date: ${BUILD_DATE}
+Supported firmware / kernel: ${FW_TEXT}
+Launch entries: NickelMenu (no KOReader needed) and KOReader plugin
 ================================================================
 
-一、全新安装（使用 full 完整包）
+1. Fresh install (use the full package)
 ----------------------------------------------------------------
-1. 确保 ${MODEL_NAME} 剩余空间 >= 2.5 GB。
-2. 用数据线将 Kobo 连接电脑，打开 Kobo U 盘根目录。
-3. 将本压缩包内的「.adds」文件夹完整解压合并到 Kobo 根目录：
-   - .adds/${PKG_NAME}/                                （主程序与纯净 Android 镜像）
-   - .adds/nm/${PKG_NAME}                              （NickelMenu 菜单入口）
-   - .adds/koreader/plugins/${PKG_NAME}.koplugin/      （KOReader 插件入口）
-4. 安全弹出 USB，直接从以下任一入口启动：
-   - NickelMenu 入口：右下角 NickelMenu → ${PKG_NAME} (Android)
-   - KOReader 入口：顶部菜单 → 工具 → ${PKG_NAME} → 启动 ${PKG_NAME} (Android)
-5. 首次启动会自动创建 2 GB ext4 系统镜像（约 1–2 分钟，屏幕有进度提示，请勿关机），
-   完成后自动进入 Android 桌面，并自动删除临时的 rootfs.tar.gz 释放空间。
-   （若习惯 SSH 安装，也可运行：sh /mnt/onboard/.adds/${PKG_NAME}/install.sh）
+1. Make sure the ${MODEL_NAME} has >= 2.5 GB free.
+2. Connect the Kobo to a computer with a USB cable and open the Kobo drive's root folder.
+3. Extract the ".adds" folder from this archive and merge it into the Kobo root folder:
+   - .adds/${PKG_NAME}/                                (main program and clean Android image)
+   - .adds/nm/${PKG_NAME}                              (NickelMenu entry)
+   - .adds/koreader/plugins/${PKG_NAME}.koplugin/      (KOReader plugin entry)
+4. Safely eject USB, then start from either entry:
+   - NickelMenu: NickelMenu (bottom right) → ${PKG_NAME} (Android)
+   - KOReader: top menu → Tools → ${PKG_NAME} → Start ${PKG_NAME} (Android)
+5. The first start creates a 2 GB ext4 system image (about 1–2 min, progress is shown on
+   screen, do not power off). It then opens the Android launcher and deletes the temporary
+   rootfs.tar.gz to free space.
+   (If you prefer SSH, you can also run: sh /mnt/onboard/.adds/${PKG_NAME}/install.sh)
 
-二、增量升级（使用 upgrade 升级包，保留全部应用/书籍/设置）
+2. Incremental upgrade (use the upgrade package; all apps / books / settings are kept)
 ----------------------------------------------------------------
-方式 A（推荐，无需覆盖目录）：
-  将 ${PKG_NAME}-${VER}-upgrade.zip 直接放入 Kobo 的：
+Option A (recommended, no folder overwrite):
+  Put ${PKG_NAME}-${VER}-upgrade.zip directly into this folder on the Kobo:
     .adds/${PKG_NAME}/update/
-  弹出 USB 后，点击 KOReader「应用离线升级包」，或直接启动 ${PKG_NAME}，
-  系统会自动校验 SHA-256 并完成增量升级（失败自动回滚）。
+  After ejecting USB, tap "Apply offline upgrade package" in KOReader, or just start ${PKG_NAME};
+  the SHA-256 is verified and the upgrade applied automatically (rolled back on failure).
 
-方式 B（USB 直接覆盖）：
-  将升级包内的「.adds」目录直接解压覆盖到 Kobo 根目录即可。
-  升级包不含 veradroid-sys.img，不会清除已安装的微信读书、书籍、设置或阅读记录。
+Option B (overwrite over USB):
+  Extract the ".adds" folder from the upgrade package over the Kobo root folder.
+  The upgrade package contains no veradroid-sys.img, so installed WeRead, books, settings and
+  reading history are not removed.
 
-三、安装第三方应用（如微信读书墨水屏版）
+3. Installing third-party apps (e.g. WeRead e-ink edition)
 ----------------------------------------------------------------
-- 本安装包为纯净系统，不含任何个人数据或第三方应用。
-- 安装应用方式：
-  1. 桌面「我的 → 传输」，用电脑/手机浏览器打开设备地址，上传 32 位 ARM（armeabi-v7a）APK；
-  2. 或把 APK 放入 .adds/${PKG_NAME}/apps/，启动后自动安装。
+- This package is a clean system with no personal data or third-party apps.
+- To install apps:
+  1. In the launcher open "Me → Transfer", open the device address in a computer / phone
+     browser and upload a 32-bit ARM (armeabi-v7a) APK;
+  2. Or put the APK in .adds/${PKG_NAME}/apps/; it is installed automatically on the next start.
 
-四、退出与常用操作
+4. Exiting and common actions
 ----------------------------------------------------------------
-- 返回 Kobo / KOReader：长按屏幕左下角 2 秒，或在下拉面板点击「返回 Kobo」。
-- 实体翻页键：上键下一页、下键上一页；长按上键全刷去残影、长按下键返回。
-- 电源键：短按休眠进入深度待机（省电），再按唤醒。
+- Back to Kobo / KOReader: long-press the bottom-left corner of the screen for 2 s, or tap
+  "Back to Kobo" in the pull-down panel.
+- Page keys: up = next page, down = previous page; long-press up for a full refresh to clear
+  ghosting, long-press down for Back.
+- Power button: short press to sleep (deep standby, saves power), press again to wake.
 ${MODEL_NOTE}
 EOF
 }

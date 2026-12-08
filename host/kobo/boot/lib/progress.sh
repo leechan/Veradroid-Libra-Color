@@ -1,22 +1,24 @@
 # BEGIN vd_progress
-# “方块”风格的进度画面（安装器、开机画面、回到 Kindle 共用；docs/progress-ui.md）。同一份代码在 cloud/static/bootstrap.sh 里
-# 也有一份（# BEGIN vd_progress … # END vd_progress 之间，两份必须一样：tools/sync-progress.sh 从这里拷过去）。
-# 白底；双线黑框 + 右下实心投影的标题框；黑底白字标题条；英文小字在中文粗体标题上面；方块进度条（一排方格，完成的涂黑）；粗体数字。
-# 用 FBInk 命令行画（-k 画矩形、-t 用 Kindle 自带的 TTF 写字、-s 局部刷新）；没有能用的 FBInk（或它的刷新被驱动拒绝，
-# Scribe 上 FBInk 不认识的机型）就退回 eips 一行行写字。墨水屏每刷一次都看得见：只在有变化时刷，
-# 方格只补新涂黑的那几格，文字至少 5 秒才刷一次（vp_progress 的节流），整屏闪刷只在画面第一次出现时一次。
-# 写给 VeraHome 看的状态文件（VP_STATUS，KEY=value，一行一个，先写 .tmp 再 mv）最多一秒一次。
-# 本文件要在 set -eu 下也能用：变量都带默认值，失败的命令都不让它返回非 0。
+# "Block"-style progress screen (shared by the installer, the boot splash and returning to Kindle; docs/progress-ui.md). The same code also lives in
+# cloud/static/bootstrap.sh (between # BEGIN vd_progress ... # END vd_progress; both copies must match: tools/sync-progress.sh copies it from here).
+# White background; title box with a double black frame + solid drop shadow at bottom right; white-on-black title bar; small English caps above the bold title; block progress bar (a row of cells, filled when done); bold numbers.
+# Drawn with the FBInk CLI (-k rectangles, -t text with the Kindle's built-in TTF, -s partial refresh); with no usable FBInk (or its refresh rejected by the driver,
+# e.g. a Scribe model FBInk does not know) fall back to eips, one text line at a time. Every e-ink refresh is visible: refresh only on change,
+# only draw newly filled cells, text at most every 5 s (vp_progress throttling), and the full flashing refresh only once when the screen first appears.
+# Status file for VeraHome (VP_STATUS, KEY=value, one per line, written to .tmp then mv) at most once per second.
+# This file must also work under set -eu: every variable has a default, and no failing command makes it return non-zero.
+# UI text in the UI language (L "English" "中文"); defined here too for scripts that do not source common.sh.
+type L >/dev/null 2>&1 || L() { if [ "${UI_LANG:-en}" = zh ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 VP_FB=; VP_MODE=none; VP_W=0; VP_H=0; VP_REF=0; VP_ON=; VP_STATUS=${VP_STATUS:-}
 VP_TITLE="VeraDroid"; VP_CAPS="VERADROID"; VP_SUB=""; VP_FOOT=""; VP_STEPS=""; VP_CUR=""; VP_CUR_LABEL=""
 VP_T0=$(date +%s); VP_ST0=$VP_T0; VP_LASTDRAW=0; VP_LASTST=0; VP_CELLS=-1; VP_PCT=-1; VP_L1=""; VP_L2=""; VP_DL1=""; VP_DL2=""; VP_KV=""
-VP_N=20     # 方格数
+VP_N=20     # number of cells
 vp_log() { :; }
 vp_label() {
     case "$1" in
-        net) echo "检查网络" ;; dl) echo "下载安装包" ;; copy) echo "读取离线包" ;; verify) echo "校验安装包" ;;
-        backup) echo "备份书库" ;; disk) echo "建系统盘" ;; unpack) echo "解压安装包" ;; install) echo "安装系统" ;; boot) echo "首次开机" ;;
-        kindle) echo "恢复 Kobo 界面" ;; android) echo "启动 Android" ;; apps) echo "优化应用" ;; *) echo "$1" ;;
+        net) L "Check network" "检查网络" ;; dl) L "Download package" "下载安装包" ;; copy) L "Read offline package" "读取离线包" ;; verify) L "Verify package" "校验安装包" ;;
+        backup) L "Back up library" "备份书库" ;; disk) L "Create system disk" "建系统盘" ;; unpack) L "Unpack package" "解压安装包" ;; install) L "Install system" "安装系统" ;; boot) L "First boot" "首次开机" ;;
+        kindle) L "Restore Kobo UI" "恢复 Kobo 界面" ;; android) L "Start Android" "启动 Android" ;; apps) L "Optimize apps" "优化应用" ;; *) echo "$1" ;;
     esac
 }
 vp_caps() {
@@ -26,7 +28,7 @@ vp_caps() {
         kindle) echo "BACK TO KOBO" ;; android) echo "STARTING ANDROID" ;; apps) echo "OPTIMIZING APPS" ;; *) echo "" ;;
     esac
 }
-# 状态文件里的 state（VeraHome 按它显示步骤）
+# state in the status file (VeraHome shows the step from it)
 vp_state() {
     case "$1" in net) echo checking ;; dl|copy) echo downloading ;; verify) echo verifying ;; unpack) echo unpacking ;;
         backup|disk|install) echo installing ;; boot) echo booting ;; *) echo "$1" ;; esac
@@ -36,14 +38,14 @@ vp_mmss() { s=${1:-0}; [ "$s" -ge 0 ] 2>/dev/null || s=0; if [ "$s" -ge 3600 ]; 
 vp_mb() { b=${1:-0}; printf '%d.%d' $((b / 1048576)) $(( (b % 1048576) * 10 / 1048576 )); }
 vp_rate() { b=${1:-0}; if [ "$b" -ge 1048576 ]; then echo "$(vp_mb "$b") MB/s"; else echo "$((b / 1024)) KB/s"; fi; }
 
-# ---- 字体 / FBInk ----
+# ---- Fonts / FBInk ----
 vp_font() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return 0; }; done; echo ""; }
 VPF=/usr/local/Trolltech/QtEmbedded-4.6.2-arm/lib/fonts
 VP_FZB=$(vp_font "${VD:-/mnt/onboard/.adds/${PKG_NAME:-Veradroid-Libra2}}/fonts/LXGWWenKai-Regular.ttf" /mnt/onboard/fonts/LXGWWenKai-Regular.ttf $VPF/KoboNickel-Bold.ttf $VPF/KoboNickel.ttf)
 VP_FZR=$(vp_font "${VD:-/mnt/onboard/.adds/${PKG_NAME:-Veradroid-Libra2}}/fonts/LXGWWenKai-Regular.ttf" /mnt/onboard/fonts/LXGWWenKai-Regular.ttf $VPF/KoboNickel.ttf)
 VP_FEN=$(vp_font $VPF/KoboNickel-Bold.ttf $VPF/Avenir-Bold.ttf)
 [ -n "$VP_FEN" ] || VP_FEN=$VP_FZB
-# 找一个能跑的 FBInk
+# Find an FBInk that runs
 vp_fb_find() {
     for f in "$@" "${VD:-/mnt/onboard/.adds/${PKG_NAME:-Veradroid-Libra2}}/bin/fbink" /mnt/onboard/.adds/koreader/fbink /usr/bin/fbink /usr/local/bin/fbink; do
         [ -n "$f" ] && [ -x "$f" ] || continue
@@ -58,18 +60,18 @@ vp_fb_find() {
 }
 vp_sc() { echo $(( $1 * VP_W / 1272 )); }
 vp_r() { "$VP_FB" -q -b -B "$5" -k "top=$2,left=$1,width=$3,height=$4" >/dev/null 2>&1 || true; }   # x y w h BLACK|WHITE
-# x y w h px font fg bg center(0/1) text：先用背景色清掉这块，再写字（可以多行）
+# x y w h px font fg bg center(0/1) text: clear the area with the background color, then draw the text (may be multi-line)
 vp_t() {
     vp_r "$1" "$2" "$3" "$4" "$8"
     [ -n "${10:-}" ] && [ -n "$6" ] || return 0
     m=; [ "$9" = 1 ] && m=-m
     "$VP_FB" -q -b $m -C "$7" -B "$8" -O -t "regular=$6,px=$5,top=$2,bottom=$((VP_H - $2 - $4)),left=$1,right=$((VP_W - $1 - $3))" "${10}" >/dev/null 2>&1 || true
 }
-vp_ref() { # x y w h [waveform]：局部刷新（不闪）
+vp_ref() { # x y w h [waveform]: partial refresh (no flash)
     VP_REF=$((VP_REF + 1))
     "$VP_FB" -q -W "${5:-GL16}" -s "top=$2,left=$1,width=$3,height=$4" >/dev/null 2>&1 || true
 }
-# 双线框 + 投影：x y w h（w/h 含投影）
+# Double frame + drop shadow: x y w h (w/h include the shadow)
 vp_frame() {
     sh_=$(vp_sc 9); st_=$(vp_sc 4); [ $st_ -ge 2 ] || st_=2; in_=$(vp_sc 11); is_=$(vp_sc 2); [ $is_ -ge 1 ] || is_=1
     vp_r $(($1 + sh_)) $(($2 + sh_)) $(($3 - sh_)) $(($4 - sh_)) BLACK
@@ -80,7 +82,7 @@ vp_frame() {
         vp_r $(($1 + in_ + is_)) $(($2 + in_ + is_)) $(($3 - sh_ - 2 * in_ - 2 * is_)) $(($4 - sh_ - 2 * in_ - 2 * is_)) WHITE
     fi
 }
-# 版面（按 1272 宽的 PW6 定，其余按宽度等比；四种屏幕的宽高比都在 0.73–0.75，竖向同样按宽度缩）
+# Layout (set for the 1272-wide PW6, others scale by width; all four screens have aspect ratios of 0.73-0.75, so vertical sizes also scale by width)
 vp_geom() {
     G_M=$(vp_sc 64); G_BW=$((VP_W - 2 * G_M)); G_SH=$(vp_sc 9); G_ST=$(vp_sc 4); [ $G_ST -ge 2 ] || G_ST=2
     G_HY=$(vp_sc 100); G_HH=$(vp_sc 240)
@@ -103,37 +105,37 @@ vp_cell() { # i filled(0/1)
 vp_bar_all() { i=0; while [ $i -lt $VP_N ]; do f=0; [ $i -lt "${1:-0}" ] && f=1; vp_cell $i $f; i=$((i + 1)); done; }
 vp_idx() { i=1; for s in $VP_STEPS; do [ "$s" = "$1" ] && { echo $i; return; }; i=$((i + 1)); done; echo 0; }
 vp_nsteps() { set -- $VP_STEPS; echo $#; }
-# 步骤列表的一行：id 状态（done / cur / todo）
+# One row of the step list: id state (done / cur / todo)
 vp_row() {
     i=$(vp_idx "$1"); y=$((G_LY + $(vp_sc 66) + (i - 1) * G_RH)); x=$((G_M + G_ST + $(vp_sc 6))); w=$((G_BW - G_SH - 2 * G_ST - $(vp_sc 12)))
     sq=$(vp_sc 30); sx=$((G_M + $(vp_sc 40))); sy=$((y + (G_RH - sq) / 2)); tx=$((G_M + $(vp_sc 96)))
     if [ "$2" = cur ]; then
         vp_r $x $((y + 2)) $w $((G_RH - 4)) BLACK
         vp_r $((sx + $(vp_sc 6))) $((sy + $(vp_sc 6))) $((sq - $(vp_sc 12))) $((sq - $(vp_sc 12))) WHITE
-        vp_t $tx $((y + $(vp_sc 8))) $((w - tx + x - $(vp_sc 10))) $((G_RH - $(vp_sc 16))) $(vp_sc 34) "$VP_FZB" WHITE BLACK 0 "$(vp_label "$1")  ·  正在进行"
+        vp_t $tx $((y + $(vp_sc 8))) $((w - tx + x - $(vp_sc 10))) $((G_RH - $(vp_sc 16))) $(vp_sc 34) "$VP_FZB" WHITE BLACK 0 "$(vp_label "$1")  ·  $(L "In progress" "正在进行")"
     else
         vp_r $x $((y + 2)) $w $((G_RH - 4)) WHITE
         vp_r $sx $sy $sq $sq BLACK
         b=$(vp_sc 4); [ $b -ge 2 ] || b=2
         [ "$2" = done ] || vp_r $((sx + b)) $((sy + b)) $((sq - 2 * b)) $((sq - 2 * b)) WHITE
-        t="$(vp_label "$1")"; [ "$2" = done ] && t="$t  ·  完成"
+        t="$(vp_label "$1")"; [ "$2" = done ] && t="$t  ·  $(L "Done" "完成")"
         f=$VP_FZR; [ "$2" = done ] && f=$VP_FZB
         vp_t $tx $((y + $(vp_sc 8))) $((w - tx + x - $(vp_sc 10))) $((G_RH - $(vp_sc 16))) $(vp_sc 32) "$f" BLACK WHITE 0 "$t"
     fi
 }
 vp_rows() { past=1; [ "$(vp_idx "$VP_CUR")" -gt 0 ] || past=; for s in $VP_STEPS; do if [ "$s" = "$VP_CUR" ]; then vp_row $s cur; past=; elif [ -n "$past" ]; then vp_row $s done; else vp_row $s todo; fi; done; }
-# 步骤框（标题条 + 英文小字 + 步骤名 + 百分比 + 方格 + 两块说明文字）
+# Step box (title bar + small English caps + step name + percentage + cells + two info text blocks)
 vp_stepbox() {
     bx=$G_M; by=$G_SY; bw=$G_BW
     vp_r $((bx + G_ST)) $((by + G_ST)) $((bw - G_SH - 2 * G_ST)) $((G_SHH - G_SH - 2 * G_ST)) WHITE
     n=$(vp_nsteps); i=$(vp_idx "$VP_CUR")
-    hd="第 $i 步 / 共 $n 步"; [ "$i" = 0 ] && hd="${VP_HEAD:-请稍候}"
+    hd=$(L "Step $i of $n" "第 $i 步 / 共 $n 步"); [ "$i" = 0 ] && { hd=${VP_HEAD:-}; [ -n "$hd" ] || hd=$(L "Please wait" "请稍候"); }
     vp_t $((bx + G_ST)) $((by + G_ST)) $((bw - G_SH - 2 * G_ST)) $(vp_sc 62) $(vp_sc 32) "$VP_FZB" WHITE BLACK 1 "$hd"
     vp_t $G_BX $((by + $(vp_sc 92))) $(vp_sc 700) $(vp_sc 34) $(vp_sc 24) "$VP_FEN" BLACK WHITE 0 "$(vp_caps "$VP_CUR")"
     vp_t $G_BX $((by + $(vp_sc 126))) $((G_PCTX - G_BX)) $(vp_sc 90) $(vp_sc 66) "$VP_FZB" BLACK WHITE 0 "$VP_CUR_LABEL"
     VP_CELLS=-1; VP_PCT=-1; VP_DL1=; VP_DL2=
 }
-# 整屏画一次（第一次出现 / 步骤变了而画面可能被别人盖掉时）：闪刷一次
+# Draw the full screen once (first appearance / step changed and the screen may have been painted over): one flashing refresh
 vp_screen() {
     [ "$VP_MODE" = fb ] || return 0
     vp_geom
@@ -148,7 +150,7 @@ vp_screen() {
     if [ -n "$VP_STEPS" ]; then
         n=$(vp_nsteps); lh=$(( $(vp_sc 66) + n * G_RH + $(vp_sc 26) ))
         vp_frame $G_M $G_LY $G_BW $lh 0
-        vp_t $((G_M + G_ST)) $((G_LY + G_ST)) $((G_BW - G_SH - 2 * G_ST)) $(vp_sc 56) $(vp_sc 28) "$VP_FZB" WHITE BLACK 1 "步骤"
+        vp_t $((G_M + G_ST)) $((G_LY + G_ST)) $((G_BW - G_SH - 2 * G_ST)) $(vp_sc 56) $(vp_sc 28) "$VP_FZB" WHITE BLACK 1 "$(L "Steps" "步骤")"
         vp_rows
         fy=$((G_LY + lh + $(vp_sc 22)))
     else
@@ -157,16 +159,16 @@ vp_screen() {
     [ -n "$VP_FOOT" ] && vp_t $G_M $fy $G_BW $(vp_sc 90) $(vp_sc 26) "$VP_FZR" BLACK WHITE 1 "$VP_FOOT"
     VP_REF=$((VP_REF + 1))
     if ! "$VP_FB" -q -f -s >/dev/null 2>&1; then
-        # 刷新被驱动拒绝（Scribe：FBInk 不认识这台机器，MTK 驱动不收它的刷新）：退回 eips
+        # Refresh rejected by the driver (Scribe: FBInk does not know the device, the MTK driver ignores its refresh): fall back to eips
         VP_MODE=eips; vp_log "progress: fbink refresh rejected, eips fallback"; vp_eips_all; return 0
     fi
     VP_ON=1; VP_LASTDRAW=$(vp_now)
 }
-# ---- eips 退路：几行字（每行先补空格盖掉上一次的字） ----
+# ---- eips fallback: a few text lines (each padded with spaces to cover the previous text) ----
 vp_eips() { command -v eips >/dev/null 2>&1 && { eips 1 "$1" "$(printf '%-46s' "$2")" >/dev/null 2>&1 || true; }; return 0; }
 vp_ebar() { n=$(( ${1:-0} * 20 / 100 )); b=$(printf '%*s' $n '' | tr ' ' '#'); p=$(printf '%*s' $((20 - n)) '' | tr ' ' '-'); echo "[$b$p] ${1:-0}%"; }
 vp_eips_all() {
-    # eips 只有 ASCII 字形（中文字符它画不出来：“paint_char> character not available”），这里全用英文
+    # eips only has ASCII glyphs (it cannot draw Chinese: "paint_char> character not available"), so everything here is English
     i=$(vp_idx "$VP_CUR"); n=$(vp_nsteps)
     vp_eips 2 "$VP_CAPS"
     vp_eips 4 "[$i/$n] $(vp_caps "$VP_CUR")"
@@ -187,8 +189,8 @@ vp_en_err() {
         *) echo "Device-side error. Restart the Kobo and try again; log: ${PKG_NAME:-Veradroid-Libra2}/logs/install.log" ;;
     esac
 }
-# ---- 对外 ----
-# vp_begin 标题 英文小字 副标题 页脚 步骤表 [fbink 候选…]：选好画法（不画）
+# ---- Public API ----
+# vp_begin title english-caps subtitle footer steps [fbink candidates...]: choose the drawing method (does not draw)
 vp_begin() {
     VP_TITLE=$1; VP_CAPS=$2; VP_SUB=$3; VP_FOOT=$4; VP_STEPS=$5; shift 5
     VP_T0=$(vp_now)
@@ -198,13 +200,13 @@ vp_begin() {
     [ "${VP_FORCE_EIPS:-0}" = 1 ] && VP_MODE=eips
     return 0
 }
-# vp_show：让画面出现（安装器在 Android 还在前台时先不画，停掉 Android 后再调）
+# vp_show: make the screen appear (the installer does not draw while Android is in front; it calls this after stopping Android)
 vp_show() {
     VP_ON=1
     case "$VP_MODE" in fb) vp_screen ;; eips) vp_eips_all ;; esac
     return 0
 }
-# 换了一个可用的 FBInk（安装包里解出来的）：从 eips 升级到整屏方块画面
+# A usable FBInk became available (unpacked from the package): upgrade from eips to the full block screen
 vp_upgrade() {
     [ "$VP_MODE" = fb ] && return 0
     [ "${VP_FORCE_EIPS:-0}" = 1 ] && return 0
@@ -213,20 +215,20 @@ vp_upgrade() {
     [ -n "$VP_ON" ] && vp_screen
     return 0
 }
-# KEY=value 文件（一行一个；值里的换行写成 \n 两个字符，VeraHome 读的时候换回来），先写 .tmp 再 mv
+# KEY=value file (one per line; newlines in values are written as the two characters \n and VeraHome converts them back), written to .tmp then mv
 vp_kvw() {
     kf=$1; shift
     [ -n "$kf" ] && [ -d "$(dirname "$kf")" ] || return 0
     { for a in "$@"; do printf '%s\n' "$a" | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 } END { print "" }'; done
-      echo "time=$(date +%s)"; } > "$kf.tmp" 2>/dev/null && chmod 644 "$kf.tmp" 2>/dev/null && mv -f "$kf.tmp" "$kf" 2>/dev/null   # 桌面（普通应用 uid）要能读：安装器的 umask 可能是 077
+      echo "time=$(date +%s)"; } > "$kf.tmp" 2>/dev/null && chmod 644 "$kf.tmp" 2>/dev/null && mv -f "$kf.tmp" "$kf" 2>/dev/null   # The launcher (a normal app uid) must be able to read it: the installer's umask may be 077
     return 0
 }
-vp_status() { # 写状态文件（KEY=value…）；VP_KV 里是这一步固定带上的键
+vp_status() { # Write the status file (KEY=value...); VP_KV holds keys always included for this step
     [ -n "$VP_STATUS" ] || return 0
     vp_kvw "$VP_STATUS" "$@" $VP_KV "elapsed=$(( $(vp_now) - VP_T0 ))"
     VP_LASTST=$(vp_now); return 0
 }
-# vp_step id [第一行说明]：进入新的一步。整屏画面在：只重画步骤框和列表里变了的两行
+# vp_step id [line-1 text]: enter a new step. With the full screen up: redraw only the step box and the two list rows that changed
 vp_step() {
     type vlog >/dev/null 2>&1 && vlog "step $1: up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null) memavail=$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo 2>/dev/null)MB boot=$(cut -c1-8 /proc/sys/kernel/random/boot_id 2>/dev/null)"
     prev=$VP_CUR; VP_CUR=$1; VP_CUR_LABEL=$(vp_label "$1"); VP_ST0=$(vp_now); VP_L1=${2:-}; VP_L2=${3:-}; VP_PCT=-1
@@ -240,7 +242,7 @@ vp_step() {
             VP_DL1=$VP_L1; VP_DL2=$VP_L2
             vp_ref $G_M $G_SY $G_BW $G_SHH GC16
             if [ -n "$VP_STEPS" ]; then
-                # 只重画变了的几行：上一步（变成“完成”）到这一步之间
+                # Redraw only the changed rows: from the previous step (now "done") to this one
                 pi=$(vp_idx "$prev"); ci=$(vp_idx "$VP_CUR"); [ "$pi" -gt 0 ] || pi=1
                 for s in $VP_STEPS; do
                     si=$(vp_idx "$s")
@@ -256,7 +258,7 @@ vp_step() {
     esac
     return 0
 }
-# vp_progress 百分比(-1 = 不知道) 第一行 第二行 [force]：方格变了就画；字变了且离上次画已有 5 秒（VP_MIN）才画
+# vp_progress percent(-1 = unknown) line1 line2 [force]: draw when the cells changed; draw text changes only if 5 s (VP_MIN) passed since the last draw
 vp_progress() {
     pct=${1:--1}; [ "$pct" -gt 100 ] 2>/dev/null && pct=100
     VP_L1=${2:-}; VP_L2=${3:-}; now=$(vp_now)
@@ -267,7 +269,7 @@ vp_progress() {
     textdue=; { [ "$VP_L1" != "$VP_DL1" ] || [ "$VP_L2" != "$VP_DL2" ] || [ "$pct" != "$VP_PCT" ]; } && [ $((now - VP_LASTDRAW)) -ge ${VP_MIN:-5} ] && textdue=1
     [ "${4:-}" = force ] && textdue=1
     [ "$cells" != "$VP_CELLS" ] || [ -n "$textdue" ] || return 0
-    # 解压 / 安装时（VP_CMIN）：方格也至少隔这么多秒才画，少刷屏、少抢 CPU
+    # While unpacking / installing (VP_CMIN): cells are also drawn at most this often, for fewer refreshes and less CPU
     [ -z "$textdue" ] && [ "${4:-}" != force ] && [ $((now - VP_LASTDRAW)) -lt ${VP_CMIN:-0} ] && return 0
     case "$VP_MODE" in
         fb)
@@ -286,15 +288,15 @@ vp_progress() {
     return 0
 }
 vp_elapsed() { vp_mmss $(( $(vp_now) - ${1:-$VP_ST0} )); }
-# vp_watch pid 文件 总字节 第二行 [out]：后台命令跑着时每秒看一次它读到（out = 写到）文件的哪里，换成进度；
-# 读不到位置时只走已用时间。命令结束就返回（返回值由调用方 wait 取）
+# vp_watch pid file total-bytes line2 [out]: while a background command runs, check once per second how far it has read (out = written) the file, as progress;
+# if the position cannot be read, show only the elapsed time. Returns when the command ends (the caller gets its exit code with wait)
 vp_watch() {
     wp=$1; wf=$2; wt=${3:-0}; wl2=${4:-}; wo=${5:-}; rp=; rfd=; tries=0
     while kill -0 "$wp" 2>/dev/null; do
         pos=
         if [ -n "$wo" ]; then pos=$( { wc -c < "$wf"; } 2>/dev/null | tr -d " ")
         else
-            [ -n "$rp" ] && [ ! -e /proc/$rp/fdinfo/$rfd ] && rp=     # 读文件的进程换了（tar 的 gzip 子进程之类）：重新找
+            [ -n "$rp" ] && [ ! -e /proc/$rp/fdinfo/$rfd ] && rp=     # The process reading the file changed (tar's gzip child and the like): find it again
             if [ -z "$rp" ] && [ $tries -lt 60 ]; then
                 tries=$((tries + 1))
                 for d in /proc/[0-9]*; do
@@ -304,18 +306,18 @@ vp_watch() {
             fi
             [ -n "$rp" ] && pos=$(sed -n 's/^pos:[[:space:]]*//p' /proc/$rp/fdinfo/$rfd 2>/dev/null || true)
         fi
-        pct=-1; l1="已用 $(vp_elapsed)"
+        pct=-1; l1="$(L "Elapsed" "已用") $(vp_elapsed)"
         if [ -n "$pos" ] && [ "$wt" -gt 0 ] 2>/dev/null; then
             pct=$((pos / 1024 * 100 / (wt / 1024 + 1))); [ $pct -gt 99 ] && pct=99
-            l1="$(vp_mb "$pos") / $(vp_mb "$wt") MB · 已用 $(vp_elapsed)"
+            l1="$(vp_mb "$pos") / $(vp_mb "$wt") MB · $(L "Elapsed" "已用") $(vp_elapsed)"
         fi
         vp_progress $pct "$l1" "$wl2"
         sleep 1
     done
     return 0
 }
-# 后台“秒表”：一段不知道进度的等待（框架冷启动、首次开机）——每 5 秒刷一次已用时间，方格按预计时间估（最多到 95%）
-# vp_ticker_start 预计秒数 第二行 [超过多少秒后换成的第二行]；vp_ticker_stop
+# Background "stopwatch" for a wait with unknown progress (framework cold start, first boot): refresh the elapsed time every 5 s, estimate cells from the expected time (up to 95%)
+# vp_ticker_start expected-seconds line2 [line2 used once it runs over]; vp_ticker_stop
 VP_TICK=
 vp_ticker_start() {
     vp_ticker_stop
@@ -323,14 +325,14 @@ vp_ticker_start() {
       while :; do
           e=$(( $(vp_now) - VP_ST0 )); p=$((e * 100 / exp)); [ $p -gt 95 ] && p=95
           l2=$2; [ -n "${3:-}" ] && [ $e -gt $((exp * 2)) ] && l2=$3
-          vp_progress $p "已用 $(vp_mmss $e) · 一般要 $(vp_mmss $exp) 左右" "$l2"
+          vp_progress $p "$(L "Elapsed $(vp_mmss $e) · usually about $(vp_mmss $exp)" "已用 $(vp_mmss $e) · 一般要 $(vp_mmss $exp) 左右")" "$l2"
           sleep 5
       done ) </dev/null >/dev/null 2>&1 &
     VP_TICK=$!
 }
 vp_ticker_stop() { [ -n "$VP_TICK" ] && kill "$VP_TICK" 2>/dev/null; VP_TICK=; return 0; }
-# 出错画面：代码 + 谁的问题 + 怎么办
-vp_error() { # code 标题 说明（可多行）
+# Error screen: code + whose problem + what to do
+vp_error() { # code title description (may be multi-line)
     VP_CUR_LABEL=$2
     vp_status "state=error" "step=$VP_CUR" "code=$1" "label=$2" "line2=$3"
     [ -n "$VP_ON" ] || [ "${VP_ERR_SHOW:-0}" = 1 ] || return 0
@@ -338,7 +340,7 @@ vp_error() { # code 标题 说明（可多行）
     case "$VP_MODE" in
         fb)
             [ -n "${G_M:-}" ] || vp_geom
-            VP_HEAD="没有完成 · 代码 $1"; c=$VP_CUR; VP_CUR=error
+            VP_HEAD=$(L "Not completed · code $1" "没有完成 · 代码 $1"); c=$VP_CUR; VP_CUR=error
             vp_stepbox; VP_CUR=$c
             vp_t $G_IX $((G_SY + $(vp_sc 232))) $G_IW $((G_SHH - $(vp_sc 260))) $(vp_sc 32) "$VP_FZR" BLACK WHITE 0 "$3"
             vp_ref $G_M $G_SY $G_BW $G_SHH GC16 ;;

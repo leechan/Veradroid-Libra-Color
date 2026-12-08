@@ -19,13 +19,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * “书库”页（主页底栏的第二个标签），控件树挂在 HomeActivity 下面，和主页、设置一样只切换可见性。
- * 布局照 Kobo 的书库：顶栏（和主页同一条）→ 一行“筛选 / 排序 / 封面·列表” → 一页封面（或列表）→ 页码 → 底栏。
- * 一页一页翻（划动或点箭头），不滚动。数据全部来自 {@link Lib}，搭页面时不读文件系统。
+ * The Library tab (second tab in the home screen's bottom bar). Its view tree hangs under HomeActivity and, like
+ * Home and Settings, is only shown/hidden.
+ * Layout follows Kobo's library: top bar (same as Home) -> a "Filter / Sort / Covers-List" row -> a page of covers
+ * (or a list) -> page number -> bottom bar.
+ * Paged (swipe or tap the arrows), no scrolling. All data comes from {@link Lib}; building the page does not touch
+ * the file system.
  */
 final class LibraryPage {
-    private static final String[] FILTERS = { "全部", "在读", "未读", "已读完" };
-    private static final String[] SORTS = { "最近", "书名", "作者", "最近添加" };
+    private static final String[] FILTERS = L.a(new String[] { "All", "Reading", "Unread", "Finished" }, new String[] { "全部", "在读", "未读", "已读完" });
+    private static final String[] SORTS = L.a(new String[] { "Recent", "Title", "Author", "Recently added" }, new String[] { "最近", "书名", "作者", "最近添加" });
 
     private final HomeActivity a;
     private final SharedPreferences prefs;
@@ -37,7 +40,7 @@ final class LibraryPage {
     private Icons.IconView viewIcon;
     private PagedBox content;
     private LinearLayout pager;
-    private int page, sort, filter, view;   // view: 0 = 封面，1 = 列表
+    private int page, sort, filter, view;   // view: 0 = covers, 1 = list
     private boolean searching;
     private String query = "";
     private int renderedVersion = -1;
@@ -48,7 +51,7 @@ final class LibraryPage {
     LibraryPage(HomeActivity activity) {
         a = activity;
         prefs = Store.prefs(a, "home");
-        // 老版本只有“最近 / 书名”一个开关（lib_recent）
+        // Old versions had only a single Recent / Title switch (lib_recent)
         sort = prefs.getInt("lib_sort", prefs.getBoolean("lib_recent", true) ? Lib.SORT_RECENT : Lib.SORT_TITLE);
         filter = prefs.getInt("lib_filter", Lib.FILTER_ALL);
         view = prefs.getInt("lib_view", 0);
@@ -66,19 +69,19 @@ final class LibraryPage {
         chrome = a.topChrome(HomeActivity.TAB_LIB);
         root.addView(chrome);
 
-        // 搜索状态下顶栏换成这一行：输入框 + 关闭。平时是 GONE，输入框拿不到焦点，也就没有闪烁的光标。
+        // While searching, the top bar is replaced by this row: input box + close. Normally GONE, so the input box can't get focus and there is no blinking cursor.
         searchRow = new LinearLayout(a);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
         searchRow.setPadding(dp(16), dp(10), dp(8), dp(8));
         search = new EditText(a);
-        search.setHint("搜索书名、作者、应用");
+        search.setHint(L.s("Search titles, authors, apps", "搜索书名、作者、应用"));
         search.setHintTextColor(Color.BLACK);
         search.setTextColor(Color.BLACK);
         search.setSingleLine(true);
         search.setTextSize(18);
         search.setTypeface(Fonts.typeface(a));
-        search.setCursorVisible(false);   // 闪烁的光标 = 墨水屏每 0.5 秒刷一小块
+        search.setCursorVisible(false);   // A blinking cursor = a small e-ink refresh every 0.5 s
         search.setPadding(dp(18), dp(9), dp(18), dp(9));
         search.setBackground(pill());
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
@@ -89,7 +92,7 @@ final class LibraryPage {
                 String q = e.toString().trim();
                 if (q.equals(query)) return;
                 query = q;
-                // 连着打字时合并成一次重画
+                // Coalesce continuous typing into one redraw
                 root.removeCallbacks(searchNow);
                 root.postDelayed(searchNow, 350);
             }
@@ -133,7 +136,7 @@ final class LibraryPage {
         root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         content.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
-                // 高度变了（第一次排版、输入法顶上来）：每页能放的数量可能变，重排一次
+                // Height changed (first layout, keyboard came up): items per page may change, re-lay out once
                 if (b - t != ob - ot && b - t > 0) v.post(new Runnable() { @Override public void run() { if (!sig().equals(renderedSig)) render(); } });
             }
         });
@@ -174,7 +177,7 @@ final class LibraryPage {
     private int gap() { return dp(10); }
     private int side() { return dp(14); }
     private int cellW() { return (a.getResources().getDisplayMetrics().widthPixels - 2 * side() - (cols() - 1) * gap()) / cols(); }
-    /** 一页放几行封面：封面按 2:3，放不下整行时允许压扁到 1:1.35（居中裁切），这样 6 寸屏上正好两行六本，和 Kobo 一样。 */
+    /** Rows of covers per page: covers are 2:3, squashed down to 1:1.35 (center-cropped) when a full row doesn't fit, so a 6" screen gets exactly two rows of six, like Kobo. */
     private int gridRows() { return Math.max(1, (contentHeight() - gap()) / (cellW() * 135 / 100 + gap())); }
     private int cellH() { return Math.min(cellW() * 3 / 2, (contentHeight() - gap()) / gridRows() - gap()); }
     private int listRowH() { return dp(84); }
@@ -182,7 +185,7 @@ final class LibraryPage {
     private int contentHeight() {
         int h = content.getHeight();
         if (h > 0) return h;
-        // 还没排过版：按屏幕高度估（顶栏、工具行、页码、底栏大约占这么多），排版后不对会重排
+        // Not laid out yet: estimate from screen height (top bar, toolbar row, page number, bottom bar take about this much); re-laid out if wrong
         return a.getResources().getDisplayMetrics().heightPixels - dp(200);
     }
 
@@ -202,7 +205,7 @@ final class LibraryPage {
         if (page != before) a.changed();
     }
 
-    /** 回到书库页时调用：数据没变就不动（同一棵树直接显示）。 */
+    /** Called when returning to the Library tab: if the data hasn't changed, do nothing (show the same tree). */
     void refresh() {
         if (!sig().equals(renderedSig)) render();
     }
@@ -219,10 +222,12 @@ final class LibraryPage {
         renderedSig = sig();
         renderedVersion = Lib.version();
 
-        filterBtn.setText("筛选：" + FILTERS[filter]);
-        sortBtn.setText("排序：" + SORTS[sort]);
+        filterBtn.setText(L.s("Filter: ", "筛选：") + FILTERS[filter]);
+        sortBtn.setText(L.s("Sort: ", "排序：") + SORTS[sort]);
         viewIcon.setKind(view == 0 ? Icons.Kind.LIST : Icons.Kind.GRID);
-        String count = searching ? (query.length() == 0 ? "输入书名、作者或应用名" : "找到 " + total + " 项") : "共 " + shown.size() + " 本";
+        String count = searching ? (query.length() == 0 ? L.s("Type a title, author or app name", "输入书名、作者或应用名")
+            : L.s(total + " found", "找到 " + total + " 项"))
+            : L.s(shown.size() + " books", "共 " + shown.size() + " 本");
         if (!count.equals(String.valueOf(countLabel.getText()))) countLabel.setText(count);
         String pl = (page + 1) + " / " + pages;
         if (!pl.equals(String.valueOf(pageLabel.getText()))) pageLabel.setText(pl);
@@ -232,9 +237,10 @@ final class LibraryPage {
         shownCovers.clear();
         int from = page * per, to = Math.min(total, from + per);
         if (total == 0) {
-            String msg = searching ? (query.length() == 0 ? "" : "没有找到。")
-                : Lib.isEmpty() ? "还没有书。\n\n点右上角菜单里的“传书”，用手机或电脑把书传进来；\n也可以把书放进 Kobo 的 documents 文件夹。"
-                : "没有符合筛选条件的书。";
+            String msg = searching ? (query.length() == 0 ? "" : L.s("Nothing found.", "没有找到。"))
+                : Lib.isEmpty() ? L.s("No books yet.\n\nTap \"Transfer\" in the top-right menu to send books from a phone or computer,\nor put books in the Kobo documents folder.",
+                    "还没有书。\n\n点右上角菜单里的“传书”，用手机或电脑把书传进来；\n也可以把书放进 Kobo 的 documents 文件夹。")
+                : L.s("No books match this filter.", "没有符合筛选条件的书。");
             TextView empty = Ui.text(a, msg, 18, false);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(32), dp(48), dp(32), 0);
@@ -304,7 +310,7 @@ final class LibraryPage {
         s.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(s);
         line.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        line.addView(Ui.text(a, b.percent >= 100 ? "已读" : b.percent > 0 || b.lastRead > 1 ? b.percent + "%" : "", 16, false));
+        line.addView(Ui.text(a, b.percent >= 100 ? L.s("Done", "已读") : b.percent > 0 || b.lastRead > 1 ? b.percent + "%" : "", 16, false));
         r.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         r.addView(Ui.rule(a, 1, Color.BLACK));
         r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Lib.open(a, b); } });
@@ -327,7 +333,7 @@ final class LibraryPage {
         t.setPadding(dp(14), 0, dp(10), 0);
         t.setSingleLine(true);
         line.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        line.addView(Ui.text(a, "应用", 14, false));
+        line.addView(Ui.text(a, L.s("App", "应用"), 14, false));
         r.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         r.addView(Ui.rule(a, 1, Color.BLACK));
         r.setClickable(true);
@@ -336,15 +342,15 @@ final class LibraryPage {
         return r;
     }
 
-    /** 书库没显示时数据变了：闲下来（半秒后）在看不见的树上重排好，切到书库时只是换一棵树，不在点下去那一刻才重排、解封面。 */
+    /** Data changed while the library is hidden: when idle (after half a second) re-lay out the hidden tree, so switching to the library just swaps trees instead of laying out and decoding covers at the moment of the tap. */
     private final Runnable refreshHidden = new Runnable() { @Override public void run() { if (root.getVisibility() != View.VISIBLE) refresh(); } };
     void refreshSoon() { root.removeCallbacks(refreshHidden); root.postDelayed(refreshHidden, 500); }
 
-    /** 书库数据变了（后台扫描有新书、封面生成好了）。书库正显示着就立刻重画，否则闲下来时在后台重排。 */
+    /** Library data changed (background scan found new books, covers were generated). Redraw now if the library is showing, otherwise re-lay out in the background when idle. */
     void onLibraryChanged(boolean listChanged, boolean visible) {
         if (!visible) { refreshSoon(); return; }
         if (!listChanged) {
-            // 只是封面生成好了：给这一页上还空着的格子换上图，一次重画
+            // Only covers were generated: fill in the still-empty cells on this page, one redraw
             for (CoverView cv : shownCovers) if (!cv.hasBitmap()) cv.setBitmap(Lib.cover(a, cv.book()));
             renderedSig = sig();
             return;
@@ -355,7 +361,7 @@ final class LibraryPage {
     // ------------------------------------------------------------------ menus
 
     private void filterMenu() {
-        new VeraDialog.Builder(a).title("筛选").items(FILTERS, new VeraDialog.OnPick() {
+        new VeraDialog.Builder(a).title(L.s("Filter", "筛选")).items(FILTERS, new VeraDialog.OnPick() {
             @Override public void onPick(int which) {
                 if (which == filter) return;
                 filter = which; page = 0;
@@ -366,7 +372,7 @@ final class LibraryPage {
     }
 
     private void sortMenu() {
-        new VeraDialog.Builder(a).title("排序").items(SORTS, new VeraDialog.OnPick() {
+        new VeraDialog.Builder(a).title(L.s("Sort", "排序")).items(SORTS, new VeraDialog.OnPick() {
             @Override public void onPick(int which) {
                 if (which == sort) return;
                 sort = which; page = 0;
@@ -378,7 +384,7 @@ final class LibraryPage {
 
     // ------------------------------------------------------------------ search
 
-    /** 点顶栏的搜索框：顶栏换成输入框，下面变成结果列表，同一帧换完；然后才弹输入法。 */
+    /** Tapped the search box in the top bar: the top bar becomes an input box and the content a result list, in one frame; only then show the keyboard. */
     void beginSearch() {
         if (searching) return;
         searching = true;

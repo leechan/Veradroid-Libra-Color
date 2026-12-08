@@ -23,7 +23,7 @@ final class HostLink {
 
     private HostLink() { }
 
-    // 一条线程按顺序发：宿主没在读 FIFO 时用 O_NONBLOCK 轮询最多 CMD_TIMEOUT_MS 毫秒，避免永久卡死 SENDER。
+    // one thread sends in order: when the host is not reading the FIFO, poll with O_NONBLOCK for at most CMD_TIMEOUT_MS ms, so SENDER never hangs forever.
     private static final long CMD_TIMEOUT_MS = 2000L;
     private static final java.util.concurrent.ExecutorService SENDER = java.util.concurrent.Executors.newSingleThreadExecutor(
         new java.util.concurrent.ThreadFactory() {
@@ -84,8 +84,8 @@ final class HostLink {
 
     /** Hand new settings to the host and make it apply them now. */
     static synchronized boolean settings(String lines) {
-        // 同步 + 合并：界面线程和传书网页的线程会同时改设置。以前两次共用一个 settings.tmp，后一次改名失败（网页得到 ok:false），
-        // 或者后一次把宿主还没取走的 settings.new 整个盖掉，前一次的改动就丢了。现在宿主没取走的那份留着，新的行接在后面（后面的优先）。
+        // synchronized + merged: the UI thread and the Transfer web page's threads change settings at the same time. Both used to share one settings.tmp, so the second rename failed (the web page got ok:false),
+        // or the second write replaced a settings.new the host had not picked up yet, losing the first change. Now an unpicked file is kept and new lines are appended (later lines win).
         try {
             File tmp = new File(CTL + "settings.tmp");
             String pending = "";
@@ -109,9 +109,9 @@ final class HostLink {
     }
 
     /**
-     * 宿主的状态文件和显示设置文件（status / settings）：搭一页时、预搭时、签名里一再读同一个文件（开机时一秒里几十次）。
-     * 一秒半之内、文件的修改时间、大小与 inode 都没变就用刚读过的那份（给调用方一份拷贝）。
-     * 结合 inode 校验可避免同秒等长原子替换（tmp -> mv，如反色 0->1、亮度 12->24）命中旧缓存。
+     * The host's status and display settings files (status / settings): read again and again while building a page, pre-building, and in signatures (dozens of times a second at boot).
+     * Within 1.5 s, if the file's mtime, size and inode are unchanged, reuse what was just read (the caller gets a copy).
+     * Checking the inode avoids hitting the old cache on a same-second, same-length atomic replace (tmp -> mv, e.g. invert 0->1, brightness 12->24).
      */
     private static final class Kv { long at, mtime, len, ino; Map<String, String> m; }
     private static final Map<String, Kv> KV_CACHE = new HashMap<String, Kv>();
@@ -121,7 +121,7 @@ final class HostLink {
         catch (Throwable ignored) { return -1L; }
     }
 
-    /** ctl/status 叠加 Android 实时电量 / 充电广播（healthd，宿主每分钟 bat_poke_tick 刷新）。 */
+    /** ctl/status overlaid with Android's live battery level / charging broadcast (healthd; the host refreshes it every minute with bat_poke_tick). */
     static Map<String, String> status(android.content.Context c) {
         Map<String, String> st = new HashMap<String, String>(kv(CTL + "status"));
         try {
@@ -209,10 +209,10 @@ final class HostLink {
         });
     }
 
-    /** 发一行命令给显示桥的 FIFO（/dev/kfb/epd.fifo），不阻塞：桥没在读就丢掉。用于 SWIPE（方块风格的换页 / 设置单动画）。 */
+    /** Send one command line to the display bridge FIFO (/dev/kfb/epd.fifo) without blocking: dropped if the bridge is not reading. Used for SWIPE (block-style page change / settings sheet animation). */
     /**
-     * 发一行命令给显示桥的 FIFO（/dev/kfb/epd.fifo）。直接在调用的线程上写（非阻塞打开，桥没在读就丢掉，不到 1 ms）：
-     * SWIPE 必须在这一帧的“P n”之前进到 FIFO，放到别的线程上会有一半赶不上。
+     * Send one command line to the display bridge FIFO (/dev/kfb/epd.fifo), written directly on the calling thread (non-blocking open, dropped if the bridge is not reading, under 1 ms):
+     * SWIPE must reach the FIFO before this frame's "P n"; on another thread half of them would be too late.
      */
     static void epd(String line) {
         java.io.FileDescriptor fd = null;

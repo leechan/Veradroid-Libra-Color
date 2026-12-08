@@ -32,19 +32,20 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * 桌面的自定义外观：壁纸、应用图标、状态栏。
+ * Custom look of the launcher: wallpaper, app icons, status bar.
  *
- *   /sdcard/.vdhome/theme/                 （= /data/media/0/.vdhome/theme，VeraHome 自己的目录）
- *     wallpaper.png|jpg|jpeg|webp          当前壁纸（设置里选的图会复制到这里；传书网页“主题”页上传的也放这里）
- *     icons/<包名>.png                     替换某个应用的图标（长按应用 → 更换图标；或网页上传 icon-<包名>.png）
- *     statusbar.json                       {"clock":true,"battery":true,"clock_format":"HH:mm","text":"我的 Kobo"}
- *   /sdcard/VeraDroid/wallpaper/           放图片的地方：选壁纸 / 图标时最先列出这里的图片（网页或数据线都可以往里放）
- *   /sdcard/VeraDroid/icons/<包名>.png     直接放进来就替换那个应用的图标（优先级低于上面 theme/icons）
- *   /sdcard/Icons/<包名>.png               老版本的位置，仍然认
+ *   /sdcard/.vdhome/theme/                 (= /data/media/0/.vdhome/theme, VeraHome's own directory)
+ *     wallpaper.png|jpg|jpeg|webp          current wallpaper (images picked in Settings are copied here; so are uploads from the Transfer page's "Theme" tab)
+ *     icons/<package>.png                  replacement icon for an app (long-press app → Change icon; or upload icon-<package>.png on the web page)
+ *     statusbar.json                       {"clock":true,"battery":true,"clock_format":"HH:mm","text":"My Kobo"}
+ *   /sdcard/VeraDroid/wallpaper/           place for images: listed first when picking a wallpaper / icon (fill it via the web page or USB)
+ *   /sdcard/VeraDroid/icons/<package>.png  drop a file here to replace that app's icon (lower priority than theme/icons above)
+ *   /sdcard/Icons/<package>.png            old location, still honoured
  *
- * 壁纸只解码一次：按屏幕大小缩好、转成灰度、按“深浅”压淡，存成一张 8 位的“墨量”图（ALPHA_8，PW6 上 2 MB，
- * 原来的 RGB_565 是 4 MB），画的时候白底上用黑色按墨量画。处理好的结果另存一份在 cache/wall/，开机时直接读回来，
- * 不再每次开机解一遍几 MB 的 JPEG。原图从不留在内存里。
+ * The wallpaper is decoded only once: scaled to the screen, converted to greyscale, lightened per "Wallpaper
+ * strength", and stored as an 8-bit "ink" map (ALPHA_8, 2 MB on PW6 vs 4 MB for the old RGB_565); drawing paints
+ * black on white by ink amount. The processed result is also saved in cache/wall/ and read back at boot, so a
+ * multi-MB JPEG is not decoded on every boot. The original image never stays in memory.
  */
 final class Theme {
     static final String DIR = "/data/media/0/.vdhome/theme";   // owned by VeraHome (.veradroid is root 0700)
@@ -55,14 +56,14 @@ final class Theme {
     private static final long MAX_FILE = 8L * 1024 * 1024;
     private static final String[] WALL_NAMES = { "wallpaper.png", "wallpaper.jpg", "wallpaper.jpeg", "wallpaper.webp" };
 
-    /** 壁纸怎么铺：铺满（居中裁掉多出来的）、完整显示（留白边）、原大小居中。偏好键 wallmode。 */
+    /** How the wallpaper is laid out: fill (centre-crop the excess), whole (white margins), original size centred. Pref key wallmode. */
     static final int FIT_FILL = 0, FIT_WHOLE = 1, FIT_CENTER = 2;
-    /** “壁纸深浅”（偏好键 wallpaperdim，0..4 = 20% / 30% / 50% / 70% / 原图）盖的白色有多浓。 */
+    /** How thick the white veil is for "Wallpaper strength" (pref key wallpaperdim, 0..4 = 20% / 30% / 50% / 70% / original). */
     private static final int[] VEIL_ALPHA = { 180, 160, 128, 77, 0 };
 
-    private static volatile Bitmap wall;   // ALPHA_8，墨量
+    private static volatile Bitmap wall;   // ALPHA_8, ink amount
     private static volatile String wallKey = "";
-    private static volatile int bump;      // 应用里自己改了主题：version() 跟着变
+    private static volatile int bump;      // theme changed from inside the app: version() changes with it
     private static Context app;
     private static int lastW, lastH;
 
@@ -72,8 +73,8 @@ final class Theme {
     private static File icons() { File d = new File(dir(), "icons"); d.mkdirs(); return d; }
 
     /**
-     * 主题变了没有。只看几个目录的修改时间（文件换了名字 / 加了 / 删了，目录时间都会变；我们自己和传书网页写文件
-     * 都是先写临时文件再改名），不再每次把目录列一遍。
+     * Whether the theme changed. Only looks at the modification times of a few directories (renaming / adding / deleting
+     * a file changes the directory time; we and the Transfer page always write a temp file and rename it), instead of listing them every time.
      */
     static long version() {
         long v = bump;
@@ -111,8 +112,9 @@ final class Theme {
     private static File cacheFile(String key) { return new File(cacheDir(), Integer.toHexString(key.hashCode()) + ".a8"); }
 
     /**
-     * 主页背景，或 null（没有壁纸）。内存里有就直接用；没有就读处理好的缓存（几十毫秒）；都没有才解码原图（只在
-     * 换了图 / 换了铺法 / 换了深浅之后的第一次，而这些在设置里一改就已经在后台先做好了）。
+     * Home background, or null (no wallpaper). Uses the in-memory copy if there is one; otherwise reads the processed cache
+     * (tens of ms); only if neither exists decodes the original (first time after changing the image / layout / strength — and
+     * Settings already does that in the background as soon as they change).
      */
     static synchronized Drawable wallpaper(Context c, int w, int h) {
         app = c.getApplicationContext();
@@ -122,10 +124,11 @@ final class Theme {
     }
 
     /**
-     * 主线程用：内存里已经处理好的那张（和现在的图、铺法、深浅、屏幕大小都对得上）就返回它，否则返回 null，绝不等。
-     * wallpaper() 是 synchronized 的：后台正在处理新壁纸（传书网页换了图、设置里改了深浅 → prepareAsync / setWallpaper）时，
-     * 主线程回到主页要等那张图解码 + 逐像素处理完（Kobo 上 1–5 秒），没有缓存时主线程还会自己解码原图。
-     * 拿不到时调用方先用白底，再 prepareAsync，做好后再贴上去。
+     * For the main thread: returns the processed image already in memory (matching the current image, layout, strength and
+     * screen size), otherwise null — never waits. wallpaper() is synchronized: while a new wallpaper is being processed in the
+     * background (image changed via the Transfer page, strength changed in Settings → prepareAsync / setWallpaper), returning
+     * home on the main thread would wait for decoding + per-pixel processing (1–5 s on Kobo), and with no cache the main thread
+     * would decode the original itself. If it gets null the caller shows a white background first, calls prepareAsync and applies the image when ready.
      */
     static Drawable wallpaperIfReady(Context c, int w, int h) {
         app = c.getApplicationContext();
@@ -155,7 +158,7 @@ final class Theme {
         wall = null; wallKey = "";
     }
 
-    /** 在后台把当前设置下的壁纸先处理好（换了图、铺法、深浅时调用）。done 在主线程跑。 */
+    /** Process the wallpaper for the current settings in the background (called when the image, layout or strength changes). done runs on the main thread. */
     static void prepareAsync(Context c, final Runnable done) {
         final Context a = c.getApplicationContext();
         final int w = lastW > 0 ? lastW : a.getResources().getDisplayMetrics().widthPixels;
@@ -186,21 +189,21 @@ final class Theme {
         } catch (Throwable t) { return null; }
     }
 
-    /** 解码原图（不超过需要的大小）→ 按铺法画到屏幕大小 → 灰度、压淡 → 8 位墨量图，并存一份缓存。 */
+    /** Decode the original (no larger than needed) → draw to screen size per layout → greyscale, lighten → 8-bit ink map, and save a cache copy. */
     private static Bitmap build(File f, int w, int h, int fit, int dim, String key) {
         return buildInk(f, w, h, fit, 255 - VEIL_ALPHA[dim], cacheFile(key), true, false);
     }
 
     /**
-     * 任意一张图 → 屏幕大小的 8 位墨量图（白纸上按墨量画黑）：keep = 最深处的墨量（255 = 原图，越小越淡）。
-     * 阅读器的“阅读背景”也用这一套（和壁纸同样只解码一次、存缓存、原图不留在内存里）。在后台线程调用。
+     * Any image → screen-size 8-bit ink map (black drawn on white paper by ink amount): keep = ink at the darkest point (255 = original, lower = lighter).
+     * The reader's "Reading background" uses the same path (like the wallpaper: decoded once, cached, original not kept in memory). Call on a background thread.
      */
     static Bitmap inkImage(File f, int w, int h, int keep, File cache) {
         Bitmap b = readInk(cache, w, h);
         return b != null ? b : buildInk(f, w, h, FIT_FILL, keep, cache, false, true);
     }
 
-    /** Bayer 4×4 有序抖动的门限（0..15）。 */
+    /** Thresholds (0..15) for Bayer 4×4 ordered dithering. */
     static final int[] BAYER = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
     private static Bitmap readInk(File f, int w, int h) {
@@ -229,9 +232,9 @@ final class Theme {
             if (sw <= 0 || sh <= 0) return null;
             boolean png = o.outMimeType != null && o.outMimeType.contains("png");
             BitmapFactory.Options d = new BitmapFactory.Options();
-            d.inPreferredConfig = png ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;   // JPEG 直接解成 565，省一半
+            d.inPreferredConfig = png ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;   // decode JPEG straight to 565, half the memory
             if (fit == FIT_CENTER && (sw > w || sh > h)) {
-                // 原大小居中、图又比屏幕大：只解中间屏幕那么大的一块
+                // Original size centred and the image is larger than the screen: decode only the screen-sized middle part
                 BitmapRegionDecoder rd = BitmapRegionDecoder.newInstance(f.getAbsolutePath(), false);
                 int cw = Math.min(sw, w), chh = Math.min(sh, h);
                 src = rd.decodeRegion(new Rect((sw - cw) / 2, (sh - chh) / 2, (sw + cw) / 2, (sh + chh) / 2), d);
@@ -239,7 +242,7 @@ final class Theme {
             } else {
                 int s = 1;
                 if (fit != FIT_CENTER) {
-                    // 铺满：两边都不小于屏幕；完整显示：长的那边不小于屏幕
+                    // Fill: both sides no smaller than the screen; whole: the longer side no smaller than the screen
                     if (fit == FIT_FILL) while (sw / (s * 2) >= w && sh / (s * 2) >= h) s *= 2;
                     else while (sw / (s * 2) >= w || sh / (s * 2) >= h) s *= 2;
                 }
@@ -258,7 +261,7 @@ final class Theme {
             Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
             cv.drawBitmap(src, null, new RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), p);
             src.recycle(); src = null;
-            // 灰度 + 白色罩子 → 墨量：ink = (255 - 亮度) * (255 - 罩子) / 255
+            // Greyscale + white veil → ink: ink = (255 - luminance) * (255 - veil) / 255
             Bitmap a8 = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8);
             int stride = a8.getRowBytes();
             byte[] out = new byte[stride * h];
@@ -270,8 +273,8 @@ final class Theme {
                     int c = row[x];
                     int lum = (((c >> 16) & 0xff) * 77 + ((c >> 8) & 0xff) * 150 + (c & 0xff) * 29) >> 8;
                     int ink = (255 - lum) * keep / 255;
-                    // 网点（阅读背景）：只有纯黑点和白纸。墨水屏的“对比度”会把很淡的灰直接拉成白，
-                    // 纯黑点不受影响；Bayer 4×4 有序抖动，墨量多少就是点有多密
+                    // Halftone (reading background): only pure black dots and white paper. The e-ink "contrast" setting turns very
+                    // light grey straight into white, but pure black dots are unaffected; Bayer 4×4 ordered dither, more ink = denser dots
                     if (dots) ink = ink * 16 / 256 > BAYER[(y & 3) * 4 + (x & 3)] ? 255 : 0;
                     out[base + x] = (byte) ink;
                 }
@@ -293,7 +296,7 @@ final class Theme {
     private static void writeCache(File f, byte[] data) {
         File d = cacheDir();
         File[] old = d.listFiles();
-        if (old != null) for (File o : old) o.delete();   // 只留当前这一张
+        if (old != null) for (File o : old) o.delete();   // keep only the current one
         writeFile(f, data);
     }
 
@@ -306,13 +309,13 @@ final class Theme {
         } catch (Throwable t) { tmp.delete(); }
     }
 
-    /** 白纸上按墨量画黑色：一张 8 位图，画起来和画一块纯色差不多快。 */
+    /** Draw black on white paper by ink amount: one 8-bit image, about as fast to draw as a solid colour. */
     static final class WallDrawable extends Drawable {
         private final Bitmap ink;
         private final Paint paint = new Paint();
         WallDrawable(Bitmap b) { ink = b; paint.setColor(Color.BLACK); }
         @Override public void draw(Canvas c) {
-            // 底下的白纸是窗口背景（HomeActivity 的窗口背景是白色），这里不再先涂一遍白：一屏只画一遍
+            // The white paper underneath is the window background (HomeActivity's window background is white); don't paint white again here: draw the screen only once
             Rect r = getBounds();
             if (ink.isRecycled()) return;
             if (r.width() == ink.getWidth() && r.height() == ink.getHeight()) c.drawBitmap(ink, r.left, r.top, paint);
@@ -323,7 +326,7 @@ final class Theme {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    /** 把一张图设成壁纸：复制进主题目录（原图删了也不影响），然后在后台处理好。 */
+    /** Set an image as the wallpaper: copy it into the theme directory (so deleting the original doesn't matter), then process it in the background. */
     static void setWallpaper(Context c, final File src, final Done done) {
         final Context a = c.getApplicationContext();
         final int w = lastW > 0 ? lastW : a.getResources().getDisplayMetrics().widthPixels;
@@ -338,8 +341,8 @@ final class Theme {
                 try {
                     place("wallpaper." + ext, new FileInputStream(src), src.length());
                     touched();
-                    if (wallBitmap(a, w, h) == null) { clearWallpaper(); err = "这张图打不开"; }
-                } catch (Throwable t) { err = "设置失败：" + t.getMessage(); }
+                    if (wallBitmap(a, w, h) == null) { clearWallpaper(); err = L.s("Can't open this image", "这张图打不开"); }
+                } catch (Throwable t) { err = L.s("Failed to set: ", "设置失败：") + t.getMessage(); }
                 final String e = err;
                 ui.post(new Runnable() { @Override public void run() { done.done(e); } });
             }
@@ -358,7 +361,7 @@ final class Theme {
 
     // ------------------------------------------------------------------ icons
 
-    /** 这个应用的自定义图标文件（主题目录 → /sdcard/VeraDroid/icons → 老的 /sdcard/Icons），没有就 null。后台线程也能调。 */
+    /** This app's custom icon file (theme directory → /sdcard/VeraDroid/icons → old /sdcard/Icons), or null. Safe on background threads. */
     static File iconFile(String pkg) {
         if (pkg == null) return null;
         for (String d : new String[] { DIR + "/icons", USER_ICONS, LEGACY_ICONS }) {
@@ -368,10 +371,10 @@ final class Theme {
         return null;
     }
 
-    /** 应用里设的（可以“恢复默认”删掉的）那一个。 */
+    /** The one set in the app (which "Restore default" can delete). */
     static boolean hasOwnIcon(String pkg) { return new File(DIR + "/icons", pkg + ".png").isFile(); }
 
-    /** 解码到不小于 size 的最小尺寸（不解原图大小），给图标用。 */
+    /** Decode to the smallest size not below size (not the original size), for icons. */
     static Bitmap decodeAtLeast(File f, int size) {
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
@@ -386,10 +389,10 @@ final class Theme {
         } catch (Throwable t) { return null; }
     }
 
-    /** 选了一张图当某个应用的图标：裁成正方形、缩到 256 像素存成 PNG。返回 null 表示成功，否则是原因。 */
+    /** Use an image as an app's icon: crop to a square, scale to 256 px and save as PNG. Returns null on success, otherwise the reason. */
     static String setIcon(String pkg, File src) {
         Bitmap b = decodeAtLeast(src, 256);
-        if (b == null) return "这张图打不开";
+        if (b == null) return L.s("Can't open this image", "这张图打不开");
         Bitmap sq = null;
         try {
             int side = Math.min(b.getWidth(), b.getHeight()), out = Math.min(256, side);
@@ -400,12 +403,12 @@ final class Theme {
             File dest = new File(icons(), pkg + ".png"), tmp = new File(icons(), "." + pkg + ".png.tmp");
             FileOutputStream o = new FileOutputStream(tmp);
             try { sq.compress(Bitmap.CompressFormat.PNG, 100, o); } finally { o.close(); }
-            if (!tmp.renameTo(dest)) return "保存失败";
+            if (!tmp.renameTo(dest)) return L.s("Save failed", "保存失败");
             dest.setReadable(true, false);
             touched();
             return null;
         } catch (Throwable t) {
-            return "保存失败：" + t.getMessage();
+            return L.s("Save failed: ", "保存失败：") + t.getMessage();
         } finally {
             b.recycle();
             if (sq != null) sq.recycle();
@@ -419,7 +422,7 @@ final class Theme {
 
     // ------------------------------------------------------------------ picking images
 
-    /** 选壁纸 / 图标时列出的图片：常放图片的几个文件夹（含 Kobo 的 documents），新的在前，最多 200 张。后台线程调用。 */
+    /** Images listed when picking a wallpaper / icon: the usual image folders (incl. Kobo's documents), newest first, at most 200. Call on a background thread. */
     static List<File> findImages() {
         final List<File> out = new ArrayList<File>();
         new File(USER_WALL).mkdirs();
@@ -431,7 +434,7 @@ final class Theme {
         Collections.sort(out, new Comparator<File>() {
             @Override public int compare(File a, File b) {
                 boolean ua = a.getPath().startsWith(USER_WALL), ub = b.getPath().startsWith(USER_WALL);
-                if (ua != ub) return ua ? -1 : 1;                       // VeraDroid/wallpaper 里的排最前
+                if (ua != ub) return ua ? -1 : 1;                       // those in VeraDroid/wallpaper come first
                 return Long.compare(b.lastModified(), a.lastModified());
             }
         });
@@ -452,13 +455,13 @@ final class Theme {
         }
     }
 
-    /** 列表里给一张图片标的出处。 */
+    /** Where an image comes from, as shown in the list. */
     static String placeLabel(File f) {
         String p = f.getParent() == null ? "" : f.getParent();
         if (p.startsWith(USER_WALL)) return "VeraDroid/wallpaper";
-        if (p.startsWith(Transfer.KINDLE)) return "Kobo 文档" + p.substring(Transfer.KINDLE.length());
+        if (p.startsWith(Transfer.KINDLE)) return L.s("Kobo documents", "Kobo 文档") + p.substring(Transfer.KINDLE.length());
         if (p.startsWith("/data/media/0/")) return p.substring("/data/media/0/".length());
-        if (p.equals("/data/media/0")) return "内部存储";
+        if (p.equals("/data/media/0")) return L.s("Internal storage", "内部存储");
         return p;
     }
 
@@ -486,13 +489,13 @@ final class Theme {
             if (n.endsWith(".zip")) r = importZip(f);
             else {
                 r = place(n, new FileInputStream(f), f.length());
-                if (r == null) return "不认识这个文件：请用 wallpaper.jpg、icon-包名.png、statusbar.json 或 .zip 主题包";
+                if (r == null) return L.s("Unrecognised file: use wallpaper.jpg, icon-<package>.png, statusbar.json or a .zip theme pack", "不认识这个文件：请用 wallpaper.jpg、icon-包名.png、statusbar.json 或 .zip 主题包");
             }
-            // 网页换了壁纸：趁这会儿在后台处理好，回到主页时只是读一张缓存
+            // Wallpaper changed from the web page: process it in the background now, so returning home only reads a cache
             if (app != null && hasWallpaper()) prepareAsync(app, null);
             return r;
         } catch (Throwable t) {
-            return "导入失败：" + t.getMessage();
+            return L.s("Import failed: ", "导入失败：") + t.getMessage();
         } finally {
             f.delete();
         }
@@ -512,21 +515,21 @@ final class Theme {
                 if (place(base, z, -1) != null) ok++;
             }
         } finally { z.close(); }
-        return ok == 0 ? "主题包里没有可用的文件" : "主题已导入（" + ok + " 个文件）";
+        return ok == 0 ? L.s("No usable files in the theme pack", "主题包里没有可用的文件") : L.s("Theme imported (", "主题已导入（") + ok + L.s(" files)", " 个文件）");
     }
 
     /** Store one recognised file; null if the name is not part of a theme. Does not close {@code in} for zips. */
     private static String place(String name, InputStream in, long size) throws Exception {
         File dest; String msg;
         if (name.matches("wallpaper\\.(png|jpg|jpeg|webp)")) {
-            dest = new File(dir(), name); msg = "壁纸已更换";
+            dest = new File(dir(), name); msg = L.s("Wallpaper changed", "壁纸已更换");
         } else if (name.matches("icon-[a-z0-9_.]+\\.png")) {
             String pkg = name.substring(5, name.length() - 4);
-            dest = new File(icons(), pkg + ".png"); msg = "已替换 " + pkg + " 的图标";
+            dest = new File(icons(), pkg + ".png"); msg = L.s("Replaced the icon of ", "已替换 ") + pkg + L.s("", " 的图标");
         } else if (name.equals("statusbar.json")) {
-            dest = new File(dir(), "statusbar.json"); msg = "状态栏设置已更新";
-        } else { if (size >= 0) in.close(); return null; }   // size >= 0：调用方交过来的是文件流，由这里关（以前不认识的名字 / 太大时漏一个 fd）
-        if (size > MAX_FILE) { in.close(); throw new Exception("文件太大（最大 8 MB）"); }
+            dest = new File(dir(), "statusbar.json"); msg = L.s("Status bar settings updated", "状态栏设置已更新");
+        } else { if (size >= 0) in.close(); return null; }   // size >= 0: the caller passed a file stream, closed here (unknown names / too-large files used to leak an fd)
+        if (size > MAX_FILE) { in.close(); throw new Exception(L.s("File too large (max 8 MB)", "文件太大（最大 8 MB）")); }
         File tmp = new File(dest.getParentFile(), "." + dest.getName() + ".tmp");
         FileOutputStream out;
         try { out = new FileOutputStream(tmp); } catch (Exception e) { if (size >= 0) in.close(); throw e; }
@@ -534,15 +537,15 @@ final class Theme {
         try {
             while ((r = in.read(buf)) > 0) {
                 done += r;
-                if (done > MAX_FILE) throw new Exception("文件太大（最大 8 MB）");
+                if (done > MAX_FILE) throw new Exception(L.s("File too large (max 8 MB)", "文件太大（最大 8 MB）"));
                 out.write(buf, 0, r);
             }
         } catch (Exception e) { out.close(); tmp.delete(); throw e;
         } finally { out.close(); if (size >= 0) in.close(); }
         if (name.equals("statusbar.json")) new JSONObject(new String(readAll(tmp), "UTF-8"));   // must be valid JSON
-        // 新壁纸到了才删掉别的扩展名的旧壁纸（以前先删再写，写失败就没有壁纸了）
+        // Delete old wallpapers with other extensions only once the new one has arrived (it used to delete first, and a failed write left no wallpaper)
         if (name.startsWith("wallpaper.")) for (String o : WALL_NAMES) if (!o.equals(name)) new File(dir(), o).delete();
-        if (!tmp.renameTo(dest)) throw new Exception("保存失败");
+        if (!tmp.renameTo(dest)) throw new Exception(L.s("Save failed", "保存失败"));
         dest.setReadable(true, false);
         return msg;
     }
@@ -564,5 +567,12 @@ final class Theme {
         new File(d, ".reset").delete();
         try { new FileOutputStream(new File(dir(), ".reset")).close(); } catch (Exception ignored) { }   // bumps version()
         touched();
+    }
+
+    /** True when an importFile/importZip result means failure (in either UI language); Transfer marks the upload as an error. */
+    static boolean isError(String msg) {
+        if (msg == null) return true;
+        return msg.startsWith("Import failed") || msg.startsWith("Unrecognised file") || msg.startsWith("No usable files")
+            || msg.startsWith("导入失败") || msg.startsWith("不认识") || msg.contains("没有可用");
     }
 }

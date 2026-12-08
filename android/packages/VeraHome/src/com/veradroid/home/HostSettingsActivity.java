@@ -16,12 +16,13 @@ import android.widget.TextView;
 import java.util.Map;
 
 /**
- * 以前只有宿主 / 传书网页才能改的设置，在设备上给一个入口。两页，Intent extra "page"：
- *   display  显示与刷新：旋转（KFB_ROTATE）、显示档位（KFB_SMOOTH）、局部刷新（KFB_MODE）、快速滑动（KFB_SCROLLDU）、图片灰度（KFB_IMG）、整页刷新（KFB_REAGL_MIN）、整屏闪刷（KFB_FLASH）、
- *            浅色过滤（KFB_LIGHTF）、深色加深（KFB_DARKEN）
- *   system   系统与性能：Wi-Fi 省电（WIFI_PS）、小内存模式（LOWMEM）、Kobo 界面（KINDLE_UI）、应用预编译（APP_COMPILE + ctl/compile.status + 全部优化）
- * 每项一行“< 值 >”步进：点一下只改那一行的字（一次小刷新），同时经 HostLink.settings 写给宿主（ctl/settings.new + apply → settings.conf）。
- * 不搭列表、不滚动：一页放得下；小屏放不下时用 PageScrollView 整页翻。
+ * On-device entry for settings that used to be changeable only from the host / the Transfer web page. Two pages, Intent extra "page":
+ *   display  Display & refresh: rotation (KFB_ROTATE), display preset (KFB_SMOOTH), partial refresh (KFB_MODE), fast scrolling (KFB_SCROLLDU),
+ *            image greys (KFB_IMG), full-page refresh (KFB_REAGL_MIN), full-screen flash (KFB_FLASH), light filter (KFB_LIGHTF), darken (KFB_DARKEN)
+ *   system   System & performance: Wi-Fi power saving (WIFI_PS), low-memory mode (LOWMEM), Kobo UI (KINDLE_UI), app precompile (APP_COMPILE + ctl/compile.status + optimise all)
+ * Each item is a "< value >" stepper row: a tap changes only that row's text (one small refresh) and writes it to the host via
+ * HostLink.settings (ctl/settings.new + apply → settings.conf).
+ * No list, no scrolling: it fits on one page; on small screens PageScrollView turns whole pages.
  */
 public class HostSettingsActivity extends Activity {
     static void open(Context c, String page) {
@@ -48,7 +49,7 @@ public class HostSettingsActivity extends Activity {
         page.setBackgroundColor(Color.WHITE);
         page.setPadding(dp(16), dp(8), dp(16), dp(8));
         setContentView(page);
-        TextView title = Ui.text(this, system ? "系统与性能" : "显示与刷新", 30, true);
+        TextView title = Ui.text(this, system ? L.s("System & performance", "系统与性能") : L.s("Display & refresh", "显示与刷新"), 30, true);
         title.setPadding(0, dp(8), 0, dp(4));
         page.addView(title);
         final PageScrollView sv = new PageScrollView(this);
@@ -57,11 +58,11 @@ public class HostSettingsActivity extends Activity {
         sv.addView(list);
         page.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout nav = new LinearLayout(this);
-        nav.addView(Ui.button(this, "返回", 17, false, new View.OnClickListener() { @Override public void onClick(View v) { finish(); } }), weight());
-        nav.addView(Ui.button(this, "上一屏", 17, false, new View.OnClickListener() { @Override public void onClick(View v) { sv.page(-1); } }), weight());
-        nav.addView(Ui.button(this, "下一屏", 17, false, new View.OnClickListener() { @Override public void onClick(View v) { sv.page(1); } }), weight());
+        nav.addView(Ui.button(this, L.s("Back", "返回"), 17, false, new View.OnClickListener() { @Override public void onClick(View v) { finish(); } }), weight());
+        nav.addView(Ui.button(this, L.s("Previous", "上一屏"), 17, false, new View.OnClickListener() { @Override public void onClick(View v) { sv.page(-1); } }), weight());
+        nav.addView(Ui.button(this, L.s("Next", "下一屏"), 17, false, new View.OnClickListener() { @Override public void onClick(View v) { sv.page(1); } }), weight());
         page.addView(nav);
-        if (Blocks.on(this)) {   // 方块风格：方块页头；“上一屏 / 下一屏 / 返回”换成翻页条（返回在页头右边）
+        if (Blocks.on(this)) {   // Blocks style: blocks page header; "Previous / Next / Back" become a pager bar (Back is at the right of the header)
             Blocks.restyle(this, page, title, null, system ? "System / performance" : "Display / host");
             page.removeView(nav);
             page.removeView(sv);
@@ -84,7 +85,7 @@ public class HostSettingsActivity extends Activity {
 
     interface OnSet { void set(String v); }
 
-    /** 一行：标题、说明、下面“< 值 >”。值不在选项里（手改过 settings.conf）时显示原值，按 ‹ › 跳到最近的一项。 */
+    /** One row: title, description, and "< value >" below. A value not among the options (settings.conf edited by hand) is shown raw; ‹ › jumps to the nearest option. */
     private void stepper(String title, String desc, final String key, final String[] labels, final String[] values, String def, final OnSet after) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
@@ -103,7 +104,7 @@ public class HostSettingsActivity extends Activity {
         final TextView val = Ui.text(this, at >= 0 ? labels[at] : cur, 20, false);
         val.setGravity(Gravity.CENTER);
         final boolean blk = Blocks.on(this);
-        if (blk) {   // 方块风格：值是黑底白字的方块，两边方框箭头（和步进器一样）
+        if (blk) {   // Blocks style: the value is a white-on-black block with boxed arrows on both sides (like the stepper)
             Fonts.apply(val, true);
             val.setTextSize(17);
             val.setTextColor(Color.WHITE);
@@ -119,13 +120,13 @@ public class HostSettingsActivity extends Activity {
             View.OnClickListener l = new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     int n = idx[0] < 0 ? (d > 0 ? 0 : values.length - 1) : idx[0] + d;
-                    if (n < 0 || n >= values.length) return;   // 到头了：不绕回去，免得一下跳到另一端
+                    if (n < 0 || n >= values.length) return;   // at the end: don't wrap around, so it never jumps to the other end
                     idx[0] = n;
                     val.setText(labels[n]);
                     host.put(key, values[n]);
                     if (after != null) after.set(values[n]);
                     final String line = key + "=" + values[n] + "\n";
-                    // 旋转：横屏要重启 Android，连点几下“›”路过的档位不能每个都生效——停手 2.5 秒后才发最后选的那个
+                    // Rotation: landscape needs an Android restart, so options passed while tapping "›" several times must not all take effect; send only the last one, 2.5 s after the taps stop
                     if (key.equals("KFB_ROTATE")) {
                         handler.removeCallbacks(pendingRotate);
                         rotatePending = true;
@@ -147,54 +148,68 @@ public class HostSettingsActivity extends Activity {
         list.addView(row);
     }
 
-    // ---- 显示与刷新 ----------------------------------------------------------------------------------------------
+    // ---- Display & refresh ----------------------------------------------------------------------------------------------
 
     private void buildDisplay() {
-        section("档位");
-        stepper("显示档位", "一次定好下面的刷新方式：流畅（先快刷、停下再补灰度）、均衡、画质（驱动自动选波形，合并中间帧）。选“自定义”时按下面几项单独设。",
-            "KFB_SMOOTH", new String[] { "自定义", "流畅", "均衡", "画质" }, new String[] { "0", "1", "2", "3" }, "0",
+        section(L.s("Preset", "档位"));
+        stepper(L.s("Display preset", "显示档位"), L.s("Sets the refresh modes below in one go: Smooth (fast refresh first, greys filled in after stopping), Balanced, Quality (the driver picks the waveform and merges intermediate frames). Choose \"Custom\" to set the items below individually.",
+                "一次定好下面的刷新方式：流畅（先快刷、停下再补灰度）、均衡、画质（驱动自动选波形，合并中间帧）。选“自定义”时按下面几项单独设。"),
+            "KFB_SMOOTH", L.a(new String[] { "Custom", "Smooth", "Balanced", "Quality" }, new String[] { "自定义", "流畅", "均衡", "画质" }), new String[] { "0", "1", "2", "3" }, "0",
             new OnSet() { @Override public void set(String v) { smoothNote(v); } });
         smoothNote = Ui.text(this, "", 15, false);
         list.addView(smoothNote);
         smoothNote(host.get("KFB_SMOOTH"));
-        section("局部刷新（屏幕上一小块变化：点按钮、翻列表）");
-        stepper("局部刷新方式", "均衡：快，残影少；灰度最准：颜色最准，稍慢；最快：只有黑白，最灵敏，残影多；自动：和 Kobo 自己一样由驱动选。",
-            "KFB_MODE", new String[] { "均衡", "灰度最准", "最快", "自动（同 Kobo）" }, new String[] { "0", "1", "2", "3" }, "0", null);
-        stepper("快速滑动", "滚动、拖动列表时先用黑白快刷跟上手指，停下约 0.3 秒后再用 16 级灰度补刷一遍（清掉残影）。滑动时字会粗糙一点。",
-            "KFB_SCROLLDU", new String[] { "关（默认）", "开" }, new String[] { "0", "300" }, "0", null);
-        stepper("图片灰度", "均衡方式下，小块变化里是图片（封面、头像、照片）的部分用 16 级灰度刷，不再变成黑白点阵；文字照旧快刷。图片会慢约 70 毫秒。",
-            "KFB_IMG", new String[] { "关（默认）", "开" }, new String[] { "0", "25" }, "0", null);
-        section("整页刷新（翻页、换页面）");
-        stepper("多大算整页", "一次变化超过屏幕的这么多，就用 16 级灰度的整页波形（清残影，约慢 70 毫秒）；小于它按局部刷新。",
-            "KFB_REAGL_MIN", new String[] { "三成", "翻页（默认）", "一半", "七成", "接近整屏" }, new String[] { "30", "35", "50", "70", "85" }, "35", null);
-        stepper("整屏闪刷", "每翻这么多页，整个屏幕黑白闪一下，彻底清掉残影（和 Kobo 的“页面刷新”一样）。",
-            "KFB_FLASH", new String[] { "不按页数闪", "每页", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" },
+        section(L.s("Partial refresh (small changes on screen: tapping buttons, scrolling lists)", "局部刷新（屏幕上一小块变化：点按钮、翻列表）"));
+        stepper(L.s("Partial refresh mode", "局部刷新方式"), L.s("Balanced: fast, little ghosting; Best greys: most accurate greys, a bit slower; Fastest: black and white only, most responsive, more ghosting; Auto: the driver chooses, like Kobo itself.",
+                "均衡：快，残影少；灰度最准：颜色最准，稍慢；最快：只有黑白，最灵敏，残影多；自动：和 Kobo 自己一样由驱动选。"),
+            "KFB_MODE", L.a(new String[] { "Balanced", "Best greys", "Fastest", "Auto (like Kobo)" }, new String[] { "均衡", "灰度最准", "最快", "自动（同 Kobo）" }), new String[] { "0", "1", "2", "3" }, "0", null);
+        stepper(L.s("Fast scrolling", "快速滑动"), L.s("While scrolling or dragging a list, a fast black-and-white refresh follows your finger; about 0.3 s after stopping, a 16-level grey refresh redraws it (clearing ghosting). Text looks a bit rough while scrolling.",
+                "滚动、拖动列表时先用黑白快刷跟上手指，停下约 0.3 秒后再用 16 级灰度补刷一遍（清掉残影）。滑动时字会粗糙一点。"),
+            "KFB_SCROLLDU", L.a(new String[] { "Off (default)", "On" }, new String[] { "关（默认）", "开" }), new String[] { "0", "300" }, "0", null);
+        stepper(L.s("Image greys", "图片灰度"), L.s("In Balanced mode, images (covers, avatars, photos) within small changes are refreshed with 16 grey levels instead of black-and-white dots; text still uses the fast refresh. Images take about 70 ms longer.",
+                "均衡方式下，小块变化里是图片（封面、头像、照片）的部分用 16 级灰度刷，不再变成黑白点阵；文字照旧快刷。图片会慢约 70 毫秒。"),
+            "KFB_IMG", L.a(new String[] { "Off (default)", "On" }, new String[] { "关（默认）", "开" }), new String[] { "0", "25" }, "0", null);
+        section(L.s("Full-page refresh (turning pages, switching screens)", "整页刷新（翻页、换页面）"));
+        stepper(L.s("Full-page threshold", "多大算整页"), L.s("When a change covers more than this much of the screen, the 16-level grey full-page waveform is used (clears ghosting, about 70 ms slower); smaller changes use partial refresh.",
+                "一次变化超过屏幕的这么多，就用 16 级灰度的整页波形（清残影，约慢 70 毫秒）；小于它按局部刷新。"),
+            "KFB_REAGL_MIN", L.a(new String[] { "30%", "Page turn (default)", "Half", "70%", "Almost full screen" }, new String[] { "三成", "翻页（默认）", "一半", "七成", "接近整屏" }), new String[] { "30", "35", "50", "70", "85" }, "35", null);
+        stepper(L.s("Full refresh", "整屏闪刷"), L.s("Every this many pages, the whole screen flashes black and white to clear ghosting completely (like Kobo's \"Page refresh\").",
+                "每翻这么多页，整个屏幕黑白闪一下，彻底清掉残影（和 Kobo 的“页面刷新”一样）。"),
+            "KFB_FLASH", L.a(new String[] { "Not by page count", "Every page", "Every 3 pages", "Every 6 pages", "Every 8 pages", "Every 10 pages", "Every 20 pages" }, new String[] { "不按页数闪", "每页", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" }),
             new String[] { "0", "1", "3", "6", "8", "10", "20" }, "6", null);
         if (HostLink.isKobo()) {
-            section("夜间与残影（墨水屏）");
-            stepper("夜间原生波形（Eclipse）", "在系统反色或应用深色模式下自动切换硬件 GLKW16 / GCK16 波形：黑底更匀、白字更锐利，全刷暗闪不刺眼。",
-                "KFB_ECLIPSE", new String[] { "关", "开（默认）" }, new String[] { "0", "1" }, "1", null);
-            stepper("暗底压纯黑", "暗色页面中把深灰背景（如 #181818）压成纯黑并轻提白字对比度，消除深灰底斑驳残影；看暗色漫画可设为关。",
-                "KFB_DARKCRUSH", new String[] { "关", "轻", "标准（默认）", "强" }, new String[] { "0", "24", "36", "48" }, "36", null);
-            stepper("大图后自动清残影", "离开包含大面积插图或深色块的页面时，自动做一次整屏全刷清残影（开启“不按页数闪”时同步停用）。",
-                "KFB_HEAVY_FLASH", new String[] { "关", "开（默认）" }, new String[] { "0", "1" }, "1", null);
-            stepper("非翻页定时全刷", "开关目录、弹窗、划词等非翻页局部刷新累计达到此次数后自动整屏清残影。",
-                "KFB_GCN", new String[] { "关（默认）", "每 20 次", "每 30 次", "每 50 次" }, new String[] { "0", "20", "30", "50" }, "0", null);
-            stepper("切换应用首屏全刷", "切换到新应用的第一屏自动全刷一次，防止上一个界面的底影带入新页面。",
-                "KFB_NEWWIN", new String[] { "关（默认）", "开" }, new String[] { "0", "1" }, "0", null);
-            stepper("全局 NEON 文字与字形加速", "为微信读书以外的其他应用也启用 ARM NEON 文字/矩形混合加速与 8 MB 字形缓存（微信读书始终启用 16 MB）。",
-                "KFB_SKIA_OPT", new String[] { "仅微信读书", "所有应用（默认）" }, new String[] { "0", "1" }, "1", null);
-            stepper("文字笔锋加黑", "在 Skia 字形混合层对文字抗锯齿边缘做 E-Ink Gamma 加黑，让宋体细横画与笔锋更饱满锐利，且完全不影响封面与插图灰阶（翻页即时生效）。",
-                "KFB_FONT_GAMMA", new String[] { "关", "轻度", "适中（默认）", "浓郁" }, new String[] { "0", "1", "2", "3" }, "2", null);
-            stepper("插图智能抖动", "关闭全局抖动时，仅对页面中的灰度插图/书架封面块自动做 4×4 Bayer 有序抖动，正文文字区保持零抖动锐利边缘。",
-                "KFB_IMG_DITHER", new String[] { "关", "开（默认）" }, new String[] { "0", "1" }, "1", null);
+            section(L.s("Night mode & ghosting (e-ink)", "夜间与残影（墨水屏）"));
+            stepper(L.s("Native night waveform (Eclipse)", "夜间原生波形（Eclipse）"), L.s("With system invert or an app's dark mode, switch automatically to the hardware GLKW16 / GCK16 waveforms: more even black backgrounds, sharper white text, and a gentle dark flash on full refresh.",
+                    "在系统反色或应用深色模式下自动切换硬件 GLKW16 / GCK16 波形：黑底更匀、白字更锐利，全刷暗闪不刺眼。"),
+                "KFB_ECLIPSE", L.a(new String[] { "Off", "On (default)" }, new String[] { "关", "开（默认）" }), new String[] { "0", "1" }, "1", null);
+            stepper(L.s("Crush dark backgrounds to black", "暗底压纯黑"), L.s("On dark pages, push dark grey backgrounds (e.g. #181818) to pure black and slightly raise white-text contrast, removing blotchy ghosting on dark grey; turn off for dark comics.",
+                    "暗色页面中把深灰背景（如 #181818）压成纯黑并轻提白字对比度，消除深灰底斑驳残影；看暗色漫画可设为关。"),
+                "KFB_DARKCRUSH", L.a(new String[] { "Off", "Light", "Standard (default)", "Strong" }, new String[] { "关", "轻", "标准（默认）", "强" }), new String[] { "0", "24", "36", "48" }, "36", null);
+            stepper(L.s("Clear ghosting after large images", "大图后自动清残影"), L.s("When leaving a page with large illustrations or dark blocks, do one full refresh to clear ghosting (also disabled when \"Not by page count\" is chosen).",
+                    "离开包含大面积插图或深色块的页面时，自动做一次整屏全刷清残影（开启“不按页数闪”时同步停用）。"),
+                "KFB_HEAVY_FLASH", L.a(new String[] { "Off", "On (default)" }, new String[] { "关", "开（默认）" }), new String[] { "0", "1" }, "1", null);
+            stepper(L.s("Full refresh after other updates", "非翻页定时全刷"), L.s("After this many non-page-turn partial refreshes (opening the contents, pop-ups, text selection, etc.), do a full refresh to clear ghosting.",
+                    "开关目录、弹窗、划词等非翻页局部刷新累计达到此次数后自动整屏清残影。"),
+                "KFB_GCN", L.a(new String[] { "Off (default)", "Every 20", "Every 30", "Every 50" }, new String[] { "关（默认）", "每 20 次", "每 30 次", "每 50 次" }), new String[] { "0", "20", "30", "50" }, "0", null);
+            stepper(L.s("Full refresh on app switch", "切换应用首屏全刷"), L.s("Do one full refresh on the first screen after switching to another app, so ghosting from the previous screen does not carry over.",
+                    "切换到新应用的第一屏自动全刷一次，防止上一个界面的底影带入新页面。"),
+                "KFB_NEWWIN", L.a(new String[] { "Off (default)", "On" }, new String[] { "关（默认）", "开" }), new String[] { "0", "1" }, "0", null);
+            stepper(L.s("NEON text & glyph acceleration for all apps", "全局 NEON 文字与字形加速"), L.s("Also enable ARM NEON text/rectangle blending acceleration and an 8 MB glyph cache for apps other than WeRead (WeRead always uses 16 MB).",
+                    "为微信读书以外的其他应用也启用 ARM NEON 文字/矩形混合加速与 8 MB 字形缓存（微信读书始终启用 16 MB）。"),
+                "KFB_SKIA_OPT", L.a(new String[] { "WeRead only", "All apps (default)" }, new String[] { "仅微信读书", "所有应用（默认）" }), new String[] { "0", "1" }, "1", null);
+            stepper(L.s("Darken text strokes", "文字笔锋加黑"), L.s("Apply an e-ink gamma boost to anti-aliased text edges in the Skia glyph blending layer, making thin serif strokes fuller and sharper without affecting the greys of covers and illustrations (takes effect on the next page turn).",
+                    "在 Skia 字形混合层对文字抗锯齿边缘做 E-Ink Gamma 加黑，让宋体细横画与笔锋更饱满锐利，且完全不影响封面与插图灰阶（翻页即时生效）。"),
+                "KFB_FONT_GAMMA", L.a(new String[] { "Off", "Light", "Medium (default)", "Strong" }, new String[] { "关", "轻度", "适中（默认）", "浓郁" }), new String[] { "0", "1", "2", "3" }, "2", null);
+            stepper(L.s("Smart image dithering", "插图智能抖动"), L.s("With global dithering off, apply 4×4 Bayer ordered dithering only to grey illustrations / bookshelf covers on the page; body text keeps sharp, dither-free edges.",
+                    "关闭全局抖动时，仅对页面中的灰度插图/书架封面块自动做 4×4 Bayer 有序抖动，正文文字区保持零抖动锐利边缘。"),
+                "KFB_IMG_DITHER", L.a(new String[] { "Off", "On (default)" }, new String[] { "关", "开（默认）" }), new String[] { "0", "1" }, "1", null);
         }
-        section("画面");
-        stepper("浅色过滤", Panel.LIGHTF_DESC, "KFB_LIGHTF", Panel.LIGHTF_L, Panel.LIGHTF_V, "0", null);
-        stepper("深色加深", Panel.DARKEN_DESC, "KFB_DARKEN", new String[] { "关", "开" }, new String[] { "0", "1" }, "0", null);
+        section(L.s("Image", "画面"));
+        stepper(L.s("Light filter", "浅色过滤"), Panel.LIGHTF_DESC, "KFB_LIGHTF", Panel.LIGHTF_L, Panel.LIGHTF_V, "0", null);
+        stepper(L.s("Darken", "深色加深"), Panel.DARKEN_DESC, "KFB_DARKEN", L.a(new String[] { "Off", "On" }, new String[] { "关", "开" }), new String[] { "0", "1" }, "0", null);
         LinearLayout r = new LinearLayout(this);
         r.setPadding(0, dp(12), 0, 0);
-        r.addView(Ui.button(this, "立即整屏刷新一次", 17, false, new View.OnClickListener() {
+        r.addView(Ui.button(this, L.s("Full refresh now", "立即整屏刷新一次"), 17, false, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("clear"); }
         }), weight());
         list.addView(r);
@@ -203,42 +218,49 @@ public class HostSettingsActivity extends Activity {
     private void smoothNote(String v) {
         if (smoothNote == null) return;
         boolean preset = v != null && !v.equals("0") && v.length() > 0;
-        smoothNote.setText(preset ? "现在由档位决定局部 / 整页刷新方式，下面两项改了也不起作用；要单独设先把档位改成“自定义”。" : "");
+        smoothNote.setText(preset ? L.s("The preset now decides the partial / full-page refresh modes, so changing the items below has no effect; set the preset to \"Custom\" to set them individually.",
+            "现在由档位决定局部 / 整页刷新方式，下面两项改了也不起作用；要单独设先把档位改成“自定义”。") : "");
         smoothNote.setVisibility(preset ? View.VISIBLE : View.GONE);
     }
 
-    // ---- 系统与性能 ----------------------------------------------------------------------------------------------
+    // ---- System & performance ----------------------------------------------------------------------------------------------
 
     private void buildSystem() {
         boolean kobo = HostLink.isKobo();
         if (!kobo) {
             section("Wi-Fi");
-            stepper("Wi-Fi 省电", "自动：平时省电，传书开着或大量下载时临时关掉省电；始终省电：下载慢、最省电；运行时关闭：下载快、耗电多。回到 Kobo 和屏保时一律还给 Kobo。",
-                "WIFI_PS", new String[] { "自动", "始终省电", "运行时关闭" }, new String[] { "auto", "on", "off" }, "auto", null);
+            stepper(L.s("Wi-Fi power saving", "Wi-Fi 省电"), L.s("Auto: saves power normally, turned off temporarily while Transfer is on or during large downloads; Always: slow downloads, lowest power; Off while running: fast downloads, more power. Back in Kobo and on the screensaver, control always returns to Kobo.",
+                    "自动：平时省电，传书开着或大量下载时临时关掉省电；始终省电：下载慢、最省电；运行时关闭：下载快、耗电多。回到 Kobo 和屏保时一律还给 Kobo。"),
+                "WIFI_PS", L.a(new String[] { "Auto", "Always", "Off while running" }, new String[] { "自动", "始终省电", "运行时关闭" }), new String[] { "auto", "on", "off" }, "auto", null);
         }
-        section("内存");
-        stepper("小内存模式", kobo
-                ? "自动：小内存机型（512 MB 级）自动开启，停掉不需要的后台服务并优化内存阈值。下次启动 Android 生效。"
-                : "自动：内存不到约 700 MB 的机型自动开。开着时 Kobo 的书库程序停掉腾内存、回 Kobo 完全退出（再进要重新开机）。下次启动 Android 生效。",
-            "LOWMEM", new String[] { "自动", "开", "关" }, new String[] { "auto", "on", "off" }, "auto", null);
+        section(L.s("Memory", "内存"));
+        stepper(L.s("Low-memory mode", "小内存模式"), kobo
+                ? L.s("Auto: turned on for low-memory models (512 MB class); stops unneeded background services and tunes memory thresholds. Takes effect the next time Android starts.",
+                    "自动：小内存机型（512 MB 级）自动开启，停掉不需要的后台服务并优化内存阈值。下次启动 Android 生效。")
+                : L.s("Auto: turned on for models with less than about 700 MB of memory. When on, Kobo's library program is stopped to free memory, and returning to Kobo exits completely (coming back needs a reboot). Takes effect the next time Android starts.",
+                    "自动：内存不到约 700 MB 的机型自动开。开着时 Kobo 的书库程序停掉腾内存、回 Kobo 完全退出（再进要重新开机）。下次启动 Android 生效。"),
+            "LOWMEM", L.a(new String[] { "Auto", "On", "Off" }, new String[] { "自动", "开", "关" }), new String[] { "auto", "on", "off" }, "auto", null);
         if (!kobo) {
-            stepper("Android 运行时 Kobo 界面", "只暂停：回 Kobo 最快；冻结：再把 Kobo 的后台程序冻住；停掉：腾出最多内存，回 Kobo 约一分钟。自动：小内存模式用“停掉”，否则“冻结”。下次启动 Android 生效。",
-                "KINDLE_UI", new String[] { "自动", "只暂停", "冻结", "停掉" }, new String[] { "auto", "keep", "freeze", "stop" }, "auto", null);
+            stepper(L.s("Kobo UI while Android runs", "Android 运行时 Kobo 界面"), L.s("Pause only: fastest return to Kobo; Freeze: also freezes Kobo's background programs; Stop: frees the most memory, returning to Kobo takes about a minute. Auto: \"Stop\" in low-memory mode, otherwise \"Freeze\". Takes effect the next time Android starts.",
+                    "只暂停：回 Kobo 最快；冻结：再把 Kobo 的后台程序冻住；停掉：腾出最多内存，回 Kobo 约一分钟。自动：小内存模式用“停掉”，否则“冻结”。下次启动 Android 生效。"),
+                "KINDLE_UI", L.a(new String[] { "Auto", "Pause only", "Freeze", "Stop" }, new String[] { "自动", "只暂停", "冻结", "停掉" }), new String[] { "auto", "keep", "freeze", "stop" }, "auto", null);
         }
-        section("应用预编译");
-        stepper("自动优化新装的应用", "装好后在后台把应用编译成机器码，打开更快（微信读书冷启动约快一倍）。自动优化等你 5 分钟不碰屏幕才开始；"
-            + "点下面的“立即优化”马上开始。电量低、内存不够、应用在前台、Android 冻结时都会先等。",
-            "APP_COMPILE", new String[] { "开", "关" }, new String[] { "auto", "off" }, "auto", null);
+        section(L.s("App precompile", "应用预编译"));
+        stepper(L.s("Optimise newly installed apps", "自动优化新装的应用"), L.s("After install, apps are compiled to machine code in the background so they open faster (WeRead cold start about twice as fast). Automatic optimisation starts after 5 minutes without touching the screen; "
+                + "tap \"Optimise now\" below to start at once. It waits while the battery is low, memory is short, the app is in front, or Android is frozen.",
+                "装好后在后台把应用编译成机器码，打开更快（微信读书冷启动约快一倍）。自动优化等你 5 分钟不碰屏幕才开始；"
+                + "点下面的“立即优化”马上开始。电量低、内存不够、应用在前台、Android 冻结时都会先等。"),
+            "APP_COMPILE", L.a(new String[] { "On", "Off" }, new String[] { "开", "关" }), new String[] { "auto", "off" }, "auto", null);
         compileView = Ui.text(this, "", 17, false);
         compileView.setPadding(0, dp(6), 0, dp(6));
         list.addView(compileView);
         LinearLayout r = new LinearLayout(this);
-        r.addView(Ui.button(this, "立即优化", 17, true, new View.OnClickListener() {
-            @Override public void onClick(View v) { HostLink.cmd("compile all"); compileView.setText("已收到，正在检查要优化的应用…"); }
+        r.addView(Ui.button(this, L.s("Optimise now", "立即优化"), 17, true, new View.OnClickListener() {
+            @Override public void onClick(View v) { HostLink.cmd("compile all"); compileView.setText(L.s("Got it, checking which apps need optimising…", "已收到，正在检查要优化的应用…")); }
         }), weight());
         list.addView(r);
         showCompile();
-        // 进度文件一变就改那一行字（inotify，不轮询）
+        // Update that line whenever the progress file changes (inotify, no polling)
         compileWatch = new CtlWatch.Listener() {
             @Override public void onCtl(final String path) {
                 if ("compile.status".equals(path)) handler.post(new Runnable() { @Override public void run() { showCompile(); } });
@@ -268,28 +290,28 @@ public class HostSettingsActivity extends Activity {
         Map<String, String> m = HostLink.kv(HostLink.CTL + "compile.status");
         String st = m.get("state");
         String s;
-        if (st == null) s = "状态：还没有记录（开机 1 分钟后开始检查）";
-        else if (st.equals("running")) s = "正在优化 " + appName(String.valueOf(m.get("pkg"))) + "（" + m.get("index") + " / " + m.get("total") + "）";
+        if (st == null) s = L.s("Status: nothing recorded yet (checks start 1 minute after boot)", "状态：还没有记录（开机 1 分钟后开始检查）");
+        else if (st.equals("running")) s = L.s("Optimising ", "正在优化 ") + appName(String.valueOf(m.get("pkg"))) + L.s(" (", "（") + m.get("index") + " / " + m.get("total") + L.s(")", "）");
         else if (st.equals("waiting") || st.equals("paused")) {
             String r = m.get("reason"), msg = m.get("msg"), code = m.get("code"), pkg = m.get("pkg");
-            String why = "battery".equals(r) ? "电量低" : "memory".equals(r) ? "内存不够" : "frozen".equals(r) ? "Android 冻结中" : "off".equals(r) ? "已关闭" : String.valueOf(r);
-            // 等的是哪个应用（前台 / 还在后台跑）写上名字
-            String who = pkg != null && ("foreground".equals(code) || "running".equals(code)) ? appName(pkg) + (("foreground".equals(code)) ? " 在前台，" : " ") : "";
-            String head = "starting".equals(code) ? "" : st.equals("paused") ? "暂停：" : "等待：";
-            // 宿主给了现成的一句话（等什么、什么时候开始）就直接用
+            String why = "battery".equals(r) ? L.s("battery low", "电量低") : "memory".equals(r) ? L.s("not enough memory", "内存不够") : "frozen".equals(r) ? L.s("Android is frozen", "Android 冻结中") : "off".equals(r) ? L.s("turned off", "已关闭") : String.valueOf(r);
+            // Name the app being waited on (in front / still running in the background)
+            String who = pkg != null && ("foreground".equals(code) || "running".equals(code)) ? appName(pkg) + (("foreground".equals(code)) ? L.s(" is in front, ", " 在前台，") : " ") : "";
+            String head = "starting".equals(code) ? "" : st.equals("paused") ? L.s("Paused: ", "暂停：") : L.s("Waiting: ", "等待：");
+            // If the host gave a ready-made sentence (what it waits for, when it starts), use it as is
             if (msg != null && msg.length() > 0) s = head + who + msg;
-            else s = head + why + "，条件满足后继续";
-            if ("1".equals(m.get("manual")) && !"starting".equals(code)) s = "已按“立即优化”。" + s;
+            else s = head + why + L.s("; continues when conditions are met", "，条件满足后继续");
+            if ("1".equals(m.get("manual")) && !"starting".equals(code)) s = L.s("\"Optimise now\" pressed. ", "已按“立即优化”。") + s;
             long n = HostLink.num(m, "total", 0);
-            if (n > 0) s += "\n还有 " + Math.max(1, n - HostLink.num(m, "index", 0)) + " 个应用要优化";
+            if (n > 0) s += L.s("\n", "\n还有 ") + Math.max(1, n - HostLink.num(m, "index", 0)) + L.s(" apps left to optimise", " 个应用要优化");
         } else {
             String msg = m.get("msg");
-            s = msg != null && msg.length() > 0 ? msg : "空闲：没有要优化的应用";
+            s = msg != null && msg.length() > 0 ? msg : L.s("Idle: no apps to optimise", "空闲：没有要优化的应用");
         }
         String last = m.get("last");
         if (last != null && last.length() > 0) {
             String[] a = last.split(" ");
-            if (a.length >= 2) s += "\n上一个：" + appName(a[0]) + (a[1].equals("ok") ? " 完成" : " 失败") + (a.length >= 3 ? "（" + a[2] + " 秒）" : "");
+            if (a.length >= 2) s += L.s("\nLast: ", "\n上一个：") + appName(a[0]) + (a[1].equals("ok") ? L.s(" done", " 完成") : L.s(" failed", " 失败")) + (a.length >= 3 ? L.s(" (", "（") + a[2] + L.s(" s)", " 秒）") : "");
         }
         compileView.setText(s);
     }

@@ -1,20 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# 时区和 12 / 24 小时制跟 Kindle 一致（调查结果见 docs/host-settings.md “时区”一节）。
+# Time zone and 12 / 24-hour format follow the Kindle (findings in the "Time zone" section of docs/host-settings.md).
 #
-# Kindle 这边（5.19 固件，pw6-5195 / kt6-5192 模拟器上查的）：
-#  - /etc/localtime -> /var/local/system/tz：用户在“设置 → 设备时间”里选了时区以后，这里是一个 TZif 文件；
-#    没选过时不存在（= UTC）。Kindle 上没有 /usr/share/zoneinfo 的时区文件，也没有地方存 IANA 名字（KPP 界面
-#    另写一份 /var/local/system/tzVar，内容是 KINDLE_TZ=GMT+偏移）。
-#  - TZif（v2 及以上）文件末尾有一行 POSIX TZ 规则，例如 "CST-8"、"IST-5:30"、"EST5EDT,M3.2.0,M11.1.0"。
-#    用它在下面的表里找时区名；表里没有就在 Android 自己的 tzdata 里找规则完全相同的时区；再没有就按偏移。
-#  - 12 / 24 小时制：lipc 属性 com.lab126.kppsettings timeFormat（"12" / "24"，可读写，设置界面改了会发 timeFormatChanged）。
+# Kindle side (5.19 firmware, checked on the pw6-5195 / kt6-5192 emulators):
+#  - /etc/localtime -> /var/local/system/tz: once the user picks a time zone in "Settings -> Device time" this is a TZif file;
+#    if never picked it does not exist (= UTC). The Kindle has no /usr/share/zoneinfo files and nowhere stores the IANA name (the KPP UI
+#    writes a separate /var/local/system/tzVar containing KINDLE_TZ=GMT+offset).
+#  - A TZif (v2+) file ends with a POSIX TZ rule line, e.g. "CST-8", "IST-5:30", "EST5EDT,M3.2.0,M11.1.0".
+#    It is looked up in the table below; if missing, search Android's own tzdata for a zone with the identical rule; failing that, use the offset.
+#  - 12 / 24-hour: lipc property com.lab126.kppsettings timeFormat ("12" / "24", read/write; the settings UI sends timeFormatChanged on change).
 #
-# Android 这边：开机前写 $SYS/data/property/persist.sys.timezone（init 读）；运行中（解冻时）发现 Kindle 的时区变了，
-# 用 AlarmManager.setTimeZone（service call alarm 3）改，应用会收到 TIMEZONE_CHANGED。
-# 12 / 24：settings put system time_12_24（开机完成后，值变了才写，每次 settings 要起一个 JVM）。
-# 设置 TIME_12_24=auto|12|24（auto = 跟 Kindle）。
+# Android side: before boot write $SYS/data/property/persist.sys.timezone (read by init); at runtime (on unfreeze), if the Kindle time zone changed,
+# set it with AlarmManager.setTimeZone (service call alarm 3); apps receive TIMEZONE_CHANGED.
+# 12 / 24: settings put system time_12_24 (after boot completes, only when the value changed; each settings call starts a JVM).
+# Setting TIME_12_24=auto|12|24 (auto = follow the Kindle).
 
-# POSIX 规则 -> 时区名。同一规则的地方很多（CST-8 = 上海 / 台北 / 澳门…），选一个常用的就行：时间是一样的。
+# POSIX rule -> zone name. Many places share a rule (CST-8 = Shanghai / Taipei / Macau...); any common one will do: the time is the same.
 tz_from_rule() {
     case "$1" in
         CST-8) echo Asia/Shanghai ;;
@@ -76,7 +76,7 @@ tz_from_rule() {
         *) return 1 ;;
     esac
 }
-# 当前偏移 -> 时区名（文件里没有规则时的退路）。非整点的用真实地区（没有 Etc/GMT+5:30 这种名字），整点用 Etc/GMT∓N。
+# Current offset -> zone name (fallback when the file has no rule). Non-whole-hour offsets use a real region (there is no Etc/GMT+5:30), whole hours use Etc/GMT∓N.
 tz_from_offset() { # +0530
     case "$1" in
         +0530) echo Asia/Kolkata ;; +0545) echo Asia/Kathmandu ;; +0630) echo Asia/Yangon ;;
@@ -90,21 +90,21 @@ tz_from_offset() { # +0530
         *) return 1 ;;
     esac
 }
-# Kindle 时区文件末尾的 POSIX 规则（TZif v2+ 最后一行）
+# POSIX rule at the end of the Kindle time zone file (last line of TZif v2+)
 tz_kindle_rule() {
     f=$(readlink -f /etc/localtime 2>/dev/null); [ -f "$f" ] || f=/var/local/system/tz
     [ -f "$f" ] || return 1
     [ "$(dd if="$f" bs=4 count=1 2>/dev/null)" = TZif ] || return 1
-    # 只有 v2 以上的文件末尾才有 POSIX 规则行。v1 文件（PW6 5.19.5 真机、5.17 的 KT6）末尾是时区缩写和标志字节，
-    # 照样切出来会得到 "GMT+8:0100" 这种假规则（用户日志里 date 打印的就是这个缩写），白白在后台扫一遍 tzdata。
+    # Only v2+ files end with a POSIX rule line. v1 files (real PW6 on 5.19.5, KT6 on 5.17) end with zone abbreviations and flag bytes;
+    # cutting them the same way yields a fake rule like "GMT+8:0100" (the abbreviation date prints in user logs) and a pointless background tzdata scan.
     case "$(dd if="$f" bs=1 skip=4 count=1 2>/dev/null)" in [2-9]) ;; *) return 1 ;; esac
     tail -c 64 "$f" 2>/dev/null | tr '\0' '\n' | sed '/^$/d' | tail -n 1 | tr -cd 'A-Za-z0-9<>+:,./-'
 }
 TZDATA=$R/system/usr/share/zoneinfo/tzdata
-# 名字在 Android 的 tzdata 里有没有（2016g，新一点的名字可能没有）
+# Is the name in Android's tzdata (2016g; newer names may be missing)
 tz_known() { [ -f "$TZDATA" ] || return 0; grep -q "$1" "$TZDATA" 2>/dev/null; }
-# 在 Android tzdata 里找规则完全相同的时区（表里没有的少见时区）。tzdata 格式：12 字节版本 + 三个 32 位大端偏移
-# （索引、数据、zone.tab），索引每项 52 字节：名字 40 + 偏移 4 + 长度 4 + 原始偏移 4。只看每个时区数据的最后 64 字节。
+# Find a zone with the identical rule in Android's tzdata (rare zones not in the table). tzdata format: 12-byte version + three 32-bit big-endian offsets
+# (index, data, zone.tab); each index entry is 52 bytes: name 40 + offset 4 + length 4 + raw offset 4. Only the last 64 bytes of each zone's data are read.
 tz_search_android() { # rule
     [ -f "$TZDATA" ] || return 1
     hex=$(dd if="$TZDATA" bs=1 skip=12 count=12 2>/dev/null | hexdump -v -e '1/1 "%02x"')
@@ -124,10 +124,10 @@ tz_search_android() { # rule
         printf "$nm\n"; break
     done
 }
-# Kindle 现在的时区 -> Android 时区名。$1=search：表里没有的规则当场扫 tzdata（模拟器上约 30 秒，所以只在后台做，
-# 结果缓存在 $SYS/tzcache；开机路径上先按偏移，扫完后 tz_sync_live 再改成准确的名字）
-# 真机（PW6 5.19.5）上 tzVar 里是时区名本身（KINDLE_TZ=Asia/Tokyo），时区文件是没有 POSIX 规则的 TZif v1：
-# 有地区名就直接用（模拟器上这里只有 GMT 偏移，那时继续走下面的规则 / 偏移）。
+# Current Kindle time zone -> Android zone name. $1=search: scan tzdata right away for rules not in the table (about 30 s on the emulator, so only in the background;
+# the result is cached in $SYS/tzcache; the boot path uses the offset first and tz_sync_live switches to the exact name after the scan)
+# On a real device (PW6 5.19.5) tzVar holds the zone name itself (KINDLE_TZ=Asia/Tokyo) and the zone file is TZif v1 without a POSIX rule:
+# use the region name if present (on the emulator it only has a GMT offset; then fall through to the rule / offset below).
 tz_kindle_name() {
     n=$(sed -n 's/^KINDLE_TZ=\([A-Za-z_]*\/[A-Za-z_/+-]*\)$/\1/p' /var/local/system/tzVar 2>/dev/null | head -n 1)
     [ -n "$n" ] && tz_known "$n" && echo "$n"
@@ -142,35 +142,35 @@ tz_android_name() {
         if [ "$1" = search ]; then
             z=$(tz_search_android "$rule")
             [ -n "$z" ] && { printf '%s\t%s\n' "$rule" "$z" >> $SYS/tzcache; echo "$z"; return 0; }
-            printf '%s\t%s\n' "$rule" "$(tz_from_offset "$(date +%z)")" >> $SYS/tzcache   # 找不到也记下，不再扫
+            printf '%s\t%s\n' "$rule" "$(tz_from_offset "$(date +%z)")" >> $SYS/tzcache   # Record misses too, so we do not scan again
         else
             touch $W/tz.search
         fi
     fi
     tz_from_offset "$(date +%z)"
 }
-# 开机前：写 persist.sys.timezone（init 从 /data/property 读）
+# Before boot: write persist.sys.timezone (init reads it from /data/property)
 tz_prepare() {
     z=$(tz_android_name); [ -n "$z" ] || z=Etc/UTC
     mkdir -p $SYS/data/property
-    # 曾在 PW5 模拟器上发现它被建成了目录（写入报 Is a directory）：空目录就删掉，非空则只记日志
+    # Once found created as a directory on the PW5 emulator (write failed with Is a directory): remove it if empty, otherwise just log
     [ -d $SYS/data/property/persist.sys.timezone ] && { rmdir $SYS/data/property/persist.sys.timezone 2>/dev/null || t "persist.sys.timezone is a non-empty dir"; }
     if [ ! -d $SYS/data/property/persist.sys.timezone ]; then
         printf '%s' "$z" > $SYS/data/property/persist.sys.timezone && chmod 600 $SYS/data/property/persist.sys.timezone
     fi
     echo "$z" > $W/tz.android
     t "timezone: kobo rule '$(tz_kindle_rule)' offset $(date +%z) -> $z"
-    # 规则不在表里：后台扫 Android 的 tzdata，开机完成后（after_boot 调 tz_sync_live）换成准确的名字
+    # Rule not in the table: scan Android's tzdata in the background; after boot (after_boot calls tz_sync_live) switch to the exact name
     [ -f $W/tz.search ] && { rm -f $W/tz.search; ( tz_android_name search >/dev/null ) </dev/null >/dev/null 2>&1 & }
     return 0
 }
-# 运行中（解冻时）：Kobo 的时区变了就告诉 Android（AlarmManager.setTimeZone，7.1 的事务号 3）
+# At runtime (on unfreeze): if the Kobo time zone changed, tell Android (AlarmManager.setTimeZone, transaction 3 on 7.1)
 tz_sync_live() {
     z=$(tz_android_name); [ -n "$z" ] || return 0
     [ "$z" = "$(cat $W/tz.android 2>/dev/null)" ] && return 0
     adb_sh "service call alarm 3 s16 $z" >/dev/null 2>&1 && { echo "$z" > $W/tz.android; t "timezone changed on Kobo -> $z"; }
 }
-# 12 / 24 小时制：auto 时读 Kindle；开机完成后调用
+# 12 / 24-hour format: read from the Kindle when auto; called after boot completes
 time_format_apply() {
     case "${TIME_12_24:-auto}" in
         12|24) v=$TIME_12_24 ;;

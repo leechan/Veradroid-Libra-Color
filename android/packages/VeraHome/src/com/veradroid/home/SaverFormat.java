@@ -11,16 +11,17 @@ import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 
 /**
- * 屏保图片的格式（fix/saver-formats）：只用纯 Java（tests-jvm 里能测），Android 的解码 / 转换在 SaverImage。
+ * Screensaver image formats (fix/saver-formats): plain Java only (testable in tests-jvm); Android decoding / conversion is in SaverImage.
  *
- * 宿主进屏保时用 fbink 画图，它认 PNG / JPEG / BMP / GIF；webp、手机的 heic 画不了。以前桌面和宿主都只认扩展名 png / jpg / jpeg，
- * 别的放进去不报错也不显示。现在桌面打开屏保页时把每张图转成这块屏大小的灰度 PNG（.vd-cache/），宿主优先画转好的那张
- * （host/&#42;/boot/lib/saver.sh 的 saver_cached：.src 里“字节数 修改时间”和原图一样才用）。
+ * The host draws the screensaver with fbink, which reads PNG / JPEG / BMP / GIF; it cannot draw webp or phone heic. Home and the host used to accept
+ * only the extensions png / jpg / jpeg, and anything else gave no error and showed nothing. Now Home converts each image to a grayscale PNG the size
+ * of this screen (.vd-cache/) when the screensaver page opens, and the host prefers the converted one
+ * (saver_cached in host/&#42;/boot/lib/saver.sh: used only if "bytes mtime" in .src matches the original).
  */
 final class SaverFormat {
     private SaverFormat() {}
 
-    /** 当成屏保图片的扩展名（不分大小写）：和宿主 saver.sh 的 SAVER_EXTS 一样。 */
+    /** Extensions treated as screensaver images (case-insensitive): same as SAVER_EXTS in the host's saver.sh. */
     static final String[] EXTS = { "png", "jpg", "jpeg", "jpe", "jfif", "bmp", "gif", "webp", "heic", "heif", "avif", "tif", "tiff" };
 
     static boolean isCandidate(String name) {
@@ -32,7 +33,7 @@ final class SaverFormat {
         return false;
     }
 
-    /** 看文件头：png / jpeg / gif / bmp / webp / heic / avif / tiff，认不出来返回 null。 */
+    /** Sniff the file header: png / jpeg / gif / bmp / webp / heic / avif / tiff; null if not recognized. */
     static String sniff(byte[] h, int n) {
         if (n >= 8 && (h[0] & 0xff) == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G') return "png";
         if (n >= 3 && (h[0] & 0xff) == 0xff && (h[1] & 0xff) == 0xd8 && (h[2] & 0xff) == 0xff) return "jpeg";
@@ -43,7 +44,7 @@ final class SaverFormat {
             String brand = new String(h, 8, 4, java.nio.charset.Charset.forName("ISO-8859-1"));
             if (brand.startsWith("avi")) return "avif";
             if (brand.startsWith("hei") || brand.startsWith("hev") || brand.equals("mif1") || brand.equals("msf1")) return "heic";
-            return null;                                                     // mp4 之类的视频
+            return null;                                                     // videos such as mp4
         }
         if (n >= 4 && ((h[0] == 'I' && h[1] == 'I' && h[2] == 42 && h[3] == 0) || (h[0] == 'M' && h[1] == 'M' && h[2] == 0 && h[3] == 42))) return "tiff";
         return null;
@@ -60,8 +61,8 @@ final class SaverFormat {
     }
 
     /**
-     * 文件是不是完整的（没传完 / 截断的 JPEG、PNG 也能解出半张图，剩下的是黑的或灰的）：JPEG 最后 4 KB 里要有结束标记 FF D9，
-     * PNG 要有 IEND。别的格式不查。tail = 文件最后几 KB（null = 读不了，算完整）。宿主 saver_resolve 用同样的规则。
+     * Whether the file is complete (an unfinished / truncated JPEG or PNG still decodes to half an image, the rest black or gray): a JPEG needs the end marker
+     * FF D9 in its last 4 KB, a PNG needs IEND. Other formats are not checked. tail = the last few KB of the file (null = unreadable, counts as complete). The host's saver_resolve uses the same rule.
      */
     static boolean complete(String kind, byte[] tail) {
         if (tail == null) return true;
@@ -76,57 +77,67 @@ final class SaverFormat {
         return true;
     }
 
-    /** Android 7.1 的 BitmapFactory 能解的（heic / avif / tiff 不能：Android 8.1 / 9 以后才有 heic）。 */
+    /** What Android 7.1's BitmapFactory can decode (not heic / avif / tiff: heic only came with Android 8.1 / 9). */
     static boolean androidDecodes(String kind) {
         return "png".equals(kind) || "jpeg".equals(kind) || "gif".equals(kind) || "bmp".equals(kind) || "webp".equals(kind);
     }
 
-    /** 用不了的格式给用户看的话（null = 这种格式能用）。 */
+    /** Message shown to the user for an unusable format (null = this format is fine). */
     static String unsupportedReason(String kind, String name) {
-        if (kind == null) return "不是能用的图片（打不开文件头，可能是别的文件改了扩展名，或者文件坏了）";
-        if ("heic".equals(kind)) return "HEIC 格式（手机拍的照片）用不了：请先在手机或电脑上转成 JPG 再放进来";
-        if ("avif".equals(kind)) return "AVIF 格式用不了：请先转成 JPG 或 PNG";
-        if ("tiff".equals(kind)) return "TIFF 格式用不了：请先转成 JPG 或 PNG";
+        if (kind == null) return s("Not a usable image (unreadable file header: maybe another file renamed, or the file is damaged)", "不是能用的图片（打不开文件头，可能是别的文件改了扩展名，或者文件坏了）");
+        if ("heic".equals(kind)) return s("HEIC (phone photos) is not supported: convert it to JPG on your phone or computer first", "HEIC 格式（手机拍的照片）用不了：请先在手机或电脑上转成 JPG 再放进来");
+        if ("avif".equals(kind)) return s("AVIF is not supported: convert it to JPG or PNG first", "AVIF 格式用不了：请先转成 JPG 或 PNG");
+        if ("tiff".equals(kind)) return s("TIFF is not supported: convert it to JPG or PNG first", "TIFF 格式用不了：请先转成 JPG 或 PNG");
         return null;
     }
 
-    /** 转好的灰度 PNG 放在哪：key = "sd/名字" 或 "vd/名字" → Screensaver/.vd-cache/sd-名字.png（宿主 saver_cached 同一规则）。 */
+    /** L.s without a compile-time reference to L (which imports android.*): this class must stay plain Java for tests-jvm. English when L is absent. */
+    private static String s(String en, String zh) {
+        try {
+            java.lang.reflect.Method m = Class.forName("com.veradroid.home.L").getDeclaredMethod("s", String.class, String.class);
+            return (String) m.invoke(null, en, zh);
+        } catch (Throwable t) {
+            return en;
+        }
+    }
+
+    /** Where the converted grayscale PNG goes: key = "sd/name" or "vd/name" → Screensaver/.vd-cache/sd-name.png (same rule as the host's saver_cached). */
     static File cacheFile(String cacheDir, String key) {
         int s = key.indexOf('/');
         return new File(cacheDir, key.substring(0, s) + "-" + key.substring(s + 1) + ".png");
     }
 
-    /** 原图的“字节数 修改时间（秒）”：和宿主 stat -c '%s %Y' 的输出一样。 */
+    /** The original's "bytes mtime (seconds)": same as the host's stat -c '%s %Y' output. */
     static String stamp(long length, long lastModifiedMs) {
         return length + " " + (lastModifiedMs / 1000);
     }
 
-    /** 按比例放进 pw × ph（放大缩小都做，和 fbink 的 w=-2,h=-2 一样），返回 {宽, 高}。 */
+    /** Fit into pw × ph keeping the aspect ratio (scales up and down, like fbink's w=-2,h=-2); returns {width, height}. */
     static int[] fit(int w, int h, int pw, int ph) {
         if (w <= 0 || h <= 0) return new int[] { pw, ph };
-        long a = (long) pw * h, b = (long) ph * w;   // pw/w 和 ph/h 比大小
+        long a = (long) pw * h, b = (long) ph * w;   // compare pw/w with ph/h
         int tw, th;
         if (a <= b) { tw = pw; th = (int) Math.max(1, Math.round((double) h * pw / w)); }
         else { th = ph; tw = (int) Math.max(1, Math.round((double) w * ph / h)); }
         return new int[] { Math.min(tw, pw), Math.min(th, ph) };
     }
 
-    /** BitmapFactory 的 inSampleSize：2 的幂，缩完仍不小于目标（大图按比例先粗缩，省内存）。 */
+    /** BitmapFactory inSampleSize: a power of 2, still no smaller than the target after scaling (large images are coarsely downscaled first, saving memory). */
     static int sampleSize(int w, int h, int tw, int th) {
         int s = 1;
         while (w / (s * 2) >= tw && h / (s * 2) >= th) s *= 2;
         return s;
     }
 
-    /** ARGB 像素 → 灰度（BT.601）。透明的地方按白底算，alpha 另给（keepAlpha 时）。 */
+    /** ARGB pixel → gray (BT.601). Transparent areas count as white background; alpha is given separately (with keepAlpha). */
     static int gray(int argb) {
         int r = (argb >> 16) & 0xff, g = (argb >> 8) & 0xff, b = argb & 0xff;
         return (r * 299 + g * 587 + b * 114 + 500) / 1000;
     }
 
     /**
-     * 写 8 位灰度 PNG（颜色类型 0），alpha != null 时写灰度 + 透明（类型 4，宿主把它叠在正在读的那一页上）。
-     * Android 的 Bitmap.compress 只会写 RGB(A)，fbink 解出来还要再转灰度；自己写的灰度 PNG 小一半以上。
+     * Write an 8-bit grayscale PNG (colour type 0); with alpha != null, gray + alpha (type 4, the host overlays it on the page being read).
+     * Android's Bitmap.compress only writes RGB(A), which fbink then has to convert to gray again; our own grayscale PNG is less than half the size.
      */
     static void writePng(OutputStream out, int w, int h, byte[] gray, byte[] alpha) throws IOException {
         int ch = alpha != null ? 2 : 1;

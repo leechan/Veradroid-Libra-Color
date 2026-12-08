@@ -7,19 +7,26 @@ import android.text.TextPaint;
 import android.widget.TextView;
 
 /**
- * 阅读器正文：两端对齐（API 25 的 StaticLayout 还没有 JUSTIFICATION_MODE，那是 API 26 才有的）。
+ * Reader body text, fully justified (API 25's StaticLayout has no JUSTIFICATION_MODE; that arrived in API 26).
  *
- * 断行完全交给 TextView 自己的 StaticLayout（左对齐，和分页用的是同一套参数），这里只改“画”：
- * 每一行算出离右边距还差多少，平均分到这一行里能拉开的地方——
- * 中日韩文字（含全角标点；—— …… 和弯引号不算，它们只在挨着汉字的一边拉开）两两之间、中日韩文字和西文之间，西文只在空格处（单词里面不拆开）。
- * 段落最后一行（行尾是换行）、整页最后一行而这一段到这里就结束了，都照常左对齐。
- * 行尾的空格不算宽度（不拉开，右边贴齐的是最后一个可见字符，句号逗号就在行尾贴着右边距）；
- * 一行里没地方拉开（一个很长的单词 / 网址）或每处要拉开得太多（超过两个字宽），也照常左对齐，免得字被拉得七零八落。
- * 所以分页、续读位置、书签都不受影响：每页放哪些字和左对齐时一模一样。
+ * Line breaking is left entirely to the TextView's own StaticLayout (left-aligned, same parameters as pagination);
+ * only drawing changes here: for each line, compute how far it falls short of the right margin and spread that
+ * evenly over the line's stretchable points --
+ * between any two CJK characters (including full-width punctuation; —— …… and curly quotes don't count, they only
+ * stretch on the side touching a CJK character), between CJK and Latin text, and in Latin text only at spaces
+ * (words are never split apart).
+ * The last line of a paragraph (ends in a newline), and the last line of the page when the paragraph ends there,
+ * stay left-aligned.
+ * Trailing spaces have no width (not stretched; the last visible character sits flush with the right margin, so
+ * full stops and commas touch the right margin at line end).
+ * A line with nowhere to stretch (one very long word / URL) or needing too much per gap (more than two character
+ * widths) also stays left-aligned, so the text isn't pulled apart.
+ * So pagination, resume position and bookmarks are unaffected: each page holds exactly the same text as when
+ * left-aligned.
  */
 final class JustifiedText extends TextView {
     private boolean justify;
-    /** 这一页最后一行之后这一段还没完（翻到下一页接着）：最后一行也要两端对齐。 */
+    /** The paragraph continues past this page's last line (on the next page): justify the last line too. */
     private boolean continues;
 
     JustifiedText(Context c) { super(c); }
@@ -28,7 +35,7 @@ final class JustifiedText extends TextView {
     void setContinues(boolean on) { if (on != continues) { continues = on; invalidate(); } }
     boolean justify() { return justify; }
 
-    /** 这一页上能点的链接（EPUB 的注释号、目录链接）：[起, 止) 两两一组，按这一页文字里的位置。画成虚下划线。 */
+    /** Tappable links on this page (EPUB footnote markers, TOC links): [start, end) pairs, as offsets into this page's text. Drawn with a dashed underline. */
     private int[] links = new int[0];
     void setLinks(int[] l) { links = l == null ? new int[0] : l; invalidate(); }
 
@@ -47,10 +54,10 @@ final class JustifiedText extends TextView {
             if (l.getLineBottom(line) < top) continue;
             if (l.getLineTop(line) > bottom) break;
             int s = l.getLineStart(line), e = l.getLineEnd(line);
-            int ve = e;                                            // 去掉行尾的换行和空白
+            int ve = e;                                            // Strip trailing newline and whitespace
             while (ve > s && isTrailingSpace(text.charAt(ve - 1))) ve--;
             boolean paraEnd = e > s && text.charAt(e - 1) == '\n' || line == n - 1 && !continues;
-            float left = l.getParagraphLeft(line);                 // 首行缩进（LeadingMarginSpan）已经算在里面
+            float left = l.getParagraphLeft(line);                 // First-line indent (LeadingMarginSpan) is already included
             float avail = l.getParagraphRight(line) - left;
             int base = l.getLineBaseline(line);
             if (paraEnd || ve <= s || !drawJustified(canvas, text, s, ve, left, avail, base, p)) {
@@ -61,7 +68,7 @@ final class JustifiedText extends TextView {
         if (links.length > 0) drawLinks(canvas, l);
     }
 
-    /** 链接下面画一条短横线组成的虚线（墨水屏上清楚，又和正文的下划线区分开）。 */
+    /** Draw a dashed line under a link (clear on e-ink, and distinct from underlines in the text). */
     private void drawLinks(Canvas canvas, Layout l) {
         CharSequence text = l.getText();
         android.graphics.Paint lp = new android.graphics.Paint();
@@ -83,7 +90,7 @@ final class JustifiedText extends TextView {
         canvas.restore();
     }
 
-    /** 第 line 行里 [a, b) 这几个字在屏幕上的左右边（两端对齐时按拉开后的位置），不在这一行返回 null。 */
+    /** Left and right screen edges of characters [a, b) on line `line` (stretched positions when justified); null if not on this line. */
     private float[] span(Layout l, CharSequence text, int line, int a, int b) {
         int s = l.getLineStart(line), e = l.getLineEnd(line);
         int ve = e;
@@ -94,7 +101,7 @@ final class JustifiedText extends TextView {
         return new float[] { xAt(l, text, line, s, x0, per), xAt(l, text, line, s, x1, per) };
     }
 
-    /** 这一行两端对齐时每处拉开多少；这一行照常左对齐返回 -1（和 onDraw 的判断一样）。 */
+    /** How much each gap on this line is stretched when justified; -1 if the line stays left-aligned (same test as onDraw). */
     private float perOf(Layout l, CharSequence text, int line, int s, int e, int ve) {
         boolean paraEnd = e > s && text.charAt(e - 1) == '\n' || line == l.getLineCount() - 1 && !continues;
         if (paraEnd || ve <= s) return -1;
@@ -120,8 +127,9 @@ final class JustifiedText extends TextView {
     }
 
     /**
-     * 点在 (x, y)（这个控件里的坐标）附近的链接是第几组（links 里的下标 / 2），没有返回 -1。
-     * 注释号常常只有一个字，手指点不准：上下差一行之内、左右差 slop 像素之内都算，取最近的。
+     * Index (index in links / 2) of the link near the tap at (x, y) (view coordinates), or -1 if none.
+     * Footnote markers are often a single character and hard to hit with a finger: anything within one line
+     * vertically and slop pixels horizontally counts; the nearest wins.
      */
     int linkAt(float x, float y, float slop) {
         Layout l = getLayout();
@@ -146,10 +154,10 @@ final class JustifiedText extends TextView {
         return best;
     }
 
-    /** 画一行两端对齐的字；不适合拉开就返回 false（调用的人照常画）。 */
+    /** Draw one justified line; returns false if it shouldn't be stretched (the caller draws it normally). */
     private static boolean drawJustified(Canvas c, CharSequence t, int s, int e, float x, float avail, int y, TextPaint p) {
-        // 先数能拉开的地方，同时量出自然宽度（按“段”量：两个拉开点之间的字一起量，西文单词的字距不变）
-        // 段首用全角空格缩进的（中文 TXT 常见“　　”）：缩进那几个空格不拉开，各段首行缩进一样宽
+        // First count the stretch points and measure the natural width (measured per run: text between two stretch points is measured together, so Latin letter spacing is unchanged)
+        // Paragraphs indented with full-width spaces (common in Chinese TXT: "　　"): the indent spaces are not stretched, so all first-line indents are equally wide
         int lead = s;
         while (lead < e && t.charAt(lead) == '\u3000') lead++;
         int gaps = 0;
@@ -165,7 +173,7 @@ final class JustifiedText extends TextView {
         float extra = avail - natural;
         if (gaps == 0 || extra <= 0) return false;
         float per = extra / gaps;
-        if (per > 2 * p.getTextSize()) return false;              // 每处要拉开两个字宽以上：这一行左对齐更好看
+        if (per > 2 * p.getTextSize()) return false;              // More than two character widths per gap: left-aligned looks better
         runStart = s;
         for (int i = s + 1; i <= e; i++) {
             if (i == e || i > lead && breakBetween(t.charAt(i - 1), t.charAt(i))) {
@@ -177,25 +185,25 @@ final class JustifiedText extends TextView {
         return true;
     }
 
-    /** a 和 b 之间能不能拉开：空格后面、中日韩文字的前后（代理对中间、组合附加符号前面不行）。 */
+    /** Can the gap between a and b stretch: after a space, before/after a CJK character (not inside a surrogate pair or before a combining mark). */
     static boolean breakBetween(char a, char b) {
         if (Character.isHighSurrogate(a) || Character.isLowSurrogate(b)) return false;
         if (Character.getType(b) == Character.NON_SPACING_MARK || Character.getType(b) == Character.ENCLOSING_MARK) return false;
-        if (a == '\u00A0' || b == '\u00A0') return false;             // 不断行空格：两边粘在一起
-        if (b == ' ') return false;                                // 空格本身算前一个单词的一部分，拉开点在空格后面
+        if (a == '\u00A0' || b == '\u00A0') return false;             // No-break space: both sides stay together
+        if (b == ' ') return false;                                // A space belongs to the preceding word; the stretch point is after the space
         if (a == ' ') return true;
         return cjk(a) || cjk(b);
     }
 
     private static boolean isTrailingSpace(char c) { return c == '\n' || c == '\r' || c == ' ' || c == '\t'; }
 
-    /** 中日韩文字、假名、注音、全角标点和全角字母（这些字之间都可以均匀拉开）。 */
+    /** CJK ideographs, kana, bopomofo, full-width punctuation and full-width letters (gaps between these can all stretch evenly). */
     static boolean cjk(char c) {
-        return c >= 0x2E80 && c <= 0x9FFF      // 部首、CJK 符号与标点（含全角空格、「」《》。、）、假名、注音、统一汉字
-            || c >= 0xAC00 && c <= 0xD7AF      // 韩文
-            || c >= 0xF900 && c <= 0xFAFF      // 兼容汉字
-            || c >= 0xFE30 && c <= 0xFE4F      // 竖排兼容标点
-            || c >= 0xFF00 && c <= 0xFFEF;     // 全角 ASCII 与全角标点（，！？：；（））
-        // —— …… 和弯引号不算：中英文里都用，算进来英文的 ago—never 会被拉成 ago — never；挨着汉字时汉字那一边照样拉开，两个破折号之间不拉开（—— 不会断开）
+        return c >= 0x2E80 && c <= 0x9FFF      // Radicals, CJK symbols and punctuation (incl. ideographic space, 「」《》。、), kana, bopomofo, unified ideographs
+            || c >= 0xAC00 && c <= 0xD7AF      // Hangul
+            || c >= 0xF900 && c <= 0xFAFF      // CJK compatibility ideographs
+            || c >= 0xFE30 && c <= 0xFE4F      // CJK compatibility forms (vertical punctuation)
+            || c >= 0xFF00 && c <= 0xFFEF;     // Full-width ASCII and punctuation (，！？：；（）)
+        // —— …… and curly quotes don't count: they are used in both Chinese and English, and counting them would stretch English ago—never into ago — never; next to a CJK character the CJK side still stretches, and two dashes are never pulled apart (—— stays whole)
     }
 }

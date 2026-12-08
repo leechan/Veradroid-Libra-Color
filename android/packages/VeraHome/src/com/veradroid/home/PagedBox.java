@@ -7,8 +7,8 @@ import android.view.ViewConfiguration;
 import android.widget.LinearLayout;
 
 /**
- * 一页内容的容器：手指在上面横着或竖着划一段，抬手时翻一页（左划 / 上划 = 下一页），和 Kobo 书库一样。
- * 不跟手、不滚动、没有惯性：墨水屏上只换一次画面。划动时里面的格子收不到点击。
+ * A one-page content container: swipe horizontally or vertically across it and one page turns on release (swipe left / up = next page), like the Kobo library.
+ * No finger tracking, no scrolling, no inertia: just one screen change on e-ink. Cells inside get no clicks during a swipe.
  */
 class PagedBox extends LinearLayout {
     interface Listener { void onPage(int dir); }
@@ -51,7 +51,7 @@ class PagedBox extends LinearLayout {
                 float main = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
                 final int dir = main < 0 ? 1 : -1;
                 final Listener l = listener;
-                // 翻页会 removeAllViews 重搭格子：排到这次触摸分发之后（见 Ui.clickAfterDispatch）
+                // a page turn rebuilds the cells with removeAllViews: run it after this touch dispatch (see Ui.clickAfterDispatch)
                 if (!post(new Runnable() { @Override public void run() { l.onPage(dir); } })) l.onPage(dir);
             }
             swiping = false;

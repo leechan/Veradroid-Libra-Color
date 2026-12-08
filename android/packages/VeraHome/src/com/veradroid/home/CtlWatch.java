@@ -4,10 +4,10 @@ import android.os.FileObserver;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * 宿主控制目录（/dev/kfb/ctl）的唯一监听者。Android 7.1 的 FileObserver 对同一进程里同一路径只有一个 inotify 句柄：
- * 第二个 FileObserver 会顶掉第一个，它 stopWatching 时整个目录就没人监听了。以前 Wi-Fi / 蓝牙 / 系统设置页各自
- * new 一个，退出这些页面后 HostService 就收不到宿主的手势（下拉面板、切换应用、回桌面全失灵）。
- * 现在只有这里一个 FileObserver，开了就不关；各处只是登记 / 注销回调（在监听线程上调用，自己 post 到主线程）。
+ * The only watcher of the host control directory (/dev/kfb/ctl). Android 7.1's FileObserver has only one inotify handle per path per process:
+ * a second FileObserver replaces the first, and when it calls stopWatching nobody watches the directory any more. The Wi-Fi / Bluetooth / system settings pages
+ * used to each create one, so after leaving those pages HostService no longer got the host's gestures (pull-down panel, app switcher, back to Home all stopped working).
+ * Now this is the only FileObserver, started once and never stopped; other places just register / unregister callbacks (called on the watcher thread; they post to the main thread themselves).
  */
 final class CtlWatch {
     interface Listener { void onCtl(String name); }

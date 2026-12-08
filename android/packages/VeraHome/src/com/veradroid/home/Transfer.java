@@ -49,7 +49,7 @@ import java.util.concurrent.Executors;
  */
 final class Transfer {
     static final int PORT = 8080;
-    /** 8080 被别的程序占着时依次试这几个（共用 Kobo 网络的老机型上，Kobo 自己的程序也在同一个网络里）。 */
+    /** Tried in turn when 8080 is taken by another program (on older models sharing the Kobo's network, Kobo's own programs are on the same network). */
     static final int[] PORTS = { PORT, 8081, 8090 };
     static final String BOOKS = "/data/media/0/Books";
     static final String KINDLE = "/data/media/0/KindleLibrary";
@@ -107,7 +107,7 @@ final class Transfer {
     private String lastError = "";
     private String pin = "";
     private String session = "";
-    private String csrf = "";      // 每个会话一个：所有 POST 都要在 X-VD-Token 头里带上（别的网站拿不到它，没法替你点删除）
+    private String csrf = "";      // one per session: every POST must send it in the X-VD-Token header (other sites cannot get it, so they cannot click "delete" for you)
     private WebAdmin admin;
     private long idleMs = 30 * 60 * 1000L;
     private long lastUse, lastPoke;
@@ -144,12 +144,12 @@ final class Transfer {
     }
 
     boolean running() { return running; }
-    /** 上次有人用传书网页到现在多久（毫秒）；没开着时是 -1。 */
+    /** Milliseconds since the transfer page was last used; -1 when not running. */
     long idleMs() { return running ? System.currentTimeMillis() - lastUse : -1; }
     String pin() { return pin; }
-    /** 正在用的端口（8080 被占时是备用端口）。 */
+    /** The port in use (a fallback port when 8080 is taken). */
     int port() { return port; }
-    /** 上次打不开的原因（给屏幕看的中文）；打开成功后是空的。 */
+    /** Why the last start failed (text for the screen); empty after a successful start. */
     String lastError() { return lastError; }
     int received() { return received; }
     void setIdleMinutes(int m) { idleMs = Math.max(5, m) * 60 * 1000L; }
@@ -159,7 +159,7 @@ final class Transfer {
         StringBuilder sb = new StringBuilder();
         for (Task t : tasks) {
             if ("running".equals(t.state)) {
-                sb.append(t.kind.equals("install") ? "安装 " : t.kind.equals("download") ? "下载 " : "接收 ").append(t.name);
+                sb.append(t.kind.equals("install") ? L.s("Installing ", "安装 ") : t.kind.equals("download") ? L.s("Downloading ", "下载 ") : L.s("Receiving ", "接收 ")).append(t.name);
                 if (t.total > 0) sb.append(" ").append(t.done * 100 / t.total).append("%");
                 sb.append("\n");
             }
@@ -176,7 +176,7 @@ final class Transfer {
             new File(KINDLE).mkdirs();
             tmpDir();   // create / check the staging folder now, not at the first upload
         } catch (Throwable e) {
-            android.util.Log.w("Transfer", "staging folders", e);   // 上传时再报；不挡住服务本身
+            android.util.Log.w("Transfer", "staging folders", e);   // reported at upload time; does not block the server itself
         }
         IOException err = null;
         server = null;
@@ -195,7 +195,7 @@ final class Transfer {
         csrf = Long.toHexString(rnd.nextLong()) + Long.toHexString(rnd.nextLong());
         if (admin == null) admin = new WebAdmin(this, ctx);
         failures = 0; lockedUntil = 0;
-        // “自动关闭”的设置：以前只有从设置页打开时才读，从下拉面板 / 传书页打开一律 30 分钟
+        // The "auto turn off" setting: used to be read only when started from Settings; from the panel / transfer page it was always 30 min
         try { setIdleMinutes(Store.prefs(ctx, "home").getInt("xfer_idle", 30)); } catch (Throwable ignored) { }
         running = true;
         lastUse = System.currentTimeMillis();
@@ -205,9 +205,10 @@ final class Transfer {
         return true;
     }
 
-    /** 监听 port。先按 Android 的默认（"::"，IPv6 双栈）绑；老 Kobo 内核（3.0 / 4.1）没有 IPv6，这样绑一定是
-     * 失败（PW4 模拟器 strace：socket 已经是 AF_INET，bind 在 Java 里转换地址时就抛了异常，根本没发 bind 系统调用），以前 start() 就默默返回 false：传书页一直
-     * “传输已关闭”，点“打开传输”没反应（用户诊断：PW4 / Oasis，0.8.10）。这时改绑 IPv4 的 0.0.0.0。 */
+    /** Listen on port. First bind the Android default way ("::", IPv6 dual stack); old Kobo kernels (3.0 / 4.1) have no IPv6,
+     * so that bind always fails (PW4 emulator strace: the socket is already AF_INET, and bind throws while Java converts the
+     * address, without ever making the bind syscall). start() used to just return false: the transfer page stayed "Transfer
+     * is off" and "Turn on transfer" did nothing (user diagnostics: PW4 / Oasis, 0.8.10). In that case bind IPv4 0.0.0.0. */
     static ServerSocket open(int p) throws IOException {
         IOException first;
         ServerSocket s = new ServerSocket();
@@ -219,7 +220,7 @@ final class Transfer {
             first = e;
             try { s.close(); } catch (Exception ignored) { }
         }
-        if (first instanceof java.net.BindException && !afNoSupport(first)) throw first;   // 真被占了：换端口
+        if (first instanceof java.net.BindException && !afNoSupport(first)) throw first;   // really taken: try the next port
         android.util.Log.i("Transfer", "port " + p + ": default bind failed (" + first + "), binding 0.0.0.0");
         ServerSocket s4 = new ServerSocket();
         try {
@@ -241,10 +242,10 @@ final class Transfer {
     }
 
     private static String reason(IOException e) {
-        if (e == null) return "未知原因";
+        if (e == null) return L.s("unknown reason", "未知原因");
         if (e instanceof java.net.BindException || String.valueOf(e.getMessage()).contains("EADDRINUSE"))
-            return "端口 " + PORT + " 等都被别的程序占用了";
-        return "网络服务打不开（" + e.getMessage() + "）";
+            return L.s("Port " + PORT + " and the fallbacks are all used by other programs", "端口 " + PORT + " 等都被别的程序占用了");
+        return L.s("Could not open the network service (", "网络服务打不开（") + e.getMessage() + L.s(")", "）");
     }
 
     synchronized void stop() {
@@ -330,7 +331,7 @@ final class Transfer {
         return r;
     }
 
-    // 页面只从自己这里加载东西；不许被别的网站嵌进框架里（点击劫持）
+    // The page loads things only from here and may not be framed by other sites (clickjacking)
     private static final String SEC_HEADERS = "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
         + "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'\r\n";
 
@@ -364,7 +365,7 @@ final class Transfer {
     }
 
     static boolean hostOk(String host) {
-        if (host == null) return true;   // HTTP/1.0 客户端（curl -0 等）不带 Host
+        if (host == null) return true;   // HTTP/1.0 clients (curl -0 etc.) send no Host
         String h = host.trim().toLowerCase(Locale.US);
         if (h.startsWith("[")) return h.matches("\\[[0-9a-f:.]+\\](:[0-9]{1,5})?");
         int c = h.lastIndexOf(':');
@@ -389,9 +390,10 @@ final class Transfer {
     }
 
     private void route(Req r, InputStream in, OutputStream out) throws Exception {
-        // 只认用 IP 地址（或 localhost / .local）打开的请求：挡住 DNS 重绑定——恶意网站把自己的域名解析到 Kobo 的 IP，
-        // 浏览器就会让那个网站的脚本来访问这里（比如慢慢试 PIN）。Kobo 屏幕上给的地址本来就是 IP。
-        if (!hostOk(r.h.get("host"))) { send(out, 403, "text/plain; charset=utf-8", "请用 Kobo 屏幕上显示的 IP 地址打开".getBytes("UTF-8"), null); return; }
+        // Only accept requests opened by IP address (or localhost / .local): blocks DNS rebinding -- a malicious site resolves
+        // its own domain to the Kobo's IP and the browser then lets that site's scripts talk to us (e.g. to slowly try PINs).
+        // The address shown on the Kobo screen is an IP anyway.
+        if (!hostOk(r.h.get("host"))) { send(out, 403, "text/plain; charset=utf-8", L.s("Please open the IP address shown on the Kobo screen", "请用 Kobo 屏幕上显示的 IP 地址打开").getBytes("UTF-8"), null); return; }
         if (r.method.equals("GET") && (r.path.equals("/") || r.path.equals("/index.html"))) {
             send(out, 200, "text/html; charset=utf-8", page(), null);
             return;
@@ -400,17 +402,17 @@ final class Transfer {
             String given = new String(body(r, in, 256), "UTF-8").trim();
             if (given.startsWith("pin=")) given = given.substring(4);
             int verdict = checkPin(given);
-            if (verdict == 2) json(out, 429, obj("ok", false, "msg", "输错次数太多，请 1 分钟后再试"));
+            if (verdict == 2) json(out, 429, obj("ok", false, "msg", L.s("Too many wrong tries, try again in 1 minute", "输错次数太多，请 1 分钟后再试")));
             else if (verdict == 0) send(out, 200, "application/json", "{\"ok\":true}".getBytes("UTF-8"), "Set-Cookie: vdt=" + session + "; Path=/; HttpOnly; SameSite=Strict\r\n");
-            else json(out, 401, obj("ok", false, "msg", "PIN 不对"));
+            else json(out, 401, obj("ok", false, "msg", L.s("Wrong PIN", "PIN 不对")));
             return;
         }
         if (!authed(r)) { json(out, 401, obj("ok", false, "login", true)); return; }
-        // 改动类请求一律 POST，并带上会话的 CSRF 令牌（/api/state 发给已登录的页面）
-        if (!r.method.equals("GET") && !r.method.equals("POST")) { json(out, 405, obj("ok", false, "msg", "不支持")); return; }
+        // Every changing request is a POST carrying the session's CSRF token (/api/state gives it to the logged-in page)
+        if (!r.method.equals("GET") && !r.method.equals("POST")) { json(out, 405, obj("ok", false, "msg", L.s("Not supported", "不支持"))); return; }
         if (r.method.equals("POST")) {
             String tok = r.h.get("x-vd-token");
-            if (tok == null || !constEq(tok, csrf)) { json(out, 403, obj("ok", false, "msg", "页面已过期，请刷新", "csrf", true)); return; }
+            if (tok == null || !constEq(tok, csrf)) { json(out, 403, obj("ok", false, "msg", L.s("The page has expired, please reload", "页面已过期，请刷新"), "csrf", true)); return; }
         }
         if (admin != null && admin.handle(r, in, out)) return;
 
@@ -453,7 +455,10 @@ final class Transfer {
             byte[] b = new byte[8192]; int n;
             while ((n = in.read(b)) > 0) bo.write(b, 0, n);
             in.close();
-            pageBytes = bo.toByteArray();
+            // The page is in English by default; for Chinese, mark it lang="zh-CN" and the page script switches its texts.
+            String html = new String(bo.toByteArray(), "UTF-8");
+            if (L.zh()) html = html.replace("<html lang=\"en\">", "<html lang=\"zh-CN\">");
+            pageBytes = html.getBytes("UTF-8");
         }
         return pageBytes;
     }
@@ -499,8 +504,9 @@ final class Transfer {
     }
 
     /**
-     * 0 = PIN 对，1 = 不对，2 = 锁定中。检查锁定、计数、比对在同一把锁里：以前并发连接都能先通过锁定检查再各试一个 PIN，
-     * 4 位 PIN 几秒就能试完。登录和“加 SSH 公钥”前的再次确认共用这一个计数。
+     * 0 = PIN correct, 1 = wrong, 2 = locked out. Lockout check, counting and comparison happen under one lock: concurrent
+     * connections used to all pass the lockout check and then each try a PIN, so a 4-digit PIN could be brute-forced in
+     * seconds. Login and the re-confirmation before "add SSH key" share this one counter.
      */
     int checkPin(String given) {
         if (given == null) given = "";
@@ -512,18 +518,19 @@ final class Transfer {
         }
     }
 
-    // Kobo 的书库会把 documents 里的 .sh 当成“书”，点一下就以 root 运行（VeraDroid 自己的启动入口就是这样）。
-    // 传书网页绝不能上传、覆盖或删除这类文件：否则拿到 PIN 的人删掉启动入口再传一个同名脚本，就拿到了整台 Kobo。
+    // The Kobo library treats a .sh in documents as a "book" that runs as root when tapped (VeraDroid's own launcher works
+    // that way). The transfer page must never upload, overwrite or delete such files: otherwise someone with the PIN could
+    // delete the launcher, upload a script of the same name, and own the whole Kobo.
     static boolean isScript(String name) {
         String n = name.toLowerCase(Locale.US).trim();
-        // vfat 会悄悄去掉结尾的点和空格：“a.sh.” 落盘就是 a.sh
+        // vfat silently drops trailing dots and spaces: "a.sh." lands on disk as a.sh
         while (n.endsWith(".") || n.endsWith(" ")) n = n.substring(0, n.length() - 1).trim();
         return n.endsWith(".sh") || n.startsWith(".") || name.trim().startsWith(".");
     }
 
     private JSONObject delete(String which, String name) {
-        if (name.contains("/") || name.contains("..") || name.isEmpty()) return obj("ok", false, "msg", "文件名不对");
-        if (isScript(name)) return obj("ok", false, "msg", "这个文件不能在这里删除");
+        if (name.contains("/") || name.contains("..") || name.isEmpty()) return obj("ok", false, "msg", L.s("Invalid file name", "文件名不对"));
+        if (isScript(name)) return obj("ok", false, "msg", L.s("This file cannot be deleted here", "这个文件不能在这里删除"));
         File f = new File(dirFor(which), name);
         return obj("ok", f.isFile() && f.delete());
     }
@@ -562,16 +569,16 @@ final class Transfer {
 
     private JSONObject openApp(final String pkg) {
         final Intent i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
-        if (i == null) return obj("ok", false, "msg", "这个应用不能打开");
+        if (i == null) return obj("ok", false, "msg", L.s("This app cannot be opened", "这个应用不能打开"));
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         main.post(new Runnable() { @Override public void run() { try { ctx.startActivity(i); } catch (Exception ignored) { } } });
         return obj("ok", true);
     }
 
     private JSONObject uninstall(String pkg) {
-        if (pkg == null || !pkg.matches("[A-Za-z0-9._]+")) return obj("ok", false, "msg", "包名无效");
+        if (pkg == null || !pkg.matches("[A-Za-z0-9._]+")) return obj("ok", false, "msg", L.s("Invalid package name", "包名无效"));
         HostLink.cmd("uninstallapp " + pkg);
-        return obj("ok", true, "msg", "已交给宿主卸载");
+        return obj("ok", true, "msg", L.s("Handed to the host for uninstalling", "已交给宿主卸载"));
     }
 
     // ------------------------------------------------------------------ files in
@@ -592,7 +599,7 @@ final class Transfer {
         String cn = cleanName(name);
         while (cn.endsWith(".") || cn.endsWith(" ")) cn = cn.substring(0, cn.length() - 1);
         if (cn.isEmpty()) cn = "file";
-        if (isScript(cn) || WebAdmin.isProtected(cn)) cn = (cn.startsWith(".") ? "file" + cn : cn) + ".blocked";   // 链接下载等其他入口也不能落成可执行的书库脚本 / SSH 公钥文件
+        if (isScript(cn) || WebAdmin.isProtected(cn)) cn = (cn.startsWith(".") ? "file" + cn : cn) + ".blocked";   // other ways in (link downloads etc.) must not produce a runnable library script / SSH key file either
         File f = new File(dir, cn);
         if (!f.exists()) return f;
         String base = f.getName(), ext = "";
@@ -614,10 +621,10 @@ final class Transfer {
         if (isApk(f.getName())) install(f, t);
         else if (isFont(f.getName())) {
             java.util.Map<String, String> kv = HostReq.kv(HostReq.run(ctx, "fontput", "", f.getAbsolutePath() + "|" + f.getName(), 120000));
-            if ("1".equals(kv.get("ok"))) { t.state = "done"; t.msg = "字体已导入，去设置→显示选择"; f.delete(); }
-            else { t.state = "error"; t.msg = "导入字体失败：" + (kv.containsKey("error") ? kv.get("error") : "宿主没有回应"); }
+            if ("1".equals(kv.get("ok"))) { t.state = "done"; t.msg = L.s("Font imported; choose it in Settings → Display", "字体已导入，去设置→显示选择"); f.delete(); }
+            else { t.state = "error"; t.msg = L.s("Font import failed: ", "导入字体失败：") + (kv.containsKey("error") ? kv.get("error") : L.s("the host is not responding", "宿主没有回应")); }
         }
-        else { t.state = "done"; t.msg = "已保存"; }
+        else { t.state = "done"; t.msg = L.s("Saved", "已保存"); }
         f.setReadable(true, false);
     }
 
@@ -682,7 +689,7 @@ final class Transfer {
                 } catch (Exception ignored) { }
                 finally { if (r != null) try { r.close(); } catch (Throwable ignored) { } }
                 res.delete();
-                return out.length() == 0 ? "宿主没有给出结果" : out;
+                return out.length() == 0 ? L.s("The host gave no result", "宿主没有给出结果") : out;
             } else {
                 existed = false;
             }
@@ -707,19 +714,20 @@ final class Transfer {
         pool.execute(new Runnable() {
             @Override public void run() {
                 synchronized (installLock) {
-                    t.kind = "install"; t.state = "running"; t.msg = "正在安装…（大应用可能要好几分钟）";
+                    t.kind = "install"; t.state = "running"; t.msg = L.s("Installing… (big apps can take several minutes)", "正在安装…（大应用可能要好几分钟）");
                     String safe = "up" + t.id + "-" + (System.currentTimeMillis() & 0xfffffL) + ".apk";
                     File staged = new File(tmpDir(), safe);
-                    if (!apk.renameTo(staged)) { t.state = "error"; t.msg = "安装失败：不能整理安装包"; return; }
+                    if (!apk.renameTo(staged)) { t.state = "error"; t.msg = L.s("Install failed: could not stage the package", "安装失败：不能整理安装包"); return; }
                     staged.setReadable(true, false);
                     android.content.pm.PackageInfo want = apkInfo(ctx, staged);
                     String out = hostInstall(staged, new InstallProgress() {
-                        @Override public void minutes(int n) { t.msg = "正在安装… 已用 " + n + " 分钟"; }
+                        @Override public void minutes(int n) { t.msg = L.s("Installing… " + n + " min so far", "正在安装… 已用 " + n + " 分钟"); }
                     });
-                    if (out != null && out.contains("Success")) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
-                    else if (out != null) { t.state = "error"; t.msg = "安装失败：" + out; staged.delete(); }
-                    else if (installedNow(ctx, want)) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
-                    else { t.state = "error"; t.msg = "安装 " + (INSTALL_WAIT_MS / 60000) + " 分钟还没有结果（系统是不是被冻结了？稍后可以在应用列表里看是否已装上）"; }
+                    if (out != null && out.contains("Success")) { t.state = "done"; t.msg = L.s("Installed", "已安装"); staged.delete(); }
+                    else if (out != null) { t.state = "error"; t.msg = L.s("Install failed: ", "安装失败：") + out; staged.delete(); }
+                    else if (installedNow(ctx, want)) { t.state = "done"; t.msg = L.s("Installed", "已安装"); staged.delete(); }
+                    else { t.state = "error"; t.msg = L.s("No result after " + (INSTALL_WAIT_MS / 60000) + " min of installing (is the system frozen? Check the app list later to see whether it got installed)",
+                        "安装 " + (INSTALL_WAIT_MS / 60000) + " 分钟还没有结果（系统是不是被冻结了？稍后可以在应用列表里看是否已装上）"); }
                 }
             }
         });
@@ -728,8 +736,8 @@ final class Transfer {
     private File targetDir(String name, String to) {
         if (isApk(name)) return tmpDir();
         if (isFont(name)) {
-            // 字体先收到应用私有目录，传完由宿主（root）移进 /data/media/0/Fonts 并设属主：
-            // 那个目录/旧文件可能是 root 所有，应用直接写会 Permission denied。
+            // Fonts are received into our private folder first; afterwards the host (root) moves them into /data/media/0/Fonts
+            // and sets the owner: that folder / old files may belong to root, and writing directly gives Permission denied.
             return tmpDir();
         }
         return dirFor(to);
@@ -745,7 +753,7 @@ final class Transfer {
 
     private void upload(Req r, InputStream in, OutputStream out) throws Exception {
         String ct = r.h.get("content-type");
-        if (ct == null || !ct.toLowerCase(Locale.US).startsWith("multipart/form-data") || ct.indexOf("boundary=") < 0) { json(out, 200, obj("ok", false, "msg", "需要 multipart 上传")); return; }
+        if (ct == null || !ct.toLowerCase(Locale.US).startsWith("multipart/form-data") || ct.indexOf("boundary=") < 0) { json(out, 200, obj("ok", false, "msg", L.s("A multipart upload is required", "需要 multipart 上传"))); return; }
         String boundary = ct.substring(ct.indexOf("boundary=") + 9).trim();
         int semi = boundary.indexOf(';');
         if (semi >= 0) boundary = boundary.substring(0, semi).trim();
@@ -753,22 +761,22 @@ final class Transfer {
             boundary = boundary.substring(1, boundary.indexOf('"', 1));
         }
         String to = r.q.containsKey("to") ? r.q.get("to") : "books";
-        // 文件管理里的“上传到当前文件夹”：原样放进那个文件夹（APK 也只是保存，不安装）
+        // "Upload to this folder" in the file manager: stored as is in that folder (APKs too are only saved, not installed)
         File folder = null;
         if ("dir".equals(to)) {
             String[] why = new String[1];
             folder = WebAdmin.uploadDir(r.q.get("root"), r.q.get("path"), why);
             if (folder == null) { drain(in, r.length); json(out, 200, obj("ok", false, "msg", why[0])); return; }
         } else if ("gallery".equals(to)) {
-            // 桌面的壁纸图库（/sdcard/VeraDroid/wallpaper，Theme.USER_WALL）：只收图片
+            // The launcher's wallpaper gallery (/sdcard/VeraDroid/wallpaper, Theme.USER_WALL): images only
             folder = new File(Theme.USER_WALL);
             folder.mkdirs();
             folder.setReadable(true, false); folder.setWritable(true, false); folder.setExecutable(true, false);
         }
-        // 先看空间：不能把 Kobo 写满（Android 和 Kobo 共用这块存储，写满了两边都会出问题）
-        if (r.length < 0) { json(out, 411, obj("ok", false, "msg", "需要 Content-Length")); return; }
+        // Check the space first: never fill up the Kobo (Android and Kobo share this storage; when it is full both sides break)
+        if (r.length < 0) { json(out, 411, obj("ok", false, "msg", L.s("Content-Length is required", "需要 Content-Length"))); return; }
         File space = folder != null ? folder : "kindle".equals(to) ? new File(KINDLE) : new File("/data");
-        if (r.length > space.getUsableSpace() - 64L * 1024 * 1024) { json(out, 413, obj("ok", false, "msg", "空间不够：剩余 " + (space.getUsableSpace() >> 20) + " MB（至少要留 64 MB）")); return; }
+        if (r.length > space.getUsableSpace() - 64L * 1024 * 1024) { json(out, 413, obj("ok", false, "msg", L.s("Not enough space: " + (space.getUsableSpace() >> 20) + " MB left (64 MB must stay free)", "空间不够：剩余 " + (space.getUsableSpace() >> 20) + " MB（至少要留 64 MB）"))); return; }
         JSONArray results = new JSONArray();
         Multipart mp = new Multipart(in, boundary, r.length);
         Multipart.Part part;
@@ -776,27 +784,27 @@ final class Transfer {
             if (part.filename == null || part.filename.length() == 0) { mp.skip(); continue; }
             if (isScript(cleanName(part.filename))) {
                 mp.skip();
-                results.put(obj("ok", false, "name", part.filename, "msg", "不支持上传脚本文件"));
+                results.put(obj("ok", false, "name", part.filename, "msg", L.s("Script files cannot be uploaded", "不支持上传脚本文件")));
                 continue;
             }
             if ("gallery".equals(to) && !cleanName(part.filename).toLowerCase(Locale.US).matches(".*\\.(jpe?g|png|webp)")) {
                 mp.skip();
-                results.put(obj("ok", false, "name", part.filename, "msg", "壁纸图库只收 jpg / png / webp 图片"));
+                results.put(obj("ok", false, "name", part.filename, "msg", L.s("The wallpaper gallery only takes jpg / png / webp images", "壁纸图库只收 jpg / png / webp 图片")));
                 continue;
             }
             Task t = newTask("upload", part.filename);
-            // 主题文件（壁纸 / 图标 / statusbar.json / .zip 主题包）先放到暂存目录，再交给 Theme 导入
+            // Theme files (wallpaper / icon / statusbar.json / .zip theme pack) go to the staging folder first, then Theme imports them
             File dest = uniqueFile(folder != null ? folder : "theme".equals(to) ? tmpDir() : targetDir(part.filename, to), part.filename);
             t.total = -1;
-            // 放进文件夹的先写成隐藏的临时文件、写完再改名：桌面按目录修改时间发现新图片，不能让它读到半个文件
+            // Files for a folder are written as a hidden temp file and renamed when complete: the launcher spots new images by the folder mtime and must never read half a file
             final File part0 = folder != null ? new File(folder, ".vdpart-" + t.id + "-" + System.currentTimeMillis()) : dest;
             FileOutputStream fo;
-            File lib = null;      // 加密的 Kobo 书库：先收进自己的私有目录，再请宿主（root，有密钥）代写（webadmin.sh libput）
+            File lib = null;      // encrypted Kobo library: receive into our private folder first, then have the host (root, has the key) write it (webadmin.sh libput)
             String libId = null;
             try {
                 fo = new FileOutputStream(part0);
             } catch (IOException e) {
-                part0.delete();   // 有的错误（比如加密的书库）是文件已经建出来了才失败
+                part0.delete();   // some errors (e.g. the encrypted library) happen after the file was already created
                 String m = String.valueOf(e.getMessage());
                 if (m.contains("Required key not available") && isKindleRoot(dest.getParentFile())) {
                     byte[] rb = new byte[16]; rnd.nextBytes(rb); libId = HostReq.hex(rb);
@@ -806,9 +814,11 @@ final class Transfer {
                     lib = new File(ld, libId + ".part");
                     fo = new FileOutputStream(lib);
                 } else {
-                // 5.20 的 Scribe 等机型上 Kobo 书库是 fscrypt 加密的，密钥只在 root 的钥匙串里：Android 的应用写不进去
-                t.state = "error"; t.msg = m.contains("Required key not available") ? "这台 Kobo 的书库是加密的，这个文件夹写不进去（书请放到书库最外层，或用数据线拷）" : "不能写入：" + m;
-                // 跳过这一个、接着收后面的：以前直接答复并关连接，请求体剩下的没读，浏览器看到的是连接被重置，前面传好的结果也没了
+                // On the Scribe etc. with 5.20 the Kobo library is fscrypt-encrypted and the key is only in root's keyring: Android apps cannot write there
+                t.state = "error"; t.msg = m.contains("Required key not available")
+                    ? L.s("This Kobo's library is encrypted and this folder cannot be written (put books in the top level of the library, or copy them over USB)", "这台 Kobo 的书库是加密的，这个文件夹写不进去（书请放到书库最外层，或用数据线拷）")
+                    : L.s("Cannot write: ", "不能写入：") + m;
+                // Skip this one and go on with the rest: we used to answer and close at once with the body unread, so the browser saw a connection reset and lost the results of the earlier files too
                 mp.skip();
                 results.put(obj("ok", false, "name", part.filename, "msg", t.msg));
                 continue;
@@ -821,25 +831,25 @@ final class Transfer {
                 try { fo.close(); } catch (Exception ignored) { }
                 part0.delete();
                 if (lib != null) lib.delete();
-                t.state = "error"; t.msg = "上传中断";
-                json(out, 200, obj("ok", false, "msg", "上传中断"));
+                t.state = "error"; t.msg = L.s("Upload interrupted", "上传中断");
+                json(out, 200, obj("ok", false, "msg", L.s("Upload interrupted", "上传中断")));
                 return;
             }
             fo.close();
             if (lib != null) {
                 java.util.Map<String, String> kv = HostReq.kv(HostReq.run(ctx, "libput", libId, dest.getName(), 600000));
                 lib.delete();
-                if ("1".equals(kv.get("ok"))) { received++; t.state = "done"; t.msg = "已由宿主写进加密的 Kobo 书库：" + kv.get("name"); }
-                else { t.state = "error"; t.msg = "写进加密的 Kobo 书库失败（" + (kv.isEmpty() ? "宿主没有回应" : kv.get("error")) + "）"; }
+                if ("1".equals(kv.get("ok"))) { received++; t.state = "done"; t.msg = L.s("Written to the encrypted Kobo library by the host: ", "已由宿主写进加密的 Kobo 书库：") + kv.get("name"); }
+                else { t.state = "error"; t.msg = L.s("Writing to the encrypted Kobo library failed (", "写进加密的 Kobo 书库失败（") + (kv.isEmpty() ? L.s("the host is not responding", "宿主没有回应") : kv.get("error")) + L.s(")", "）"); }
                 results.put(obj("ok", "done".equals(t.state), "name", kv.containsKey("name") ? kv.get("name") : dest.getName(), "task", t.id, "state", t.state, "msg", t.msg));
                 continue;
             }
-            if (part0 != dest && !part0.renameTo(dest)) { part0.delete(); t.state = "error"; t.msg = "保存失败"; results.put(obj("ok", false, "name", dest.getName(), "msg", t.msg)); continue; }
+            if (part0 != dest && !part0.renameTo(dest)) { part0.delete(); t.state = "error"; t.msg = L.s("Save failed", "保存失败"); results.put(obj("ok", false, "name", dest.getName(), "msg", t.msg)); continue; }
             if ("theme".equals(to)) {
                 received++;
                 t.msg = Theme.importFile(dest);
-                t.state = t.msg.startsWith("导入失败") || t.msg.startsWith("不认识") || t.msg.contains("没有可用") ? "error" : "done";
-            } else if (folder != null) { received++; dest.setReadable(true, false); t.state = "done"; t.msg = "已保存到 " + dest.getName(); }
+                t.state = Theme.isError(t.msg) ? "error" : "done";
+            } else if (folder != null) { received++; dest.setReadable(true, false); t.state = "done"; t.msg = L.s("Saved as ", "已保存到 ") + dest.getName(); }
             else afterFile(dest, t);
             results.put(obj("name", dest.getName(), "task", t.id, "state", t.state, "msg", t.msg));
         }
@@ -985,7 +995,7 @@ final class Transfer {
             long need = f.length() + 64L * 1024 * 1024;
             if (dir.getUsableSpace() < need) {
                 f.delete();
-                t.state = "error"; t.msg = "空间不够：剩余 " + (dir.getUsableSpace() >> 20) + " MB（至少要留 64 MB）";
+                t.state = "error"; t.msg = L.s("Not enough space: " + (dir.getUsableSpace() >> 20) + " MB left (64 MB must stay free)", "空间不够：剩余 " + (dir.getUsableSpace() >> 20) + " MB（至少要留 64 MB）");
                 return;
             }
             File dest = uniqueFile(dir, f.getName());
@@ -1007,7 +1017,7 @@ final class Transfer {
                     if (i != null) try { i.close(); } catch (Throwable ignored) { }
                     if (o != null) try { o.close(); } catch (Throwable ignored) { }
                     tmp.delete();
-                    t.state = "error"; t.msg = "保存失败"; return;
+                    t.state = "error"; t.msg = L.s("Save failed", "保存失败"); return;
                 }
             }
             f = dest;

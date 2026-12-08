@@ -44,12 +44,12 @@ public class HostService extends Service {
         };
         CtlWatch.add(observer);
         handler.post(new Runnable() { @Override public void run() { handle("app"); } });
-        // 宿主在桌面起来之前就写好的提示（开机时 apps 文件夹里的 APK 装不上）
+        // Notices the host wrote before the launcher came up (APKs in the apps folder that failed to install at boot)
         handler.post(new Runnable() { @Override public void run() {
             String[] l = new File(HostLink.CTL).list();
             if (l != null) for (String n : l) if (n.startsWith("notice.")) handle(n);
         } });
-        // 锁屏密码功能已移除：清掉旧版本设过的 PIN，避免升级后仍被旧密码挡住
+        // Lock-screen PIN feature removed: clear any PIN set by an old version so it can't still block the user after an upgrade
         handler.post(new Runnable() { @Override public void run() {
             try {
                 getSharedPreferences("lock", MODE_PRIVATE).edit().clear().apply();
@@ -67,12 +67,12 @@ public class HostService extends Service {
         } catch (Throwable t) { android.util.Log.w("VeraHome", "panel closer: " + t); }
     }
 
-    // 前台应用的包名写到 /dev/kfb/fg，宿主的 veradroid-input 据此在某些应用里关掉“底边上划返回”（微信读书上划 = 工具栏）。
-    // 用 TaskStackListener（任务栈一变就通知），不轮询。
+    // The foreground app's package name goes to /dev/kfb/fg; the host's veradroid-input uses it to disable "swipe up from bottom edge = Back"
+    // in some apps (in WeRead, swipe up = toolbar). Uses a TaskStackListener (notified whenever the task stack changes), no polling.
     private String lastFg = null, lastFgAct = null;
-    /** 显示设置按哪个应用算（"home" = 桌面 / 我们自己的页面）；桌面刚替哪个应用发过 LAUNCH（任务栈通知到了就不再发一次） */
+    /** Which app display settings apply to ("home" = launcher / our own pages); the app the launcher just sent LAUNCH for (not sent again when the task-stack notification arrives) */
     static volatile String profPkg = null, launchedPkg = null;
-    static volatile String fgAct;   // 现在前台的 activity（不算 PanelActivity），Panel 打开时记下
+    static volatile String fgAct;   // current foreground activity (excluding PanelActivity), recorded when the Panel opens
     private static int lastReaderMode = -1;
 
     static boolean isReaderActivity(String pkg, String cls) {
@@ -92,7 +92,7 @@ public class HostService extends Service {
                 || low.contains("bookview") || low.contains("pdfview") || low.contains("epubview")
                 || low.contains("comicview") || low.contains("viewer");
     }
-    // HOME 键（系统发 CLOSE_SYSTEM_DIALOGS，reason=homekey / recentapps）和屏幕关掉：收起下拉面板
+    // HOME key (system sends CLOSE_SYSTEM_DIALOGS, reason=homekey / recentapps) and screen off: close the pull-down panel
     private final android.content.BroadcastReceiver panelCloser = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             if (Panel.isOpen()) { android.util.Log.i("VeraHome", "panel: " + i.getAction() + " " + i.getStringExtra("reason") + " - closing"); Panel.close(); }
@@ -100,18 +100,18 @@ public class HostService extends Service {
     };
     private final Runnable fgCheck = new Runnable() { @Override public void run() { writeForeground(); } };
     private final Runnable fgCheckLate = new Runnable() { @Override public void run() { writeForeground(); } };
-    // 冷启动很慢的应用（模拟器上微信读书 / EinkBro 要 5–15 秒才画出第一屏）：1.5 秒时栈顶还是上一个，之后系统不一定再通知，
-    // 后台保留应用就一直看不到它到了前台（0.91 门禁：连开三个应用，一次清理都没触发）。再在 5 秒、15 秒各看一次。
+    // Apps with very slow cold start (WeRead / EinkBro take 5–15 s to draw the first screen on the emulator): at 1.5 s the top of the stack is still
+    // the previous app and the system may not notify again, so background app limiting never saw it come to the foreground (0.91 gate: opened three apps, no cleanup triggered). Check again at 5 s and 15 s.
     private final Runnable fgCheck5 = new Runnable() { @Override public void run() { writeForeground(); } };
     private final Runnable fgCheck15 = new Runnable() { @Override public void run() { writeForeground(); } };
-    // 兜底：TaskStackListener 已经按事件驱动，仅每 120 秒看一眼栈顶防止后台每 10 秒跨进程 Binder 唤醒和周期 GC。
+    // Fallback: TaskStackListener is already event-driven; only check the top of the stack every 120 s, to avoid a cross-process Binder wakeup and periodic GC every 10 s.
     private final Runnable fgPoll = new Runnable() { @Override public void run() { writeForeground(); handler.postDelayed(this, 120000); } };
     private void watchForeground() {
         try {
             ActivityManagerNative.getDefault().registerTaskStackListener(new ITaskStackListener.Stub() {
                 @Override public void onTaskStackChanged() {
                     handler.removeCallbacks(fgCheck); handler.postDelayed(fgCheck, 30);
-                    // 启动慢的应用：30 ms 时栈顶有时还是上一个，之后不一定再有变化通知——1.5 秒后再看一次（只在栈变过以后，不是轮询）
+                    // Slow-starting apps: at 30 ms the top of the stack is sometimes still the previous app, and no further change may be notified — check again after 1.5 s (only after the stack changed, not polling)
                     handler.removeCallbacks(fgCheckLate); handler.postDelayed(fgCheckLate, 1500);
                     handler.removeCallbacks(fgCheck5); handler.postDelayed(fgCheck5, 5000);
                     handler.removeCallbacks(fgCheck15); handler.postDelayed(fgCheck15, 15000);
@@ -126,7 +126,7 @@ public class HostService extends Service {
         handler.post(fgCheck);
         handler.postDelayed(fgPoll, 120000);
     }
-    /** 现在真正在前台的 activity（包名/类名）；拿不到就是 null。fgAct 要等下一次前台检查才更新，可能还是上一个页面。 */
+    /** The activity really in the foreground now (package/class), or null. fgAct only updates at the next foreground check and may still be the previous page. */
     static String topActivity(Context c) {
         try {
             List<ActivityManager.RunningTaskInfo> l = ((ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getRunningTasks(1);
@@ -137,7 +137,7 @@ public class HostService extends Service {
     }
     private static volatile Context appCtx;
 
-    /** 桌面（HomeActivity）到了前台：和任务栈通知看到桌面时一样发 "fg home"，只是不用等通知（见 HomeActivity.onResume）。 */
+    /** The launcher (HomeActivity) came to the foreground: send "fg home" just like when the task-stack notification sees the launcher, without waiting for it (see HomeActivity.onResume). */
     static void foregroundHome() {
         if (lastReaderMode != 0) {
             lastReaderMode = 0;
@@ -160,7 +160,7 @@ public class HostService extends Service {
                 cls = l.get(0).topActivity.getClassName();
             }
         } catch (Throwable ignored) { }
-        // 每个应用单独的字号：前台应用（或我们自己的哪个页面）变了才看一次；AppFont 只在值真的变了时才写设置
+        // Per-app font size: only checked when the foreground app (or which of our own pages) changes; AppFont only writes the setting when the value really changes
         if (!(pkg + "/" + cls).equals(lastFgAct)) {
             lastFgAct = pkg + "/" + cls; AppFont.forForeground(this, pkg, cls);
             if (!cls.equals("com.veradroid.home.PanelActivity")) fgAct = lastFgAct;
@@ -169,10 +169,10 @@ public class HostService extends Service {
                 lastReaderMode = rm;
                 HostLink.epd("READER " + rm);
             }
-            Panel.onForeground(lastFgAct);   // 下拉面板：前台换了 activity 就收起
+            Panel.onForeground(lastFgAct);   // pull-down panel: close it when the foreground activity changes
         }
-        // 每个应用的显示设置（宿主 appprof.sh）：前台应用变了告诉宿主。我们自己盖在应用上面的页面（面板、设置、显示设置……）
-        // 不算换应用：底下那个应用的设置照旧。换到别的应用（不是桌面）时，显示桥替它挡住纯色的启动窗口（冷启动的白屏 / 黑屏）。
+        // Per-app display settings (host appprof.sh): tell the host when the foreground app changes. Our own pages shown over an app (panel, settings, display settings…)
+        // don't count as switching apps: the app underneath keeps its settings. When switching to another app (not the launcher), the display bridge hides its solid-colour starting window (the white / black cold-start screen).
         String prof = pkg.length() == 0 ? null : !pkg.equals(getPackageName()) ? pkg : AppFont.overlay(cls) ? null : "home";
         if (prof != null && !prof.equals(profPkg)) {
             Stats.trackForeground(this, prof);
@@ -184,13 +184,13 @@ public class HostService extends Service {
             profPkg = prof;
         }
         if (pkg.equals(lastFg)) return;
-        // 微信读书自带完整时间/电量顶栏：自动隐藏 VeraHome 悬浮顶栏，避免双顶栏重叠并消除每分钟重绘唤醒
+        // WeRead has its own full time/battery top bar: auto-hide the VeraHome floating status bar to avoid two overlapping bars and the once-a-minute redraw wakeups
         if (pkg.length() > 0 && !pkg.equals(getPackageName())) {
             StatusBarService.setAppSuppressed(this, "com.tencent.weread.eink".equals(pkg));
         }
-        // 后台保留应用：用户应用到了前台，3 秒后按设置清掉多出来的。
-        // 但我们自己盖在应用上面的页面（应用优化 / 设置 / 面板 / 切换应用）不算“回到桌面”：
-        // 否则“后台保留应用=0”时，打开应用优化页会把底下正在看的应用当成后台进程杀掉，关掉页面就重新加载。
+        // Background app limit: when a user app comes to the foreground, trim the extras per the setting after 3 s.
+        // But our own pages shown over an app (app optimisation / settings / panel / app switcher) don't count as "back to the launcher":
+        // otherwise with "Background apps = 0", opening the app optimisation page would kill the app being read underneath as a background process, and it would reload when the page is closed.
         if (!(pkg.equals(getPackageName()) && AppFont.overlay(cls))) {
             Cleaner.onForeground(this, pkg);
         }
@@ -204,8 +204,8 @@ public class HostService extends Service {
     }
 
     /**
-     * 窗口 / 转场 / 动画时长缩放一直保持 0（墨水屏上每一帧动画都是一次刷新）。开机时 init.kindle.rc 的 vd_setup 设成 0，
-     * 但有的应用（和“开发者选项”一类的工具）会改回 1：盯着这三个设置，一变就改回 0。ContentObserver，不轮询。
+     * Window / transition / animator duration scales always stay at 0 (on e-ink every animation frame is a refresh). vd_setup in init.kindle.rc sets them to 0 at boot,
+     * but some apps (and "Developer options"-style tools) set them back to 1: watch these three settings and set them back to 0 when they change. ContentObserver, no polling.
      */
     private static final String[] ANIM_KEYS = { android.provider.Settings.Global.WINDOW_ANIMATION_SCALE,
         android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE };
@@ -251,12 +251,12 @@ public class HostService extends Service {
             if (want.length() == 0) return;
             if (want.equals("home")) { goHome(false); return; }
             if (AppProf.host()) { launchedPkg = want; AppProf.launching(want); } else applyAppDisplay(want);
-            AppFont.forForeground(this, want, null);   // 启动前就换好字号，免得应用画完一遍再重排一遍
+            AppFont.forForeground(this, want, null);   // switch the font size before launch, so the app doesn't draw once and then re-layout
             HostLink.cmd("appdirs " + want);
             Intent i = getPackageManager().getLaunchIntentForPackage(want);
             if (i != null) startActivity(i);
         } else if (name.equals("storage.notice")) {
-            // 宿主调整了存储空间（自动扩容、离线调整的结果、断电后的收尾）：告诉用户一声（boot/lib/storage.sh 的 st_notify）
+            // The host resized storage (auto-grow, result of an offline resize, cleanup after power loss): tell the user (st_notify in boot/lib/storage.sh)
             String l = null;
             try { BufferedReader r = new BufferedReader(new FileReader(f)); l = r.readLine(); r.close(); } catch (Exception ignored) { }
             f.delete();
@@ -276,8 +276,8 @@ public class HostService extends Service {
             if (title == null || title.trim().length() == 0) return;
             notice(title.trim(), body.toString().trim());
         } else if (name.equals("saver.once")) {
-            // 锁屏前宿主请求：按当前方向把即将显示的那张图转好（Android 还没冻结）。
-            // 目录里的图在 /dev/kfb/saver.once.in，转好写 /dev/kfb/ctl/saver.once.png，最后写 .done。
+            // Host request before locking: rotate the image about to be shown to the current orientation (while Android is not frozen yet).
+            // The image from the folder is at /dev/kfb/saver.once.in; write the result to /dev/kfb/ctl/saver.once.png, then write .done.
             String rs = null;
             try { BufferedReader r = new BufferedReader(new FileReader(f)); rs = r.readLine(); r.close(); } catch (Exception ignored) { }
             f.delete();
@@ -304,16 +304,16 @@ public class HostService extends Service {
                 }
             }}, "saver-once").start();
         } else if (name.equals("usb.ask")) {
-            // 插上了 USB 线（宿主 boot/lib/usb.sh 的 usb_ask）：问要不要切到 USB 传输
+            // USB cable plugged in (usb_ask in host boot/lib/usb.sh): ask whether to switch to USB transfer
             f.delete();
             usbAsk();
         } else if (name.equals("usb.gone")) {
-            // 线拔了：还开着的插线提示收起来
+            // Cable unplugged: dismiss the plug-in prompt if it's still open
             f.delete();
             if (usbDialog != null) { try { usbDialog.dismiss(); } catch (Throwable ignored) { } usbDialog = null; }
         } else if (name.startsWith("act.")) {
             f.delete();
-            Perf.begin();   // 宿主手势到达：从这里算面板 / 切换器打开用了多久
+            Perf.begin();   // host gesture arrived: time how long the panel / switcher takes to open from here
             String act = name.substring(4);
             if (act.equals("panel")) { if (Panel.isOpen()) Panel.close(); else Panel.open(this); }
             else if (Panel.isOpen() && act.equals("back")) Panel.close();
@@ -328,31 +328,31 @@ public class HostService extends Service {
         if (l == null) return null;
         String[] a = l.trim().split(" ");
         try {
-            if (a[0].equals("grown") && a.length >= 3) return "存储空间快满了，已自动扩大到 " + StorageActivity.size(Integer.parseInt(a[2]));
-            if (a[0].equals("pending") && a.length >= 2) return "存储空间快满了，下次启动 VeraDroid 时会扩大到 " + StorageActivity.size(Integer.parseInt(a[1]));
-            if (a[0].equals("full")) return "存储空间快满了，已经不能再扩大（" + (a.length > 1 && a[1].equals("fat") ? "FAT 格式单个文件最大 4 GB" : "Kobo 没有剩余空间了") + "）。请删掉不用的应用或书。";
+            if (a[0].equals("grown") && a.length >= 3) return L.s("Storage nearly full, automatically grown to ", "存储空间快满了，已自动扩大到 ") + StorageActivity.size(Integer.parseInt(a[2]));
+            if (a[0].equals("pending") && a.length >= 2) return L.s("Storage nearly full, will grow next time VeraDroid starts, to ", "存储空间快满了，下次启动 VeraDroid 时会扩大到 ") + StorageActivity.size(Integer.parseInt(a[1]));
+            if (a[0].equals("full")) return L.s("Storage nearly full and can't grow any more (", "存储空间快满了，已经不能再扩大（") + (a.length > 1 && a[1].equals("fat") ? L.s("FAT allows at most 4 GB per file", "FAT 格式单个文件最大 4 GB") : L.s("no free space left on Kobo", "Kobo 没有剩余空间了")) + L.s("). Please delete apps or books you don't use.", "）。请删掉不用的应用或书。");
             if (a[0].equals("result") && a.length >= 5) {
-                String op = a[2].equals("grow") ? "扩大" : a[2].equals("shrink") ? "缩小" : "调整";
-                if (a[1].equals("ok")) return "存储空间已" + op + "到 " + StorageActivity.size(Integer.parseInt(a[4]));
-                if (a[1].equals("rolledback")) return "存储空间" + op + "被中断，已恢复原样，数据没有变化";
-                return "存储空间没有" + op + "，数据没有变化（设置 → 网络与传书存储 → 存储空间 里有原因）";
+                String op = a[2].equals("grow") ? L.s("grown", "扩大") : a[2].equals("shrink") ? L.s("shrunk", "缩小") : L.s("resized", "调整");
+                if (a[1].equals("ok")) return L.s("Storage ", "存储空间已") + op + L.s(" to ", "到 ") + StorageActivity.size(Integer.parseInt(a[4]));
+                if (a[1].equals("rolledback")) return L.s("Storage resize was interrupted and rolled back; data unchanged", "存储空间" + op + "被中断，已恢复原样，数据没有变化");
+                return L.s("Storage was not ", "存储空间没有") + op + L.s("; data unchanged (see Settings → Network & transfer storage → Storage for the reason)", "，数据没有变化（设置 → 网络与传书存储 → 存储空间 里有原因）");
             }
         } catch (Exception ignored) { }
         return null;
     }
 
     /**
-     * 宿主的提示（ctl/notice.*：第一行标题，其余正文）：通知栏里留一条（下拉面板的“通知”能再看到），
-     * 屏幕上再弹一个框，用户点“知道了”才消失。现在只有一种：apps 文件夹里的 APK 装不上（afterboot.sh 的 apk_failed）。
+     * Host notice (ctl/notice.*: first line title, rest body): leave an entry in the notification shade (visible again under "Notifications" in the pull-down panel)
+     * and pop up a dialog that stays until the user taps "OK". Currently only one kind: an APK in the apps folder failed to install (apk_failed in afterboot.sh).
      */
     private int noticeId = 7100;
     private android.app.Dialog noticeDialog;
     private android.widget.TextView noticeText;
     private android.app.Dialog usbDialog;
     /**
-     * Android 在前台时插上 USB 线：Kobo 的 USB（MTP / 大容量存储）这时停着，电脑上什么都不出现（不能让 Android 和电脑同时写
-     * 用户存储）。问一句要不要切到 USB 传输：切换 = 回到 Kobo（宿主 usbswitch，和“返回 Kobo”同一套），Kobo 接着进 USB 传输；
-     * 拔线后在书库点“VeraDroid 启动”回来。充电器也会触发（分不出来），所以有“不用”和“不再询问”。锁屏时不问。
+     * USB cable plugged in while Android is in the foreground: Kobo's USB (MTP / mass storage) is stopped then, so nothing shows up on the computer (Android and the computer
+     * must not write user storage at the same time). Ask whether to switch to USB transfer: switching = back to Kobo (host usbswitch, same as "Back to Kobo"), then Kobo enters USB transfer;
+     * after unplugging, launch VeraDroid from the library to come back. Chargers trigger it too (can't tell them apart), hence "No" and "Don't ask again". Not asked while locked.
      */
     private void usbAsk() {
         if (usbDialog != null && usbDialog.isShowing()) return;
@@ -365,11 +365,13 @@ public class HostService extends Service {
             int p = Ui.dp(c, 20);
             box.setPadding(p, p, p, p);
             box.setBackground(Ui.frame(c, false));
-            android.widget.TextView t = Ui.text(c, "已连接电脑：要切换到 USB 传输吗？", 18, true);
+            android.widget.TextView t = Ui.text(c, L.s("Connected to a computer: switch to USB transfer?", "已连接电脑：要切换到 USB 传输吗？"), 18, true);
             t.setPadding(0, 0, 0, Ui.dp(c, 10));
             box.addView(t);
-            android.widget.TextView m = Ui.text(c, "会退回 Kobo，电脑上就能看到 Kobo 盘；拔线后在书库点“VeraDroid 启动”，一键回到安卓。"
-                + "\n\n不想离开安卓：用“传书”（设置 → 传书，电脑浏览器打开网页传文件）或 adb。只是在充电就点“不用”。", 16, false);
+            android.widget.TextView m = Ui.text(c, L.s("Returns to Kobo so the computer can see the Kobo drive; after unplugging, launch VeraDroid from the library to come back to Android in one tap."
+                + "\n\nTo stay in Android: use Transfer (Settings → Transfer, open the web page in a computer browser) or adb. Just charging? Tap \"No\".",
+                "会退回 Kobo，电脑上就能看到 Kobo 盘；拔线后在书库点“VeraDroid 启动”，一键回到安卓。"
+                + "\n\n不想离开安卓：用“传书”（设置 → 传书，电脑浏览器打开网页传文件）或 adb。只是在充电就点“不用”。"), 16, false);
             m.setPadding(0, 0, 0, Ui.dp(c, 16));
             box.addView(m);
             android.widget.LinearLayout row = new android.widget.LinearLayout(c);
@@ -378,14 +380,14 @@ public class HostService extends Service {
             android.widget.LinearLayout.LayoutParams w2 = new android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             android.widget.LinearLayout.LayoutParams w3 = new android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             w2.leftMargin = Ui.dp(c, 8); w3.leftMargin = Ui.dp(c, 8);
-            row.addView(Ui.button(c, "不再询问", 15, false, new android.view.View.OnClickListener() {
+            row.addView(Ui.button(c, L.s("Don't ask again", "不再询问"), 15, false, new android.view.View.OnClickListener() {
                 @Override public void onClick(android.view.View v) { try { d.dismiss(); } catch (Throwable ignored) { } HostLink.cmd("usbnoask");
-                    VeraToast.show(HostService.this, "以后插线不再询问（设置 → 设备 里可以改回来）"); }
+                    VeraToast.show(HostService.this, L.s("Won't ask again when plugged in (can be changed in Settings → Device)", "以后插线不再询问（设置 → 设备 里可以改回来）")); }
             }), w1);
-            row.addView(Ui.button(c, "不用", 15, false, new android.view.View.OnClickListener() {
+            row.addView(Ui.button(c, L.s("No", "不用"), 15, false, new android.view.View.OnClickListener() {
                 @Override public void onClick(android.view.View v) { try { d.dismiss(); } catch (Throwable ignored) { } }
             }), w2);
-            row.addView(Ui.button(c, "切换", 15, true, new android.view.View.OnClickListener() {
+            row.addView(Ui.button(c, L.s("Switch", "切换"), 15, true, new android.view.View.OnClickListener() {
                 @Override public void onClick(android.view.View v) { try { d.dismiss(); } catch (Throwable ignored) { } HostLink.cmd("usbswitch"); }
             }), w3);
             box.addView(row);
@@ -414,7 +416,7 @@ public class HostService extends Service {
                 .build();
             ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(noticeId++, n);
         } catch (Throwable t) { android.util.Log.w("VeraHome", "notice: " + t); }
-        // 已经有一个提示框开着（开机时几个 APK 一起失败）：接在同一个框里，不叠好几层
+        // A notice dialog is already open (several APKs failed together at boot): append to the same dialog instead of stacking several
         String item = title + "\n" + text;
         if (noticeDialog != null && noticeDialog.isShowing() && noticeText != null) {
             noticeText.setText(noticeText.getText() + "\n\n" + item);
@@ -432,7 +434,7 @@ public class HostService extends Service {
             android.widget.TextView m = Ui.text(c, item, 16, false);
             m.setPadding(0, 0, 0, Ui.dp(c, 14));
             box.addView(m);
-            box.addView(Ui.button(c, "知道了", 16, true, new android.view.View.OnClickListener() {
+            box.addView(Ui.button(c, L.s("OK", "知道了"), 16, true, new android.view.View.OnClickListener() {
                 @Override public void onClick(android.view.View v) { try { d.dismiss(); } catch (Throwable ignored) { } }
             }));
             d.setContentView(box);
@@ -450,15 +452,15 @@ public class HostService extends Service {
     }
 
     /**
-     * 底边左段上划（宿主 action.sh 的 appopt）：前台应用的“应用优化”页
-     * （刷新方式、全刷、对比度、字号……只对它生效）。前台是桌面或我们自己的页面时没有“当前应用”，打开下拉面板（全局的显示设置）。
-     * 我们盖在应用上面的页面（面板、切换器、设置）不算：按底下那个应用算（profPkg）。
+     * Swipe up on the left part of the bottom edge (appopt in host action.sh): the foreground app's "App optimisation" page
+     * (refresh mode, full refresh, contrast, font size… applies to that app only). When the launcher or our own page is in front there's no "current app", so open the pull-down panel (global display settings).
+     * Our pages shown over an app (panel, switcher, settings) don't count: use the app underneath (profPkg).
      */
     private void appOpt() {
         String top = topActivity(this), pkg = null;
         if (top != null) {
             String tp = top.substring(0, top.indexOf('/')), tc = top.substring(top.indexOf('/') + 1);
-            if (tc.endsWith(".AppDisplayActivity")) return;          // 已经开着
+            if (tc.endsWith(".AppDisplayActivity")) return;          // already open
             if (!tp.equals(getPackageName())) pkg = tp;
             else if (AppFont.overlay(tc) && profPkg != null && !profPkg.equals("home")) pkg = profPkg;
         }
@@ -486,13 +488,13 @@ public class HostService extends Service {
     }
 
     private void goHome(boolean settings) {
-        if (settings) { SettingsActivity.open(this); return; }   // 设置盖在当前应用上面，返回回到它（不切到桌面）
+        if (settings) { SettingsActivity.open(this); return; }   // Settings opens over the current app; Back returns to it (doesn't switch to the launcher)
         HostLink.cmd("appdisp home");
-        // 取消可能还在等待的“新应用首帧”挂起；否则回桌面时这一帧会被按住，屏幕停在上一个应用
+        // Cancel a possibly pending "new app first frame" hold; otherwise that frame is held when going home and the screen stays on the previous app
         HostLink.epd("LAUNCH 0");
         Intent i = HomeActivity.homeIntent(this);
         startActivity(i);
-        // 桌面画出来要一点时间：分几次兜底刷新，避免“已经回桌面但屏幕还停在原应用”
+        // The launcher takes a moment to draw: a few fallback refreshes, to avoid "already home but the screen still shows the old app"
         handler.postDelayed(new Runnable() { @Override public void run() { HostLink.epd("REDRAW"); } }, 350);
         handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("clear"); } }, 900);
         handler.postDelayed(new Runnable() { @Override public void run() { HostLink.epd("REDRAW"); } }, 1800);

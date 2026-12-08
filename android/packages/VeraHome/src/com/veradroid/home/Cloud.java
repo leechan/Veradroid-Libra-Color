@@ -59,7 +59,7 @@ final class Cloud {
             String name = nameFrom(h.getHeaderField("Content-Disposition"), nameHint, cur);
             if (type.startsWith("text/html") && !name.toLowerCase().endsWith(".html")) {
                 h.disconnect();
-                throw new Exception("对方返回的是网页，不是文件（链接可能没有公开，或需要登录）");
+                throw new Exception(L.s("The server returned a web page, not a file (the link may not be public, or may need a login)", "对方返回的是网页，不是文件（链接可能没有公开，或需要登录）"));
             }
             long total = h.getContentLength();
             File out = Transfer.uniqueFile(dir, name);
@@ -72,12 +72,12 @@ final class Cloud {
                 while ((n = in.read(buf)) > 0) { fo.write(buf, 0, n); done += n; if (p != null) p.update(done, total); }
             } catch (Exception e) {
                 try { fo.close(); } catch (Exception ignored) { }
-                out.delete();   // 下载中断：不留半个文件
+                out.delete();   // download interrupted: leave no half file
                 throw e;
             } finally { fo.close(); in.close(); h.disconnect(); }
             return out;
         }
-        throw new Exception("重定向太多次");
+        throw new Exception(L.s("Too many redirects", "重定向太多次"));
     }
 
     private static String nameFrom(String disposition, String hint, String url) {

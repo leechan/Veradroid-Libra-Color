@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# 电量统计：
-#  - 容器启动时记下电量和时间（$W/bat.start），状态里给出“自 Android 启动以来每小时掉多少电”（batdrain，%/h）；
-#    充电或电量回升时重新起算。少于 10 分钟或掉电不到 1 % 时不给（数字没意义）。
-#  - $SYS/battery.log：最多每 10 分钟一行“时间 电量 是否充电 状态(run/frozen/saver)”，看门狗顺手写；
-#    以后桌面可以据此画按天的耗电、分 Android 前台 / 冻结 / 屏保统计。超过 64 KB 截掉前一半。
+# Battery accounting:
+#  - When the container starts, record battery level and time ($W/bat.start); status reports "battery drop per hour since Android started" (batdrain, %/h);
+#    restart the baseline when charging or when the level goes up. Not reported under 10 minutes or under 1 % drop (the number is meaningless).
+#  - $SYS/battery.log: at most one line every 10 minutes, "time level charging state(run/frozen/saver)", written by the watchdog in passing;
+#    later the launcher can chart daily drain from it, split by Android foreground / frozen / screensaver. Over 64 KB, the first half is cut.
 bat_level() {
     b=$(kobo_battery 2>/dev/null)
     case "$b" in ''|*[!0-9]*) b=$(cat /sys/class/power_supply/*/capacity 2>/dev/null | head -n 1) ;; esac
     echo "$b"
 }
 bat_charging() { kobo_is_charging; }
-bat_baseline() { # 起算点：uptime 秒 电量
+bat_baseline() { # Baseline: uptime seconds, battery level
     b=$(bat_level); case "$b" in ''|*[!0-9]*) return 0 ;; esac
     echo "$(cut -d. -f1 /proc/uptime) $b" > $W/bat.start
 }
@@ -24,11 +24,11 @@ bat_log() {
     f=$SYS/battery.log
     [ "$( { wc -c < $f; } 2>/dev/null || echo 0)" -gt 65536 ] && { tail -c 32768 $f > $f.tmp 2>/dev/null && mv -f $f.tmp $f; }
     echo "$(date +%s) $b $c $(bat_state)" >> $f
-    # 充电或者电量回升：起算点重设
+    # Charging or level went up: reset the baseline
     set -- $(cat $W/bat.start 2>/dev/null)
     if [ $c = 1 ] || [ -z "$2" ] || [ "$b" -gt "$2" ]; then bat_baseline; fi
 }
-bat_status_lines() { # status_write 调用
+bat_status_lines() { # called by status_write
     b=$(bat_level); set -- $(cat $W/bat.start 2>/dev/null)
     [ -n "$2" ] || return 0
     now=$(cut -d. -f1 /proc/uptime); el=$((now - $1))

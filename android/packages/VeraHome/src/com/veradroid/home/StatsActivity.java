@@ -25,11 +25,11 @@ public class StatsActivity extends Activity {
         page.setPadding(dp(16), dp(8), dp(16), dp(8));
         setContentView(page);
 
-        TextView title = Ui.text(this, "使用统计", 30, true);
+        TextView title = Ui.text(this, L.s("Usage stats", "使用统计"), 30, true);
         title.setPadding(0, dp(8), 0, dp(4));
         page.addView(title);
 
-        TextView sub = Ui.text(this, "只在本机统计，不上传。", 14, false);
+        TextView sub = Ui.text(this, L.s("Counted on this device only, never uploaded.", "只在本机统计，不上传。"), 14, false);
         sub.setTextColor(Color.DKGRAY);
         sub.setPadding(0, 0, 0, dp(8));
         page.addView(sub);
@@ -42,22 +42,22 @@ public class StatsActivity extends Activity {
 
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.addView(Ui.button(this, "返回", 16, false, new View.OnClickListener() {
+        actions.addView(Ui.button(this, L.s("Back", "返回"), 16, false, new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        actions.addView(Ui.button(this, "重置阅读", 16, false, new View.OnClickListener() {
+        actions.addView(Ui.button(this, L.s("Reset reading", "重置阅读"), 16, false, new View.OnClickListener() {
             @Override public void onClick(View v) {
-                new VeraDialog.Builder(StatsActivity.this).title("重置阅读统计")
-                    .message("清空本机已记录的阅读时长与页数？（不影响书籍阅读进度）")
-                    .negative("取消", null)
-                    .positive("重置", new Runnable() { @Override public void run() {
+                new VeraDialog.Builder(StatsActivity.this).title(L.s("Reset reading stats", "重置阅读统计"))
+                    .message(L.s("Clear the reading time and pages recorded on this device? (Reading progress in books is not affected)", "清空本机已记录的阅读时长与页数？（不影响书籍阅读进度）"))
+                    .negative(L.s("Cancel", "取消"), null)
+                    .positive(L.s("Reset", "重置"), new Runnable() { @Override public void run() {
                         Stats.resetReading(StatsActivity.this);
                         render();
-                        VeraToast.show(StatsActivity.this, "已重置阅读统计");
+                        VeraToast.show(StatsActivity.this, L.s("Reading stats reset", "已重置阅读统计"));
                     } }).show();
             }
         }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        actions.addView(Ui.button(this, "刷新", 16, true, new View.OnClickListener() {
+        actions.addView(Ui.button(this, L.s("Refresh", "刷新"), 16, true, new View.OnClickListener() {
             @Override public void onClick(View v) { render(); }
         }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         page.addView(actions);
@@ -67,10 +67,10 @@ public class StatsActivity extends Activity {
 
     private void render() {
         list.removeAllViews();
-        section("电量", Stats.batteryLines(this));
-        section("阅读", Stats.readingLines(this));
+        section(L.s("Battery", "电量"), Stats.batteryLines(this));
+        section(L.s("Reading", "阅读"), Stats.readingLines(this));
         String[] apps = Stats.appReadingLines(this);
-        if (apps.length > 0) section("按应用分布", apps);
+        if (apps.length > 0) section(L.s("By app", "按应用分布"), apps);
     }
 
     private void section(String title, String[] lines) {

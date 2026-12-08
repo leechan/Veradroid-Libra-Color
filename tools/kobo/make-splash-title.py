@@ -11,7 +11,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 TEXT = "LibraColor(Android)"
-# 品牌五色（与桌面配色一致：墨绿 / 琥珀 / 珊瑚 / 藕紫 / 天蓝）
+# Five brand colours (same as the launcher palette: teal / amber / coral / mauve / sky blue)
 COLORS = ["#007568", "#B57400", "#D8341F", "#A32E6B", "#1A6DB5"]
 
 
@@ -23,7 +23,7 @@ def main():
     font_path, out = args[0], args[1]
     px = int(opts.get("--px", 95))
     width = int(opts.get("--width", 1264))
-    # 墨水屏上图片比文字渲染略淡：描 1px 边当“假粗”，和 fbink 的文字笔锋观感接近
+    # On e-ink, images look slightly lighter than rendered text: a 1px stroke acts as "faux bold" to match fbink's text weight
     stroke = int(opts.get("--stroke", 1))
 
     font = ImageFont.truetype(font_path, px)

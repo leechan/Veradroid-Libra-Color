@@ -1,12 +1,12 @@
-# 后台应用降优先级（BG_NICE，docs/legacy-perf.md）。
-# Android 平时把后台应用放进 cpu cgroup 的 bg_non_interactive（cpu.shares 52，前台 1024：后台最多分到约 5 %），
-# 文石的老固件（i.MX6 + 512 MB）也是这么配的。老机型的 3.0 / 4.1 内核没有 CONFIG_CGROUP_SCHED（模拟器 /proc/cgroups：
-# PW3 一个子系统都没有，PW4 只有 memory），Android 的 set_sched_policy 退回 SCHED_BATCH，后台进程和前台在单核上平分 CPU：
-# 后台同步、下载、刚切走的应用还在收尾，前台的滑动和翻页就跟着慢。
-# 这里在宿主上补一个近似：zygote 生出来的应用进程里，oom_score_adj >= BG_NICE_ADJ（500 = 服务及以下：后台服务、
-# 上一个应用、桌面不在前台时、缓存进程）的，所有线程 nice 设成 BG_NICE（10：CFS 权重 110 对 1024，约 1/10）；
-# 回到前台 / 可见（adj 变小）时每个线程放回原来的 nice（记在 $W/bgnice/<pid>）。看门狗每 20 秒一次、前台一换就一次。
-# 前台（0）、可见（100）、可感知（200，输入法）、备份（300）、重量级（400）不动。BG_NICE=0 关掉（并全部放回）。
+# Lower background app priority (BG_NICE, docs/legacy-perf.md).
+# Android normally puts background apps in the cpu cgroup bg_non_interactive (cpu.shares 52 vs 1024 foreground: background gets at most ~5 %);
+# Boox's old firmware (i.MX6 + 512 MB) is configured the same way. The 3.0 / 4.1 kernels of older models lack CONFIG_CGROUP_SCHED (emulator /proc/cgroups:
+# PW3 has no subsystems at all, PW4 only memory), so Android's set_sched_policy falls back to SCHED_BATCH and background processes split a single core evenly with the foreground:
+# background sync, downloads, an app just switched away from still finishing up -- foreground scrolling and page turns slow down with them.
+# This adds an approximation on the host: for app processes spawned by zygote with oom_score_adj >= BG_NICE_ADJ (500 = service and below: background services,
+# previous app, launcher when not in front, cached processes), set every thread to nice BG_NICE (10: CFS weight 110 vs 1024, about 1/10);
+# when it returns to foreground / visible (adj drops), each thread gets its original nice back (stored in $W/bgnice/<pid>). The watchdog runs this every 20 s and on each foreground change.
+# Foreground (0), visible (100), perceptible (200, IME), backup (300) and heavy-weight (400) are left alone. BG_NICE=0 disables it (and restores everything).
 bgnice_tick() {
     bn=${BG_NICE:-10}; ba=${BG_NICE_ADJ:-500}
     case "$bn" in ''|*[!0-9]*) bn=0 ;; esac
@@ -14,19 +14,19 @@ bgnice_tick() {
     [ "$bn" -gt 19 ] && bn=19
     [ "$bn" -gt 0 ] && BG_NICE_SET=$bn
     fg_now=$(cat "$X/fg" 2>/dev/null)
-    # 前台应用自己的全部进程（主进程 + :seg 之类的辅助进程）都不降优先级：辅助进程被误判成后台后
-    # 降到 nice 10，前台等它干活就会超时 ANR（微信读书的 :seg 就是这么被判 ANR 的）。
-    # 这里按 uid 判断，对任何应用都成立，不是微信读书特例。
+    # None of the foreground app's own processes (main process + helpers such as :seg) are deprioritized: when a helper process was mistaken for background
+    # and dropped to nice 10, the foreground timed out waiting on it and hit ANR (that's how WeRead's :seg got ANR'd).
+    # Matched by uid, so this holds for any app, not a WeRead special case.
     fg_uid=
     [ -n "$fg_now" ] && fg_uid=$(awk -v p="$fg_now" '$1 == p { print $2; exit }' "$SYS/data/system/packages.list" 2>/dev/null)
     mkdir -p $W/bgnice 2>/dev/null || return 0
     zy=; for zp in $(pidof zygote 2>/dev/null) $(pidof zygote64 2>/dev/null); do zy="$zy $zp"; done
-    # 记过的进程：没了就删记录；adj 变小了（或关掉了）就放回
+    # Tracked processes: drop the record if gone; restore if adj dropped (or the feature was turned off)
     for f in $W/bgnice/*; do
         [ -f "$f" ] || continue
         bp=${f##*/}
         [ -d /proc/$bp ] || { rm -f "$f"; continue; }
-        # 这个进程属于当前前台应用（下面被降过级，比如刚从辅助进程升上来）：恢复原优先级
+        # This process belongs to the current foreground app (deprioritized below earlier, e.g. a helper that just moved up): restore its original priority
         if [ -n "$fg_uid" ]; then
             _bcu=$(awk '/^Uid:/{print $2}' /proc/$bp/status 2>/dev/null)
             if [ "$_bcu" = "$fg_uid" ]; then
@@ -37,7 +37,7 @@ bgnice_tick() {
         badj=$(cat /proc/$bp/oom_score_adj 2>/dev/null)
         if [ "$bn" = 0 ] || [ -z "$badj" ] || [ "$badj" -lt "$ba" ] 2>/dev/null; then
             while read -r bt bo; do [ -d /proc/$bp/task/$bt ] && renice "$bo" -p "$bt" >/dev/null 2>&1; done < "$f"
-            # 降着的时候新开的线程继承了 BG_NICE，没有记录：放回 0
+            # Threads started while deprioritized inherited BG_NICE and have no record: set them back to 0
             for tt in /proc/$bp/task/[0-9]*; do
                 bt=${tt##*/}; grep -q "^$bt " "$f" && continue
                 { read -r ts < $tt/stat; } 2>/dev/null || continue
@@ -52,12 +52,12 @@ bgnice_tick() {
         bp=${d#/proc/}
         [ -f $W/bgnice/$bp ] && continue
         { read -r bs < $d/stat; } 2>/dev/null || continue
-        bpp=${bs##*) }; bpp=${bpp#* }; bpp=${bpp%% *}     # 第 4 个字段 ppid（命令名里可能有空格，从 ") " 后面数）
+        bpp=${bs##*) }; bpp=${bpp#* }; bpp=${bpp%% *}     # 4th field ppid (the command name may contain spaces, so count from after ") ")
         case " $zy " in *" $bpp "*) ;; *) continue ;; esac
         badj=$(cat $d/oom_score_adj 2>/dev/null)
         [ -n "$badj" ] && [ "$badj" -ge "$ba" ] 2>/dev/null || continue
-        # 前台应用的任何进程（主进程 + :seg 之类的辅助进程）都不降优先级；对任何应用都成立。
-        # 放在 adj 判断之后：只对“本来要降级”的极少数进程查 uid，避免每次 tick 为上百个进程 fork awk。
+        # No process of the foreground app (main process + helpers such as :seg) is deprioritized; holds for any app.
+        # Done after the adj check: only the few processes that would be deprioritized get a uid lookup, avoiding an awk fork per process for hundreds of processes every tick.
         if [ -n "$fg_uid" ]; then
             _cu=$(awk '/^Uid:/{print $2}' $d/status 2>/dev/null)
             [ "$_cu" = "$fg_uid" ] && continue
@@ -66,16 +66,16 @@ bgnice_tick() {
         for tt in $d/task/[0-9]*; do
             bt=${tt##*/}
             { read -r ts < $tt/stat; } 2>/dev/null || continue
-            bo=$(echo "${ts##*) }" | awk '{print $17}')    # nice（stat 的第 19 个字段）
+            bo=$(echo "${ts##*) }" | awk '{print $17}')    # nice (field 19 of stat)
             case "$bo" in ''|*[!0-9-]*) continue ;; esac
-            [ "$bo" -ge "$bn" ] 2>/dev/null && continue     # 本来就更低（后台线程 THREAD_PRIORITY_BACKGROUND = 10）
+            [ "$bo" -ge "$bn" ] 2>/dev/null && continue     # already lower (background threads THREAD_PRIORITY_BACKGROUND = 10)
             renice "$bn" -p "$bt" >/dev/null 2>&1 && echo "$bt $bo" >> $W/bgnice/$bp.tmp
         done
         mv -f $W/bgnice/$bp.tmp $W/bgnice/$bp
     done
     # Reclaim idle IME caches & cached helper processes while reading in WeRead.
-    # 这一块以前每 20 秒对每个 /proc/<pid>/cmdline 起一次 tr + awk（~150 个进程 = 300 次 fork），
-    # 正好在看书时跑，是阅读中偶发卡顿的一个来源。改成 shell 内建 read（不再 fork），并且 60 秒最多做一次。
+    # This block used to spawn tr + awk for every /proc/<pid>/cmdline every 20 s (~150 processes = 300 forks),
+    # right while reading -- one source of occasional stutter while reading. Now it uses the shell builtin read (no fork) and runs at most once per 60 s.
     if [ "$(cat "$X/fg" 2>/dev/null)" = "com.tencent.weread.eink" ]; then
         _bw_now=$(date +%s 2>/dev/null || echo 0)
         _bw_last=$(cat "$W/bgnice.weread.ts" 2>/dev/null || echo 0)
@@ -106,5 +106,5 @@ bgnice_tick() {
     fi
     return 0
 }
-# 停止 / 冻结前：全部放回（BG_NICE=0 的那一次 tick）
+# Before stop / freeze: restore everything (a tick with BG_NICE=0)
 bgnice_restore() { BG_NICE=0 bgnice_tick; rm -rf $W/bgnice; }

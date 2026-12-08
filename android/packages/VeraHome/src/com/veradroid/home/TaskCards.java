@@ -19,12 +19,12 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 宿主写的进度状态文件（/dev/kfb/ctl/*.status，KEY=value，宿主 host/pw6/boot/lib/progress.sh 和 cmd.sh 写）做成的“方块”进度卡片：
- *   update.status   系统更新（安装器 bootstrap.sh、离线更新 localupdate.sh、桌面“检查并更新”）
- *   apkinst.status  安装 APK（传书网页 / 商店 / OTA 走宿主 install 命令，veradroid/apps 文件夹走 after_boot）
- *   compile.status  后台优化应用（compile.sh）
- * 只靠 {@link CtlWatch}（ctl 目录唯一的 FileObserver）知道文件变了，不另开监听。墨水屏：一张卡片最多 2 秒重画一次，
- * 只给内容变了的字 setText；进行中的卡片每 5 秒走一次“已用时间”（只改那一行字）。
+ * "Blocks" progress cards built from the host's progress status files (/dev/kfb/ctl/*.status, KEY=value, written by host/pw6/boot/lib/progress.sh and cmd.sh):
+ *   update.status   system update (installer bootstrap.sh, offline update localupdate.sh, launcher "Check and update")
+ *   apkinst.status  APK install (Transfer page / store / OTA via the host install command; the veradroid/apps folder via after_boot)
+ *   compile.status  background app optimisation (compile.sh)
+ * Learns about file changes only through {@link CtlWatch} (the single FileObserver on the ctl directory), no extra watchers. E-ink: a card redraws at most once
+ * every 2 s and only setText()s text that changed; a running card advances its "elapsed" time every 5 s (only that line changes).
  */
 final class TaskCards {
     static final String UPDATE = "update.status", APK = "apkinst.status", COMPILE = "compile.status";
@@ -55,15 +55,15 @@ final class TaskCards {
     }
 
     static String stepShort(String id) {
-        if ("net".equals(id)) return "网络";
-        if ("dl".equals(id)) return "下载";
-        if ("copy".equals(id)) return "读取";
-        if ("verify".equals(id)) return "校验";
-        if ("unpack".equals(id)) return "解压";
-        if ("backup".equals(id)) return "备份";
-        if ("disk".equals(id)) return "建盘";
-        if ("install".equals(id)) return "安装";
-        if ("boot".equals(id)) return "开机";
+        if ("net".equals(id)) return L.s("Network", "网络");
+        if ("dl".equals(id)) return L.s("Download", "下载");
+        if ("copy".equals(id)) return L.s("Read", "读取");
+        if ("verify".equals(id)) return L.s("Verify", "校验");
+        if ("unpack".equals(id)) return L.s("Unpack", "解压");
+        if ("backup".equals(id)) return L.s("Backup", "备份");
+        if ("disk".equals(id)) return L.s("Disk", "建盘");
+        if ("install".equals(id)) return L.s("Install", "安装");
+        if ("boot".equals(id)) return L.s("Boot", "开机");
         return id;
     }
 
@@ -80,7 +80,7 @@ final class TaskCards {
         return "System update";
     }
 
-    /** 步骤列表一行：完成的“■ 下载”，当前的黑底白字，没到的“□ 校验”，中间“→”。 */
+    /** One line of the step list: finished ones as "■ Download", the current one white on black, pending ones as "□ Verify", separated by "→". */
     static CharSequence stepLine(String steps, String cur, boolean finished) {
         SpannableStringBuilder b = new SpannableStringBuilder();
         if (steps == null || steps.length() == 0) return b;
@@ -111,13 +111,13 @@ final class TaskCards {
         if (t.getVisibility() != v) t.setVisibility(v);
     }
 
-    /** 英文小字：用户关了“英文小字”就一直不显示。 */
+    /** Small English caption: never shown if the user turned off "English captions". */
     static void setCaps(TextView t, String en) {
         if (!Blocks.caps(t.getContext())) { if (t.getVisibility() != View.GONE) t.setVisibility(View.GONE); return; }
         set(t, en == null ? "" : en.toUpperCase(java.util.Locale.US));
     }
 
-    /** 共同的骨架：带投影的框、黑底标题条、英文小字 + 已用时间、粗体标题 + 百分比、方块条、两行说明、步骤行。 */
+    /** Common skeleton: shadowed frame, black title bar, English caption + elapsed time, bold title + percentage, block bar, two description lines, step line. */
     abstract static class Base extends LinearLayout implements CtlWatch.Listener {
         final String file;
         final Handler h = new Handler(Looper.getMainLooper());
@@ -198,7 +198,7 @@ final class TaskCards {
         private final Runnable redraw = new Runnable() { @Override public void run() { pending = false; refresh(); } };
         private final Runnable tick = new Runnable() { @Override public void run() { if (attached) { tickElapsed(); h.postDelayed(this, 5000); } } };
 
-        /** 最多 2 秒画一次：文件一秒写一次（下载时），墨水屏不跟着每秒刷。 */
+        /** Draw at most every 2 s: the file is written once a second (while downloading); the e-ink screen doesn't refresh every second with it. */
         void schedule() {
             if (pending) return;
             long wait = 2000 - (System.currentTimeMillis() - lastDraw);
@@ -214,7 +214,7 @@ final class TaskCards {
             if (attached && getVisibility() == VISIBLE && active(m.get("state"))) h.postDelayed(tick, 5000);
         }
 
-        /** 已用时间：宿主上次写的 elapsed（或 start）加上写完到现在的秒数。 */
+        /** Elapsed time: the elapsed (or start) the host last wrote, plus the seconds since it was written. */
         long elapsedNow(Map<String, String> m) {
             long t = num(m, "time", 0), st = num(m, "start", 0), e = num(m, "elapsed", -1);
             if (e >= 0 && t > 0) return e + Math.max(0, now() - t);
@@ -224,13 +224,13 @@ final class TaskCards {
 
         void tickElapsed() {
             long e = elapsedNow(m);
-            set(elapsed, e >= 0 ? "已用 " + mmss(e) : "");
+            set(elapsed, e >= 0 ? L.s("Elapsed ", "已用 ") + mmss(e) : "");
             long age = now() - num(m, "time", now());
             if (age > 90 && active(m.get("state"))) set(l2, staleText(age));
         }
 
         String staleText(long age) {
-            return "已经 " + (age / 60) + " 分钟没有新的进度：可能已经中断。可以过一会儿再试一次，日志在 Kobo 的 veradroid/logs/install.log（老版本在根目录的 veradroid-install.log）。"; // root-legacy
+            return L.s("No new progress for ", "已经 ") + (age / 60) + L.s(" min: it may have been interrupted. You can try again in a while; the log is in veradroid/logs/install.log on the Kobo (older versions: veradroid-install.log in the root folder).", " 分钟没有新的进度：可能已经中断。可以过一会儿再试一次，日志在 Kobo 的 veradroid/logs/install.log（老版本在根目录的 veradroid-install.log）。"); // root-legacy
         }
 
         void showIf(boolean v) { int x = v ? VISIBLE : GONE; if (getVisibility() != x) setVisibility(x); }
@@ -238,7 +238,7 @@ final class TaskCards {
         abstract void bind(Map<String, String> m);
     }
 
-    /** 系统更新（关于页的整张卡片；compact = 我的 页里的小卡片）。 */
+    /** System update (full card on the About page; compact = small card on the Me page). */
     static final class Update extends Base {
         final boolean compact;
         Update(Context c, boolean compact) { super(c, UPDATE, 20, compact); this.compact = compact; setVisibility(GONE); }
@@ -251,16 +251,16 @@ final class TaskCards {
             showIf(act || recent);
             if (!(act || recent)) return;
             String mode = m.get("mode");
-            String who = "auto".equals(mode) ? "后台自动更新" : "local".equals(mode) ? "离线更新" : "系统更新";
+            String who = "auto".equals(mode) ? L.s("Background auto-update", "后台自动更新") : "local".equals(mode) ? L.s("Offline update", "离线更新") : L.s("System update", "系统更新");
             String stepsCsv = m.get("steps");
             String step = m.get("step");
             int idx = (int) num(m, "index", 0), n = stepsCsv == null ? 0 : stepsCsv.split(",").length;
-            if ("error".equals(state)) set(head, who + "没有完成 · 代码 " + (m.get("code") == null ? "?" : m.get("code")));
-            else if ("done".equals(state)) set(head, "latest".equals(m.get("result")) ? who + " · 已是最新" : who + " · 完成");
-            else set(head, who + (idx > 0 && n > 0 ? " · 第 " + idx + " 步 / 共 " + n + " 步" : ""));
+            if ("error".equals(state)) set(head, who + L.s(" didn't finish · code ", "没有完成 · 代码 ") + (m.get("code") == null ? "?" : m.get("code")));
+            else if ("done".equals(state)) set(head, "latest".equals(m.get("result")) ? who + L.s(" · Up to date", " · 已是最新") : who + L.s(" · Done", " · 完成"));
+            else set(head, who + (idx > 0 && n > 0 ? L.s(" · Step ", " · 第 ") + idx + L.s(" of ", " 步 / 共 ") + n + L.s("", " 步") : ""));
             setCaps(caps, stepCaps(step));
             String label = m.get("label");
-            set(title, label == null ? "正在准备" : label);
+            set(title, label == null ? L.s("Preparing", "正在准备") : label);
             long p = num(m, "pct", -1);
             set(pct, act && p >= 0 ? p + "%" : "");
             bar.setValue(p >= 0 ? (int) p : "done".equals(state) ? 100 : 0);
@@ -272,11 +272,11 @@ final class TaskCards {
             set(l2, two);
             set(steps, compact ? "" : stepLine(stepsCsv, step, "done".equals(state)));
             long e = elapsedNow(m);
-            set(elapsed, act && e >= 0 ? "已用 " + mmss(e) : "");
+            set(elapsed, act && e >= 0 ? L.s("Elapsed ", "已用 ") + mmss(e) : "");
         }
     }
 
-    /** 安装 APK：正在装哪个、已用多久；装完 / 失败留 10 分钟。 */
+    /** APK install: which one is being installed and for how long; done / failed stays for 10 minutes. */
     static final class Apk extends Base {
         Apk(Context c) { super(c, APK, 12, true); setVisibility(GONE); bar.setVisibility(GONE); }
         @Override void bind(Map<String, String> m) {
@@ -287,13 +287,13 @@ final class TaskCards {
             showIf(act || recent);
             if (!(act || recent)) return;
             String name = m.get("name") == null ? "" : m.get("name");
-            set(head, act ? "正在安装应用" : "done".equals(state) ? "应用已装好" : "应用没有装上");
+            set(head, act ? L.s("Installing app", "正在安装应用") : "done".equals(state) ? L.s("App installed", "应用已装好") : L.s("App not installed", "应用没有装上"));
             setCaps(caps, "Install app");
             set(title, name);
             set(pct, "");
             long e = elapsedNow(m);
-            set(elapsed, act && e >= 0 ? "已用 " + mmss(e) : "");
-            set(l1, act ? "大的应用要装几分钟（系统在优化它），装好会自动出现在应用页" : "");
+            set(elapsed, act && e >= 0 ? L.s("Elapsed ", "已用 ") + mmss(e) : "");
+            set(l1, act ? L.s("Large apps take a few minutes (the system is optimising them); it appears on the Apps page when done", "大的应用要装几分钟（系统在优化它），装好会自动出现在应用页") : "");
             String r = m.get("result");
             set(l2, "error".equals(state) ? r : "");
             set(steps, "");
@@ -301,36 +301,36 @@ final class TaskCards {
         @Override String staleText(long age) { return ""; }
     }
 
-    /** 后台优化应用（compile.sh）：第几个 / 一共几个、应用名。 */
+    /** Background app optimisation (compile.sh): number done / total, app name. */
     static final class Compile extends Base {
         Compile(Context c) { super(c, COMPILE, 12, true); setVisibility(GONE); }
         @Override void bind(Map<String, String> m) {
             String state = m.get("state");
             long age = now() - num(m, "time", now());
             boolean run = "running".equals(state);
-            // 用户点了“立即优化”（宿主写 manual=1）还在等：也显示出来，写明在等什么，不让人以为没反应
+            // The user tapped "Optimise now" (host writes manual=1) and it's still waiting: show it too, with what it's waiting for, so it doesn't look unresponsive
             boolean wait = !run && "1".equals(m.get("manual")) && ("waiting".equals(state) || "paused".equals(state));
             showIf(run || wait);
             if (!run && !wait) return;
             long i = num(m, "index", 0), n = num(m, "total", 0);
             if (wait) {
                 String msg = m.get("msg");
-                set(head, "等待优化应用" + (n > 0 ? " · 还有 " + Math.max(1, n - i) : ""));
+                set(head, L.s("Waiting to optimise apps", "等待优化应用") + (n > 0 ? L.s(" · ", " · 还有 ") + Math.max(1, n - i) + L.s(" left", "") : ""));
                 setCaps(caps, "Optimizing apps · waiting");
                 String code = m.get("code");
                 set(title, ("foreground".equals(code) || "running".equals(code)) ? label(getContext(), m.get("pkg")) : "");
                 set(pct, "");
                 bar.setValue(n > 0 ? (int) (i * 100 / n) : 0);
-                set(l1, msg != null && msg.length() > 0 ? msg : "条件满足后马上开始");
+                set(l1, msg != null && msg.length() > 0 ? msg : L.s("Starts as soon as conditions are met", "条件满足后马上开始"));
                 set(l2, ""); set(steps, ""); set(elapsed, "");
                 return;
             }
-            set(head, "正在优化应用" + (n > 0 ? " " + i + " / " + n : ""));
+            set(head, L.s("Optimising apps", "正在优化应用") + (n > 0 ? " " + i + " / " + n : ""));
             setCaps(caps, "Optimizing apps");
             set(title, label(getContext(), m.get("pkg")));
             set(pct, n > 0 ? (i * 100 / n) + "%" : "");
             bar.setValue(n > 0 ? (int) (i * 100 / n) : 0);
-            set(l1, "优化好的应用打开更快；在后台慢慢做，不影响使用");
+            set(l1, L.s("Optimised apps open faster; done slowly in the background without getting in your way", "优化好的应用打开更快；在后台慢慢做，不影响使用"));
             set(l2, "");
             set(steps, "");
             set(elapsed, "");
@@ -345,7 +345,7 @@ final class TaskCards {
         }
     }
 
-    /** 我的 页：后台在做的事（更新 / 装应用 / 优化应用），每样一张小卡片，没有就整块不显示。 */
+    /** Me page: what's running in the background (update / app install / app optimisation), one small card each; the whole strip is hidden when there's nothing. */
     static LinearLayout strip(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);

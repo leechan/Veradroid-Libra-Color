@@ -9,6 +9,8 @@ cd /
 . "$VD/boot/lib/storage.sh"
 [ -f "$VD/boot/lib/splash.sh" ] && . "$VD/boot/lib/splash.sh"
 mkdir -p "$VD/logs" "$VD/state" 2>/dev/null || true
+# settings.sh is not loaded here: read the UI language for on-screen messages directly (English if unknown)
+UI_LANG=$(sed -n 's/^UI_LANG=//p' "$SYS/settings.conf" 2>/dev/null | tail -n 1)
 exec >> "$ST_LOG" 2>&1 </dev/null
 
 TO=$1
@@ -55,7 +57,7 @@ if [ -n "$WAS" ]; then
       st_unlock
       restart_after ) </dev/null >/dev/null 2>&1 &
     [ -f "$W/frozen" ] || touch "$X/ctl/sleep" 2>/dev/null
-    splash "正在调整存储空间（1/4）：关闭 Android…" 36
+    splash "$(L "Resizing storage (1/4): stopping Android…" "正在调整存储空间（1/4）：关闭 Android…")" 36
     touch "$W/restarting"
     sh "$VD/boot/stop.sh" >/dev/null 2>&1
 else
@@ -78,18 +80,18 @@ finish() {
     st_unlock; trap - EXIT; unset ST_OWNER
     touch "$RDONE"
     if [ -n "$WAS" ]; then
-        case "$1" in ok) splash "存储空间已调整为 $(st_img_mb) MB，正在启动…" 36 ;; *) splash "存储空间未变更，正在启动…" 36 ;; esac
+        case "$1" in ok) splash "$(L "Storage resized to $(st_img_mb) MB, starting…" "存储空间已调整为 $(st_img_mb) MB，正在启动…")" 36 ;; *) splash "$(L "Storage not changed, starting…" "存储空间未变更，正在启动…")" 36 ;; esac
         restart_after
     fi
     exit 0
 }
 
 if st_mounted || [ -n "$(img_loops)" ]; then st_log "image still busy"; finish failed busy; fi
-show "正在调整存储空间（2/4）：检查文件系统… 请勿关机"
+show "$(L "Resizing storage (2/4): checking file system… Do not power off" "正在调整存储空间（2/4）：检查文件系统… 请勿关机")"
 st_fsck || finish failed fsck
 if [ $OP = grow ]; then
     st_state grow "$FROM" "$TO" extend
-    show "正在调整存储空间（3/4）：扩大到 $TO MB… 请勿关机"
+    show "$(L "Resizing storage (3/4): growing to $TO MB… Do not power off" "正在调整存储空间（3/4）：扩大到 $TO MB… 请勿关机")"
     if ! st_extend "$TO"; then st_cut "$FROM"; finish failed extend; fi
     sync
     st_state grow "$FROM" "$TO" resize
@@ -103,14 +105,14 @@ else
         [ $((pmb + 64)) -le "$TO" ] || finish refused small
     fi
     st_state shrink "$FROM" "$TO" resize
-    show "正在调整存储空间（3/4）：缩小到 $TO MB… 请勿关机"
+    show "$(L "Resizing storage (3/4): shrinking to $TO MB… Do not power off" "正在调整存储空间（3/4）：缩小到 $TO MB… 请勿关机")"
     if ! "$RES" "$SYSTEM_IMG" "${TO}M"; then st_fsck; finish failed resize2fs; fi
     sync
     st_state shrink "$FROM" "$TO" truncate
     st_cut "$TO" || finish failed truncate
 fi
 sync
-show "正在调整存储空间（4/4）：再次检查… 请勿关机"
+show "$(L "Resizing storage (4/4): checking again… Do not power off" "正在调整存储空间（4/4）：再次检查… 请勿关机")"
 st_fsck || finish failed fsck-after
 sync
 finish ok offline

@@ -25,11 +25,13 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 方块风格的下拉面板，照 Kobo 自己的快捷设置：一排最多 5 个方块开关、亮度（有暖光的机型再加暖光）、回到 Kobo，
- * 有通知时下面列出通知。其余的（刷新方式、对比度、全刷周期、字号、自动休眠、手势、切换应用、关机……）都在 我的 → 各设置页里。
+ * Blocks-style pull-down panel, modelled on Kobo's own quick settings: a row of up to 5 block toggles, brightness (plus
+ * warmth on models with warm light), back to Kobo, and notifications below when there are any. Everything else (refresh
+ * mode, contrast, full-refresh period, font size, auto sleep, gestures, app switcher, power off…) is in Me → settings pages.
  *
- * 和经典面板一样是常驻的悬浮窗口：打开只是设成可见、按状态文件核对一遍（变了的控件才改），所以只刷一次；
- * 点面板外面、往上划、按返回都收起。经典风格仍用 {@link Panel}。
+ * Like the classic panel it is a persistent overlay window: opening just makes it visible and checks the status file
+ * (only changed views are updated), so it refreshes once. Tapping outside, swiping up or pressing Back closes it. The
+ * classic style still uses {@link Panel}.
  */
 final class BlocksPanel {
     private static BlocksPanel instance;
@@ -45,7 +47,7 @@ final class BlocksPanel {
     static void close() { if (instance != null) instance.finish(); }
     static boolean isOpen() { return instance != null && instance.showing; }
 
-    /** 影响面板搭法的设置：快捷开关、面板名称、英文小字。变了就丢掉常驻的那份重搭。 */
+    /** Settings that affect how the panel is built: quick toggles, panel name, English captions. If they change, the persistent panel is discarded and rebuilt. */
     private static String conf(Context app) {
         try {
             android.content.SharedPreferences sp = Store.prefs(app, "home");
@@ -53,7 +55,7 @@ final class BlocksPanel {
         } catch (Throwable t) { return ""; }
     }
 
-    /** 方块面板一排最多 5 个（Kobo 的快捷设置也是 5 个）。 */
+    /** At most 5 toggles in a row (Kobo's quick settings also has 5). */
     static final int MAX_TILES = 5;
 
     private final Context ctx;
@@ -75,7 +77,7 @@ final class BlocksPanel {
     private String seen;
     private long seenStamp = -1;
 
-    /** 最外层：返回键收起；点到面板以外、或者往上划，收起。 */
+    /** Outermost view: Back closes; tapping outside the panel or swiping up closes. */
     private final class Root extends LinearLayout {
         private float dx, dy;
         Root() { super(ctx); }
@@ -102,7 +104,7 @@ final class BlocksPanel {
         }
     }
 
-    /** 方块开关：带投影的方框，图标 + 一行字；开 = 黑底白图标白字。 */
+    /** Block toggle: shadowed frame, icon + one line of text; on = white icon and text on black. */
     private final class Tile extends LinearLayout {
         private final Icons.IconView icon;
         private final TextView name;
@@ -128,7 +130,7 @@ final class BlocksPanel {
         }
         private void paint() {
             setBackground(new Blocks.Frame(ctx, true, false, on));
-            // 明确指定图标颜色，不只看 inverted：状态切换后偶发和底色同色，看起来像“图标不见了”
+            // set the icon colour explicitly, not just inverted: after a toggle it occasionally matched the background and the icon seemed to vanish
             icon.setInverted(on);
             icon.setColor(on ? Color.WHITE : Color.BLACK);
             icon.invalidate();
@@ -144,8 +146,8 @@ final class BlocksPanel {
         try { panelName = Store.prefs(c, "home").getString("panelname", ""); } catch (Throwable ignored) { }
         root = new Root();
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(Palette.scrim(ctx));   // 面板后面：细斜线遮罩
-        // 内容在 body 里（左右留边），最底下一条贯通全宽的粗黑边（框线 + 投影的厚度），和下面的应用分开
+        root.setBackground(Palette.scrim(ctx));   // behind the panel: thin diagonal-line scrim
+        // content lives in body (side margins); a full-width thick black edge at the bottom (frame + shadow thickness) separates it from the app below
         final LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(16), dp(8), dp(16), dp(14));
@@ -159,19 +161,19 @@ final class BlocksPanel {
         sv.setVerticalScrollBarEnabled(false);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.addView(body, new android.widget.ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        // 面板本体一层不透明白底，遮罩只留在它下面
+        // the panel itself has an opaque white background; the scrim is only below it
         LinearLayout myPanel = new LinearLayout(ctx);
         myPanel.setOrientation(LinearLayout.VERTICAL);
         myPanel.setBackgroundColor(Color.WHITE);
         myPanel.addView(sv, Blocks.match());
         myPanel.addView(Ui.rule(ctx, Blocks.stroke(ctx) + Blocks.shade(ctx), Color.BLACK));
         root.addView(myPanel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        // 剩下的整屏都是遮罩：点一下收起
+        // the rest of the screen is scrim: tap to close
         View scrim = new View(ctx);
         scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { finish(); } });
         root.addView(scrim, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        // 顶上：大字时间，右边日期 / 电量，再右边一个收起的方块
+        // top: large time, date / battery to its right, then a close block
         LinearLayout top = new LinearLayout(ctx);
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout tl = new LinearLayout(ctx);
@@ -186,7 +188,7 @@ final class BlocksPanel {
         info.setGravity(Gravity.END);
         info.setPadding(dp(12), 0, dp(12), 0);
         top.addView(info, Blocks.weight(1));
-        // 右上角：和首页状态栏一样，只在 Wi-Fi 已连接时显示一个图标（不显示文字/颜色状态）
+        // top right: like the home status bar, show an icon only when Wi-Fi is connected (no text / colour state)
         wifiMarkIcon = new Icons.IconView(ctx, Icons.Kind.WIFI);
         LinearLayout.LayoutParams wlp = Blocks.lp(dp(15), dp(15));
         wlp.rightMargin = dp(8);
@@ -196,7 +198,7 @@ final class BlocksPanel {
         top.addView(up);
         body.addView(top, Blocks.match());
 
-        // 一排方块开关
+        // the row of block toggles
         LinearLayout row = new LinearLayout(ctx);
         String q = Panel.QUICK_DEFAULT;
         try { q = Store.prefs(ctx, "home").getString("quick", Panel.QUICK_DEFAULT); } catch (Throwable ignored) { }
@@ -208,7 +210,7 @@ final class BlocksPanel {
             for (int i = 0; i < Panel.QUICK_ID.length; i++) if (Panel.QUICK_ID[i].equals(id)) k = i;
             if (k < 0 || tiles.containsKey(id) || tiles.size() >= MAX_TILES) continue;
             if ("bt".equals(id) && !bt) continue;
-            Tile t = new Tile(icon(id), "settings".equals(id) ? "设置" : "invert".equals(id) ? "夜间" : Panel.QUICK_NAME[k], new View.OnClickListener() {
+            Tile t = new Tile(icon(id), "settings".equals(id) ? L.s("Settings", "设置") : "invert".equals(id) ? L.s("Night", "夜间") : Panel.QUICK_NAME[k], new View.OnClickListener() {
                 @Override public void onClick(View v) { action(id); }
             });
             if ("wifi".equals(id)) t.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { finish(); WifiActivity.open(ctx); return true; } });
@@ -219,8 +221,8 @@ final class BlocksPanel {
         }
         if (tiles.size() > 0) body.addView(row, Blocks.gap(ctx, 10));
 
-        // 屏幕光：一个分组，亮度一行（− 方块条 +），有暖光再一行，有光线传感器再加“自动”
-        LinearLayout g = group("屏幕光");
+        // front light: one group, a brightness row (− block bar +), a warmth row if available, and "Auto" if there is a light sensor
+        LinearLayout g = group(L.s("Front light", "屏幕光"));
         light = new Blocks.BlockBar(ctx, 24);
         light.setListener(new Blocks.BlockBar.Listener() { @Override public void onCommit(int v) { commitLevel("light", v); } });
         g.addView(levelRow(Icons.Kind.SUN_S, Icons.Kind.SUN_L, light, "light"), Blocks.match());
@@ -232,7 +234,7 @@ final class BlocksPanel {
         g.addView(warmRow, Blocks.match());
         warmRow.setTag(h1);
         autoSwitch = new Blocks.Switch(ctx, false, new Icons.Toggle.Listener() { @Override public void onToggle(boolean on) { HostLink.cmd("lightauto " + (on ? 1 : 0)); } });
-        autoRow = Blocks.row(ctx, "自动亮度", "Auto", autoSwitch);
+        autoRow = Blocks.row(ctx, L.s("Auto brightness", "自动亮度"), "Auto", autoSwitch);
         View h2 = Blocks.hair(ctx);
         g.addView(h2);
         g.addView(autoRow, Blocks.match());
@@ -240,19 +242,19 @@ final class BlocksPanel {
         lightBox = g;
         body.addView(g, Blocks.gap(ctx, 12));
 
-        // 优化机器状态：一条和“回到 Kobo”一样宽的方框，点了按顺序清后台 / 提速 / 省电，下面出一张结果卡片
+        // optimize device: a frame as wide as "Back to Kobo"; tapping it cleans up background apps / speeds up / saves power in turn, then shows a result card below
         optBar = new LinearLayout(ctx);
         optBar.setGravity(Gravity.CENTER_VERTICAL);
         optBar.setBackground(Blocks.plain(ctx));
         optBar.setPadding(dp(14), dp(6), dp(14), dp(6));
         optBar.setMinimumHeight(dp(52));
         optBar.addView(new Icons.IconView(ctx, Icons.Kind.SLIDERS), Blocks.lp(dp(24), dp(24)));
-        LinearLayout ot = Blocks.titled(ctx, "Optimize", "优化机器状态", 16, true);
+        LinearLayout ot = Blocks.titled(ctx, "Optimize", L.s("Optimize device", "优化机器状态"), 16, true);
         optLabel = (TextView) ot.getChildAt(1);
         LinearLayout.LayoutParams otp = Blocks.weight(1);
         otp.leftMargin = dp(12);
         optBar.addView(ot, otp);
-        optHint = Ui.text(ctx, "清后台 · 提速 · 省电", 12, false);
+        optHint = Ui.text(ctx, L.s("Clean up · Speed up · Save power", "清后台 · 提速 · 省电"), 12, false);
         optBar.addView(optHint);
         optBar.setClickable(true);
         optBar.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { optimize(); } });
@@ -265,14 +267,14 @@ final class BlocksPanel {
         optCard.setVisibility(View.GONE);
         body.addView(optCard, Blocks.gap(ctx, 8));
 
-        // 当前应用的显示设置：前台是别的应用时才有（桌面 / 我们自己的页面在前台时收起）
+        // display settings of the current app: only when another app is in front (hidden when the launcher / our own pages are)
         appBar = new LinearLayout(ctx);
         appBar.setGravity(Gravity.CENTER_VERTICAL);
         appBar.setBackground(Blocks.plain(ctx));
         appBar.setPadding(dp(14), dp(6), dp(14), dp(6));
         appBar.setMinimumHeight(dp(52));
         appBar.addView(new Icons.IconView(ctx, Icons.Kind.EYE), Blocks.lp(dp(24), dp(24)));
-        LinearLayout at = Blocks.titled(ctx, "This app", "当前应用的优化", 16, true);
+        LinearLayout at = Blocks.titled(ctx, "This app", L.s("Optimize this app", "当前应用的优化"), 16, true);
         LinearLayout.LayoutParams atp = Blocks.weight(1);
         atp.leftMargin = dp(12);
         appBar.addView(at, atp);
@@ -287,25 +289,25 @@ final class BlocksPanel {
         appBar.setVisibility(View.GONE);
         body.addView(appBar, Blocks.gap(ctx, 12));
 
-        // 回到桌面 | 回到 Kobo：在任何应用里下拉面板都能一下回到 VeraDroid 桌面
+        // Home | Back to Kobo: from any app the pull-down panel gets you straight back to the VeraDroid launcher
         LinearLayout go = new LinearLayout(ctx);
-        // 左：返回 Kobo（浅红字）；右：返回桌面（浅绿字）
-        TextView bk = Blocks.button(ctx, "返回Kobo", false, new View.OnClickListener() {
+        // left: back to Kobo (red text); right: back to the launcher (green text)
+        TextView bk = Blocks.button(ctx, L.s("Back to Kobo", "返回Kobo"), false, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); }
         });
         bk.setTextColor(0xFFB93B27);
         go.addView(bk, Blocks.weight(1));
         LinearLayout.LayoutParams kp = Blocks.weight(1);
         kp.leftMargin = dp(8);
-        TextView bh = Blocks.button(ctx, "返回桌面", false, new View.OnClickListener() {
+        TextView bh = Blocks.button(ctx, L.s("Back to Home", "返回桌面"), false, new View.OnClickListener() {
             @Override public void onClick(View v) { goHome(); }
         });
         bh.setTextColor(0xFF2E7D4F);
         go.addView(bh, kp);
         body.addView(go, Blocks.gap(ctx, 12));
 
-        // 通知：有才显示
-        notesBox = group("通知");
+        // notifications: shown only when there are any
+        notesBox = group(L.s("Notifications", "通知"));
         notesHead = (TextView) notesBox.getChildAt(0);
         notesList = new LinearLayout(ctx);
         notesList.setOrientation(LinearLayout.VERTICAL);
@@ -317,10 +319,10 @@ final class BlocksPanel {
 
     private LinearLayout optBar, optCard, appBar;
     private TextView appHint;
-    private int powerArmed = 0;   // 0 = 未确认，1 = 待确认重启安卓，2 = 待确认重启机器，3 = 待确认关机
+    private int powerArmed = 0;   // 0 = not armed, 1 = confirm Android restart, 2 = confirm device reboot, 3 = confirm power off
     private String appPkg;
 
-    /** 面板底下那个应用（HostService 记的“按哪个应用算显示设置”）；桌面在前台 = null */
+    /** The app under the panel (HostService's "app whose display settings apply"); null when the launcher is in front */
     private void syncApp() {
         String p = HostService.profPkg;
         if (p == null || p.equals("home") || p.equals(ctx.getPackageName())) { appPkg = null; vis(appBar, false); return; }
@@ -330,7 +332,7 @@ final class BlocksPanel {
         String sum = "";
         if (AppProf.host()) {
             String[] r = AppProf.lookup(AppProf.table(), p);
-            sum = (r[0].startsWith("u") ? "" : r[0].equals("b") ? "推荐 · " : "") + AppProf.summary(r[1]);
+            sum = (r[0].startsWith("u") ? "" : r[0].equals("b") ? L.s("Recommended · ", "推荐 · ") : "") + AppProf.summary(r[1]);
         }
         set(appHint, label + (sum.length() > 0 ? " · " + sum : ""));
         vis(appBar, true);
@@ -350,17 +352,17 @@ final class BlocksPanel {
     private TextView optLabel, optHint;
     private boolean optRunning;
 
-    /** 优化机器状态：开始时只改这一条的字（一次刷新），做完了一次出整张结果卡片（再一次刷新）。 */
+    /** Optimize device: at the start only this bar's text changes (one refresh); when done the whole result card appears at once (one more refresh). */
     private void optimize() {
         if (optRunning) return;
         optRunning = true;
-        set(optLabel, "正在优化…");
-        set(optHint, "清后台 → 提速 → 省电");
+        set(optLabel, L.s("Optimizing…", "正在优化…"));
+        set(optHint, L.s("Clean up → Speed up → Save power", "清后台 → 提速 → 省电"));
         final long t0 = System.currentTimeMillis();
         Optimizer.run(ctx, Cleaner.previousApp(ctx), new Optimizer.Done() { @Override public void done(Optimizer.Result r) {
             optRunning = false;
-            set(optLabel, "优化机器状态");
-            set(optHint, "用了 " + Math.max(1, (System.currentTimeMillis() - t0 + 500) / 1000) + " 秒");
+            set(optLabel, L.s("Optimize device", "优化机器状态"));
+            set(optHint, L.s("Took ", "用了 ") + Math.max(1, (System.currentTimeMillis() - t0 + 500) / 1000) + L.s(" s", " 秒"));
             showResult(r);
         } });
     }
@@ -371,7 +373,7 @@ final class BlocksPanel {
         optCard.addView(Ui.text(ctx, r.summary(), 16, true));
         for (String l : r.details()) { TextView t = Ui.text(ctx, l, 13, false); t.setPadding(0, dp(2), 0, 0); optCard.addView(t); }
         if (!r.tips.isEmpty()) {
-            TextView h = Ui.text(ctx, "还可以更省电：", 13, true);
+            TextView h = Ui.text(ctx, L.s("Save more power:", "还可以更省电："), 13, true);
             h.setPadding(0, dp(8), 0, dp(2));
             optCard.addView(h);
             for (final Optimizer.Suggestion s : r.tips) {
@@ -383,7 +385,7 @@ final class BlocksPanel {
                 final TextView[] btn = new TextView[1];
                 btn[0] = Blocks.button(ctx, s.action, false, new View.OnClickListener() { @Override public void onClick(View v) {
                     s.act.run();
-                    btn[0].setText("已调整");
+                    btn[0].setText(L.s("Done", "已调整"));
                     btn[0].setEnabled(false);
                     seen = null;
                     handler.postDelayed(recheck, 700);
@@ -407,7 +409,7 @@ final class BlocksPanel {
         return g;
     }
 
-    /** “− 方块条 +”：两边的方块点一下走一格（一格 = 条上的一个方块）。 */
+    /** "− block bar +": tapping a side block moves one step (one step = one block on the bar). */
     private LinearLayout levelRow(Icons.Kind lo, Icons.Kind hi, final Blocks.BlockBar bar, final String cmd) {
         LinearLayout r = new LinearLayout(ctx);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -496,13 +498,13 @@ final class BlocksPanel {
         return Icons.Kind.POWER;
     }
 
-    /** 和经典面板的快捷开关做同样的事（同样的宿主命令和设置键）。 */
+    /** Does the same as the classic panel's quick toggles (same host commands and settings keys). */
     private void action(String id) {
         if ("wifi".equals(id)) { wifiOn = wifiOn == 1 ? 0 : 1; HostLink.cmd("wifi " + wifiOn); paintTiles(); }
         else if ("bt".equals(id)) { finish(); BluetoothActivity.open(ctx); }
         else if ("invert".equals(id)) { invertOn = invertOn == 1 ? 0 : 1; HostLink.cmd("invert"); paintTiles(); }
         else if ("clear".equals(id)) {
-            // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影
+            // close the panel first and wait until it is off the screen (about 0.5 s) before the full refresh: refreshing while the panel was still up left ghosting where it had been
             finish();
             handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("clear"); } }, 500);
         }
@@ -519,12 +521,12 @@ final class BlocksPanel {
         else if ("clean".equals(id)) { String prev = Cleaner.previousApp(ctx); finish(); Panel.cleanNow(ctx, prev); }
     }
 
-    /** 回到 VeraDroid 桌面（和经典面板的“桌面”一样）：先收起面板再开桌面。 */
+    /** Back to the VeraDroid launcher (like the classic panel's "Home"): close the panel first, then open the launcher. */
     private void goHome() {
         finish();
         start(HomeActivity.homeIntent(ctx));
-        // 面板窗口只是 GONE，加上微信读书自己的显示档位：首页第一帧有时没进到墨水屏桥，
-        // 屏幕会停在微信读书，要双指全刷才出来。桌面起来后补一次整屏刷新。
+        // the panel window is only GONE, and with WeRead's own display profile the launcher's first frame sometimes never
+        // reached the e-ink bridge, leaving WeRead on screen until a two-finger full refresh. Add a full refresh once the launcher is up.
         handler.postDelayed(new Runnable() { @Override public void run() { HostLink.epd("FULL"); } }, 1200);
     }
 
@@ -563,10 +565,10 @@ final class BlocksPanel {
             root.setVisibility(View.VISIBLE);
         }
         root.post(new Runnable() { @Override public void run() { root.requestLayout(); root.invalidate(); } });
-        // 面板窗口已经加上（逻辑生效、拦截触摸），但这一帧偶发不显示：稍后强制整屏重画一次，保证看得见
+        // the panel window is added (logic active, touches intercepted) but this frame occasionally doesn't show: force a full redraw shortly after so it is visible
         handler.postDelayed(new Runnable() { @Override public void run() { if (showing) HostLink.epd("REDRAW"); } }, 320);
 
-        HostLink.cmd("status");   // 只请宿主把状态文件写新，不改设置
+        HostLink.cmd("status");   // only asks the host to rewrite the status file; changes no settings
         if (!battReceiverOn) {
             android.content.IntentFilter bf = new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED);
             bf.addAction(Intent.ACTION_POWER_CONNECTED);
@@ -595,8 +597,8 @@ final class BlocksPanel {
         if (battReceiverOn) { try { ctx.unregisterReceiver(battReceiver); } catch (Throwable ignored) { } battReceiverOn = false; }
         HostLink.epdHint(Panel.PANEL_HINT_MS, Panel.PANEL_HINT_PCT);
         root.setVisibility(View.GONE);
-        // 下次打开面板时不再带着上次的结果
-        if (!optRunning && optCard != null) { optCard.setVisibility(View.GONE); optCard.removeAllViews(); set(optHint, "清后台 · 提速 · 省电"); }
+        // don't carry the last result into the next opening
+        if (!optRunning && optCard != null) { optCard.setVisibility(View.GONE); optCard.removeAllViews(); set(optHint, L.s("Clean up · Speed up · Save power", "清后台 · 提速 · 省电")); }
     }
 
     private void destroy() {
@@ -609,7 +611,7 @@ final class BlocksPanel {
     private static void set(TextView v, String t) { if (v != null && !t.contentEquals(v.getText())) v.setText(t); }
     private static void vis(View v, boolean on) { if (v != null && (v.getVisibility() == View.VISIBLE) != on) v.setVisibility(on ? View.VISIBLE : View.GONE); }
 
-    /** 只读状态 / 设置文件；两个文件都没改过就什么也不做。 */
+    /** Only reads the status / settings files; does nothing if neither has changed. */
     private void readStatus() {
         java.io.File f1 = new java.io.File(HostLink.CTL + "status"), f2 = new java.io.File(HostLink.KFB + "settings");
         long ino1 = HostLink.inode(HostLink.CTL + "status"), ino2 = HostLink.inode(HostLink.KFB + "settings");
@@ -630,10 +632,10 @@ final class BlocksPanel {
         set(clock, Ui.clock(ctx));
         StringBuilder sb = new StringBuilder();
         if (panelName.length() > 0) sb.append(panelName).append("  ·  ");
-        sb.append(new SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(new Date()));
+        sb.append(L.zh() ? new SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(new Date()) : new SimpleDateFormat("EEE, MMM d", Locale.US).format(new Date()));
         if (st.get("battery") != null) {
-            sb.append("  ·  电量 ").append(Ui.clampBat(st.get("battery"))).append("%");
-            if ("1".equals(st.get("charging"))) sb.append(" 充电中");
+            sb.append(L.s("  ·  Battery ", "  ·  电量 ")).append(Ui.clampBat(st.get("battery"))).append("%");
+            if ("1".equals(st.get("charging"))) sb.append(L.s(" charging", " 充电中"));
         }
         set(info, sb.toString());
         lightMax = HostLink.num(st, "lightmax", 24);
@@ -670,10 +672,10 @@ final class BlocksPanel {
         tile("invert", invertOn == 1);
         tile("anim", animOn > 0);
         tile("lightf", lightfOn > 0);
-        tile("xfer", false);   // 只是快捷入口，没有开关状态
+        tile("xfer", false);   // just a shortcut, no on/off state
     }
 
-    /** 通知：最多 4 条（多的写“还有 n 条”），点一条打开它，右边 × 去掉；一条都没有时整块不显示。 */
+    /** Notifications: at most 4 (the rest as "n more"); tap one to open it, × on the right dismisses it; the block is hidden when there are none. */
     private static final int MAX_NOTES = 4;
     private void loadNotes() {
         StatusBarNotification[] list = NotifService.active();
@@ -691,7 +693,7 @@ final class BlocksPanel {
         notesList.removeAllViews();
         vis(notesBox, !show.isEmpty());
         if (show.isEmpty()) return;
-        set(notesHead, "通知 · " + show.size());
+        set(notesHead, L.s("Notifications · ", "通知 · ") + show.size());
         int n0 = 0;
         for (final StatusBarNotification sbn : show) {
             if (n0 >= MAX_NOTES) break;
@@ -741,9 +743,9 @@ final class BlocksPanel {
         LinearLayout foot = new LinearLayout(ctx);
         foot.setGravity(Gravity.CENTER_VERTICAL);
         foot.setPadding(dp(12), dp(4), dp(8), dp(8));
-        TextView more = Ui.text(ctx, show.size() > MAX_NOTES ? "还有 " + (show.size() - MAX_NOTES) + " 条" : "", 13, false);
+        TextView more = Ui.text(ctx, show.size() > MAX_NOTES ? L.s("", "还有 ") + (show.size() - MAX_NOTES) + L.s(" more", " 条") : "", 13, false);
         foot.addView(more, Blocks.weight(1));
-        foot.addView(Blocks.button(ctx, "全部清除", false, new View.OnClickListener() { @Override public void onClick(View v) {
+        foot.addView(Blocks.button(ctx, L.s("Clear all", "全部清除"), false, new View.OnClickListener() { @Override public void onClick(View v) {
             NotifService s = NotifService.instance;
             if (s != null) for (StatusBarNotification n : NotifService.active()) if (n.isClearable()) s.cancelNotification(n.getKey());
             notesList.setTag(null);

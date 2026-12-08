@@ -14,9 +14,11 @@ import android.text.TextUtils;
 import android.view.View;
 
 /**
- * 一本书的封面格子，整个只是一个 View：封面图（居中裁切）或者“书名 + 格式”的白底占位，外面一圈 1 像素黑框，
- * 右上角黑底白字的进度角标。以前一格是 FrameLayout + ImageView + 两三个 TextView，一页几十个控件要量要排；
- * 现在一格一个，搭一页和画一页都快，也没有按下状态（墨水屏上按下高亮是多出来的一帧）。
+ * A book's cover cell, all in a single View: the cover image (center-cropped) or a white placeholder with
+ * "title + format", a 1-pixel black border, and a white-on-black progress badge in the top-right corner. A cell used
+ * to be FrameLayout + ImageView + two or three TextViews, so a page had dozens of views to measure and lay out;
+ * now it is one view per cell, so building and drawing a page are both fast, and there is no pressed state (a
+ * pressed highlight costs an extra frame on e-ink).
  */
 class CoverView extends View {
     private final Lib.Book book;
@@ -43,7 +45,7 @@ class CoverView extends View {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
         if (hasBitmap()) {
-            // 居中裁切到格子的比例
+            // Center-crop to the cell's aspect ratio
             int bw = bitmap.getWidth(), bh = bitmap.getHeight();
             Rect src;
             if ((long) bw * h > (long) bh * w) { int cw = (int) ((long) bh * w / h); src = new Rect((bw - cw) / 2, 0, (bw + cw) / 2, bh); }
@@ -52,7 +54,7 @@ class CoverView extends View {
         } else {
             c.drawColor(Color.WHITE);
             float ts = Math.max(14f, w / 8.5f);
-            // 这支画笔后面还要画格式名和角标，每次画书名前都设回来（排版对象引用的是同一支画笔）
+            // This paint is also used for the format name and badge, so reset it before drawing the title each time (the layout references the same paint)
             text.setColor(Color.BLACK);
             text.setFakeBoldText(true);
             text.setTextSize(ts);
@@ -82,8 +84,8 @@ class CoverView extends View {
         float half = hasBitmap() ? 0.5f : 1f;
         c.drawRect(half, half, w - half, h - half, paint);
         if (badge && (book.percent > 0 || book.lastRead > 1)) {
-            String s = book.percent >= 100 ? "已读" : book.percent + "%";
-            float bs = Math.max(20f, w / 11f);   // 小封面上也要看得清
+            String s = book.percent >= 100 ? L.s("Done", "已读") : book.percent + "%";
+            float bs = Math.max(20f, w / 11f);   // Must stay legible on small covers
             text.setTextSize(bs);
             text.setFakeBoldText(true);
             float tw = text.measureText(s), px = bs * 0.45f, bh = bs * 1.45f;

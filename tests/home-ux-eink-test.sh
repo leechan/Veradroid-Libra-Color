@@ -14,7 +14,7 @@ need "$S/SwitcherActivity.java" 'removeTask\(t\.persistentId\)' 'close all uses 
 need "$S/SwitcherActivity.java" 'Cleaner\.closeSync\(' 'close ends the process off the UI thread'
 need "$S/SwitcherActivity.java" 'Cleaner\.keepAlive\(this, pkg\)\) continue;' 'close all skips locked apps'
 need "$S/SwitcherActivity.java" '"全部关闭"' 'close-all button'
-need "$S/SwitcherActivity.java" '可用内存 " \+ avail' 'memory line'
+need "$S/SwitcherActivity.java" '"可用内存 %d MB / 共 %d MB"\), avail, total' 'memory line'
 need "$S/SwitcherActivity.java" 'Icons\.Kind\.LOCK : Icons\.Kind\.UNLOCK' 'lock icon follows keep-alive'
 need "$S/SwitcherActivity.java" 'Cleaner\.userApp\(this, pkg\)' 'system apps / VeraHome are never closable'
 need "$S/Cleaner.java" 'static boolean closeSync\(Context c, String pkg\)' 'Cleaner.closeSync'
@@ -38,6 +38,6 @@ done
 need "$S/AppDisplayActivity.java" 'HostLink\.KFB \+ "appknobs"' 'host knob file'
 need "$S/AppDisplayActivity.java" 'static String merge\(String oldSpec' 'spec merge keeps unknown keys'
 need "$S/AppDisplayActivity.java" '应用优化' 'page name'
-need "$S/HomeActivity.java" 'items\.add\("应用优化"\)' 'long-press entry'
+need "$S/HomeActivity.java" 'items\.add\(L\.s\("App optimization", "应用优化"\)\)' 'long-press entry'
 [ $fail = 0 ] && echo "home-ux-eink: ok"
 exit $fail

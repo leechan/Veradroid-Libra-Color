@@ -153,6 +153,9 @@ done
 [ -f "$VD/boot/lib/saver.sh" ] && . "$VD/boot/lib/saver.sh"
 
 t() { echo "[$(date +%H:%M:%S) up=$(cut -d' ' -f1 /proc/uptime)] $*"; }
+# User-visible text in the UI language: L "English" "中文". UI_LANG comes from settings.conf
+# (VeraHome Settings → Language); before settings are loaded it falls back to English.
+L() { if [ "${UI_LANG:-en}" = zh ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
 log_release() { :; }
 

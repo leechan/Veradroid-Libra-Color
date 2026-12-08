@@ -1,48 +1,48 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# 应用预编译：新装的应用只做了很少的编译（interpret-only / verify），冷启动慢一倍多
-# （微信读书 PW6 实测 10.6 s → speed 编译后 4.5 s）。装完以后在后台、低优先级、一次一个地用
-#   cmd package compile -m speed -f <包>
-# 把它编好。触发：宿主 install 命令、after_boot 装 APK、Android 里自己装 / 更新的应用（看门狗发现 packages.list 变了），
-# 以及命令 `compile all|<包>`。电量低（< 20 % 且没充电）、内存紧张、Android 冻着时不编，等条件好了再继续。
+# App precompilation: newly installed apps get very little compilation (interpret-only / verify), so cold start is more than twice as slow
+# (WeRead on PW6 measured 10.6 s -> 4.5 s after speed compile). After install, in the background, at low priority, one at a time, run
+#   cmd package compile -m speed -f <pkg>
+# to compile it. Triggers: host install command, after_boot APK installs, apps installed / updated inside Android (watchdog sees packages.list change),
+# and the command `compile all|<pkg>`. Not while battery is low (< 20 % and not charging), memory is tight, or Android is frozen; resumes when conditions improve.
 #
-# 进度写在 $X/ctl/compile.status（KEY=value，一行一个；桌面读它显示“正在优化 微信读书 (2/5)”，名字由桌面按包名查）：
-#   state=idle|running|waiting|paused   pkg=<正在编的包>   index=<第几个>   total=<这一批共几个>
-#   reason=battery|memory|frozen|off|foreground|busy（waiting / paused 时）；foreground / busy 时 reason 直接是中文（老桌面原样显示），机器读 code=   last=<包> ok|fail <秒>
-#   msg=<给用户看的一句话>（有就直接显示；老桌面不认 foreground / busy，新桌面优先用它）
-# 设置 APP_COMPILE=auto|speed|off（settings.sh）：auto = 957 MB 的机型 speed，512 MB 机型见 compile_mode。
+# Progress goes to $X/ctl/compile.status (KEY=value, one per line; the launcher reads it to show "Optimising WeRead (2/5)", looking up the name by package):
+#   state=idle|running|waiting|paused   pkg=<package being compiled>   index=<position>   total=<count in this batch>
+#   reason=battery|memory|frozen|off|foreground|busy (when waiting / paused); for foreground / busy, reason is human-readable text (old launchers display it as is), machines read code=   last=<pkg> ok|fail <seconds>
+#   msg=<one sentence for the user> (shown directly if present; old launchers don't know foreground / busy, new launchers prefer it)
+# Setting APP_COMPILE=auto|speed|off (settings.sh): auto = speed on 957 MB models; for 512 MB models see compile_mode.
 #
-# 什么时候编（0.89 用户诊断：系统更新后微信读书的 odex 失效，宿主在用户正读书时给微信读书本身重编 357 秒——dex2oat 173 MB
-# + 微信读书 221 MB，MemAvailable 掉到 zram 换页、system_server lowmem、微信读书的 :seg 服务 ANR、WindowManager 锁等了 8.9 秒）：
-# - 前台的应用（$X/fg，VeraHome 的 HostService 在任务栈一变时写）不编：跳过它先编别的，它离开前台再编。
-#   编着的时候它到了前台：马上停掉 dex2oat（和给安装让路一样），重新排队。
-# - 用户在用（COMPILE_IDLE_S 秒内摸过屏：action.sh 的 poke 每 20 秒最多 touch 一次 $W/lastinput）：dex2oat 单线程，
-#   可用内存不到 COMPILE_ACTIVE_MB（1 GB 机型 400，512 MB 机型 200）不开始；编着时掉到 COMPILE_ACTIVE_ABORT_MB
-#   （200 / 100）以下就停掉重排，之后等用户不用了（空闲）再开始。
-# - 充电 + 空闲：dex2oat 用系统默认线程数（最快）；其余情况一律单线程。
-# - 屏保时 Android 冻着，编不了（sleep.sh 冻结整个容器）；不为编译去解冻或推迟屏保，醒来后接着编。
-# 过滤器仍用 speed（不是 speed-profile）：7.1 的 speed-profile 只编 JIT 记下的热点方法，odex 小、编得快，但更新后刚启动的应用
-# 还没有档案（profile），编出来几乎等于 interpret-only；阅读类应用翻页 / 打开书的耗时 speed 实测更好。
-# 代价（编得久、内存大）由上面的调度挡住，不在过滤器上省。
+# When to compile (0.89 user diag: after a system update WeRead's odex was invalidated and the host recompiled WeRead itself for 357 s while the user was reading -- dex2oat 173 MB
+# + WeRead 221 MB, MemAvailable dropped into zram paging, system_server lowmem, WeRead's :seg service ANR, WindowManager lock waited 8.9 s):
+# - The foreground app ($X/fg, written by VeraHome's HostService on task stack changes) isn't compiled: skip it and compile others first; compile it once it leaves the foreground.
+#   If it comes to the foreground mid-compile: stop dex2oat immediately (same as yielding to an install) and requeue.
+# - User active (touched the screen within COMPILE_IDLE_S seconds: action.sh's poke touches $W/lastinput at most every 20 s): dex2oat single-threaded,
+#   don't start with less than COMPILE_ACTIVE_MB available (400 on 1 GB models, 200 on 512 MB); if it drops below COMPILE_ACTIVE_ABORT_MB
+#   (200 / 100) while compiling, stop and requeue, then wait until the user is idle to start again.
+# - Charging + idle: dex2oat uses the system default thread count (fastest); otherwise always single-threaded.
+# - In screensaver Android is frozen and can't compile (sleep.sh freezes the whole container); we don't thaw or delay the screensaver for compiling; continue after wake.
+# The filter is still speed (not speed-profile): 7.1's speed-profile only compiles hot methods recorded by the JIT; the odex is small and quick to build, but an app just started after an update
+# has no profile yet, so the result is nearly interpret-only; for reading apps, page turns / opening books measured better with speed.
+# The cost (long compile, lots of memory) is handled by the scheduling above, not by skimping on the filter.
 #
-# 是否已经编好：直接在宿主上读 odex 的 OAT 头（key-value 区里的 compiler-filter），不用为一次查询起 JVM，冻结时也能读。
+# Whether already compiled: read the odex OAT header directly on the host (compiler-filter in the key-value area); no JVM for one lookup, and readable while frozen.
 CQ=$W/compile.queue
 CST=$X/ctl/compile.status
-CLOG=$SYS/data/.vd-compile.log     # 结果记录（包 过滤器 秒数 结果），也用来避免对同一个安装反复失败重试
+CLOG=$SYS/data/.vd-compile.log     # result log (package filter seconds result), also used to avoid retrying the same install after repeated failures
 
-# 当前这个安装（/data/app/<包>-N）的 odex 用的编译过滤器；没有 odex 时输出空
+# Compiler filter used by the odex of the current install (/data/app/<pkg>-N); empty if there is no odex
 odex_filter() { # pkg
     for d in $SYS/data/app/$(app_dir "$1"); do
         [ -d "$d" ] || continue
         for o in "$d"/oat/arm/base.odex "$d"/oat/arm64/base.odex; do
             [ -f "$o" ] || continue
-            # OAT 头在 ELF 的 oatdata 段开头（7.1 镜像实测在 0x1000），key-value 区是 \0 分隔的字符串对
+            # The OAT header is at the start of the ELF oatdata section (0x1000 on the 7.1 image, measured); the key-value area is \0-separated string pairs
             dd if="$o" bs=4096 count=4 2>/dev/null | tr '\0' '\n' 2>/dev/null | sed -n '/^compiler-filter$/{n;p;q;}'
             return 0
         done
     done
 }
-# 当前安装的代码目录（/data/app/<包>-N 的 N），用来区分“同一个安装编译失败过”和“已经更新成新版本”
-# 有两个目录时用 packages.xml 里的 codePath，避免对着残留旧目录编译或保护 odex
+# Code directory of the current install (N in /data/app/<pkg>-N), to tell "this install failed to compile before" from "already updated to a new version"
+# With two directories, use codePath from packages.xml so we don't compile against or protect the odex of a leftover old directory
 app_dir() {
     ad_n=0; ad_f=
     for d in $SYS/data/app/"$1"-*; do [ -d "$d" ] && { ad_n=$((ad_n + 1)); [ -n "$ad_f" ] || ad_f=${d##*/}; }; done
@@ -53,7 +53,7 @@ app_dir() {
     fi
     echo "$ad_f"
 }
-# 数据区里装的第三方应用（系统应用已经在镜像里预编译）
+# Third-party apps installed in the data partition (system apps are already precompiled in the image)
 data_pkgs() {
     for d in $SYS/data/app/*-[0-9]*; do
         [ -d "$d" ] || continue
@@ -63,15 +63,15 @@ data_pkgs() {
     done | sort -u
 }
 
-# APP_COMPILE 设置 → 实际用的过滤器（空 = 不编）。
-# 512 MB 机型（KT5 / KT6 / PW5）：kt6-5192 模拟器实测 speed 编微信读书能完成、没有被杀，但 dex2oat 占 ~200 MB，
-# 期间 zram 换出很多；所以只在内存够的时候开始（compile_mem_ok），并把 dex2oat 限成单线程（compile_one）。
+# APP_COMPILE setting -> filter actually used (empty = don't compile).
+# 512 MB models (KT5 / KT6 / PW5): on the kt6-5192 emulator a speed compile of WeRead completes without being killed, but dex2oat takes ~200 MB
+# and lots gets swapped out to zram meanwhile; so only start when there's enough memory (compile_mem_ok), and limit dex2oat to one thread (compile_one).
 compile_mode() {
     case "${APP_COMPILE:-auto}" in
         off) echo "" ;;
         speed) echo speed ;;
-        # auto：机型文件可以给更省的过滤器（COMPILE_FILTER=space / interpret-only：单核 A9 + 512 MB 上 speed 编大应用
-        # 要很久、dex2oat 占 150–250 MB）
+        # auto: the model file may give a cheaper filter (COMPILE_FILTER=space / interpret-only: on a single-core A9 + 512 MB, speed-compiling large apps
+        # takes very long and dex2oat uses 150-250 MB)
         auto) case "$COMPILE_FILTER" in space|interpret-only|balanced|speed) echo "$COMPILE_FILTER" ;; *) echo speed ;; esac ;;
         *) echo speed ;;
     esac
@@ -81,9 +81,9 @@ compile_done_filter() {
     [ -n "$1" ] && [ "$1" = "$(compile_mode)" ] && return 0
     return 1
 }
-# 512 MB 机型上的大应用（dex >= COMPILE_BIG_DEX_MB，默认 120 MB）只编 verify-at-runtime：
-# 避免 dex2oat 在 512 MB 上把 swap 吃满后超时失败、留下空 odex。COMPILE_BIG_LOW=off 恢复原行为。
-compile_dex_mb() { # pkg -> MB（读不出来返回 1）；按安装目录 + base.apk 时间缓存在 $W
+# Large apps (dex >= COMPILE_BIG_DEX_MB, default 120 MB) on 512 MB models are only compiled verify-at-runtime:
+# avoids dex2oat filling swap on 512 MB, timing out and leaving an empty odex. COMPILE_BIG_LOW=off restores the old behaviour.
+compile_dex_mb() { # pkg -> MB (returns 1 if unreadable); cached in $W by install directory + base.apk mtime
     cdm_d=$(app_dir "$1") || return 1
     cdm_a=$SYS/data/app/$cdm_d/base.apk
     cdm_k="$cdm_d $(stat -c %Y "$cdm_a" 2>/dev/null)"; cdm_c=$W/compile.dexmb.$1
@@ -97,14 +97,14 @@ compile_dex_mb() { # pkg -> MB（读不出来返回 1）；按安装目录 + bas
 compile_big() { cb_m=$(compile_dex_mb "$1") && [ "$cb_m" -ge ${COMPILE_BIG_DEX_MB:-120} ]; }
 compile_low_big() { [ "${COMPILE_BIG_LOW:-on}" != off ] && lowmem_ram && compile_big "$1"; }
 compile_pkg_mode() { if compile_low_big "$1"; then echo verify-at-runtime; else echo "$2"; fi; }   # pkg mode
-# 这个包要不要编（$2=force 时只要装着就编）
+# Whether this package needs compiling ($2=force: compile as long as it's installed)
 compile_needed() { # pkg [force]
     app_dir "$1" >/dev/null || return 1
     [ "$2" = force ] && return 0
     compile_done_filter "$(odex_filter "$1")" && return 1
-    # 512 MB 的大应用：有 odex（verify-at-runtime / interpret-only）就算编好，不再为 speed 占几百 MB
+    # Large apps on 512 MB: having an odex (verify-at-runtime / interpret-only) counts as compiled; don't spend hundreds of MB on speed
     compile_low_big "$1" && [ -n "$(odex_filter "$1")" ] && return 1
-    # 同一个安装失败过两次就不再自动试（命令 compile <包> 仍然会强制编）
+    # The same install failed twice: no more automatic tries (the command compile <pkg> still forces it)
     nf=$(grep -c "^$1 $(app_dir "$1") fail" $CLOG 2>/dev/null); [ "${nf:-0}" -ge 2 ] && return 1
     grep -q "^$1 $(app_dir "$1") capped" $CLOG 2>/dev/null && return 1
     grep -q "^$1 $(app_dir "$1") timeout" $CLOG 2>/dev/null && return 1
@@ -115,7 +115,7 @@ compile_status() { # KEY=value...
     [ -d $X/ctl ] || return 0
     printf '%s\n' "$@" > $CST.tmp 2>/dev/null && chmod 644 $CST.tmp 2>/dev/null && mv -f $CST.tmp $CST
 }
-# 排队（去重）。$2=force：强制重编
+# Queue (deduplicated). $2=force: force recompile
 compile_enqueue() { # pkg [force]
     case "$1" in ''|*[!A-Za-z0-9._]*) return 1 ;; esac
     compile_needed "$1" "$2" || return 1
@@ -124,17 +124,17 @@ compile_enqueue() { # pkg [force]
     echo $(( $(cat $W/compile.total 2>/dev/null || echo 0) + 1 )) > $W/compile.total
     t "compile: queued $1${2:+ ($2)}"
 }
-# 编好的代码失效了的应用。odex 是对着“当时那份启动镜像（boot.art）”编的；系统更新（换了 rootfs、清了 dalvik-cache）以后
-# 启动镜像重新生成、重定位到另一个随机地址，旧的 odex 变成 kOatNeedsRelocation：ART 只把它当数据映射（不可执行），
-# 整个应用退回解释执行 + JIT，而 OAT 头里的过滤器仍然写着 speed，所以上面的 odex_filter 看不出来。
-# PW6 真机（0.88 → 0.89 更新后）实测：5 个第三方应用全部如此，微信读书的 169 MB odex 没有一页是可执行映射；
-# 重新编译后翻页 / 打开书 / 切换标签的耗时在真机上实测过。
-# 这里问 Android 自己的判断（dumpsys package dexopt，一次约 0.3 s），每次开机每个包最多因此重编一次。
+# Apps whose compiled code has become invalid. The odex is compiled against "the boot image (boot.art) of that time"; after a system update (new rootfs, cleared dalvik-cache)
+# the boot image is regenerated and relocated to another random address, and the old odex becomes kOatNeedsRelocation: ART only maps it as data (not executable),
+# the whole app falls back to interpreter + JIT, while the filter in the OAT header still says speed, so odex_filter above can't tell.
+# Measured on a real PW6 (after the 0.88 -> 0.89 update): all 5 third-party apps were like this; not one page of WeRead's 169 MB odex was mapped executable;
+# page turn / open book / tab switch times after recompiling were measured on the real device.
+# Here we ask Android's own judgement (dumpsys package dexopt, ~0.3 s per call); each package is recompiled for this at most once per boot.
 compile_stale_pkgs() {
     [ -f $W/frozen ] || [ -f $W/saver_frozen ] && return 0
-    # dumpsys 按 120 列折行（长包名的 "status=kOatUpToDate]" 会断成 "kOatUpToD" + 下一行 "ate]"），odex 坏掉 / 半截时
-    # 只有 "status: invalid[]"、没有 "status="（pw5-5182 模拟器：一次失败的 speed 编译留下 71 MB 开头全零的 odex，
-    # 以前这里看不出来，微信读书一直从 apk 解释执行）。所以把一个 path 之后到下一个 path / 包头为止的文字去掉空白拼起来再判断。
+    # dumpsys wraps at 120 columns (a long package's "status=kOatUpToDate]" breaks into "kOatUpToD" + "ate]" on the next line); when the odex is broken / truncated
+    # there's only "status: invalid[]" and no "status=" (pw5-5182 emulator: a failed speed compile left a 71 MB odex starting with all zeros,
+    # which went undetected here, and WeRead kept running interpreted from the apk). So join the text from one path up to the next path / package header with whitespace removed, then check.
     adb_sh "dumpsys package dexopt" 2>/dev/null | tr -d '\r' | awk '
         function flush() { if (p != "" && b != "" && b !~ /status=kOatUpToDate/) { st = b; sub(/.*status=/, "", st); sub(/[],].*/, "", st); if (b !~ /status=/) st = "invalid"; print p, st } p = ""; b = "" }
         /path: \/data\/app\// { flush(); p = $2; sub(/^\/data\/app\//, "", p); sub(/-[0-9]+\/.*$/, "", p); next }
@@ -142,8 +142,8 @@ compile_stale_pkgs() {
         p != "" { l = $0; gsub(/[ \t]/, "", l); b = b l }
         END { flush() }' | sort -u
 }
-# 完全没有可用 odex 的应用（dumpsys 里 "status: invalid[]"：以前 dex2oat 根本起不来时装的应用、编译被打断留下的半截 odex）：
-# 不等充电，开机后马上在后台补一个 interpret-only（PW4 模拟器上微信读书 107 秒），每次开机最多一次。speed 照旧只在充电时编。
+# Apps with no usable odex at all ("status: invalid[]" in dumpsys: apps installed back when dex2oat couldn't start at all, half-written odex from an interrupted compile):
+# don't wait for charging; right after boot add an interpret-only compile in the background (WeRead 107 s on the PW4 emulator), at most once per boot. speed is still only compiled while charging.
 compile_invalid_pkgs() {
     adb_sh "dumpsys package dexopt" 2>/dev/null | tr -d '\r' | awk '
         function flush() { if (p != "" && b ~ /^status:invalid/) print p; p = ""; b = "" }
@@ -166,9 +166,9 @@ compile_fix_invalid() {
         done
     ) </dev/null >>$LOG 2>&1 &
 }
-compile_scan() { # 所有还没编好的数据区应用排队
-    # 换了版本：以前记的 fail 不再算（同一个安装失败两次就不再自动编；0.8.8 的 compile_held 把 $f 改坏、给安装让路的
-    # 中断被记成 fail，KO3 用户诊断：微信读书因此一直没编，升级以后也不会再试）。timeout / capped 保留。
+compile_scan() { # queue every data-partition app not yet compiled
+    # New version: previously recorded fails no longer count (the same install failing twice stops automatic compiles; 0.8.8's compile_held broke $f, and interruptions
+    # from yielding to installs were recorded as fail; KO3 user diag: WeRead was never compiled because of this, and wouldn't be retried after upgrading). timeout / capped are kept.
     csv=$(cat $VD/version 2>/dev/null || cat $SYS/version 2>/dev/null)
     if [ -n "$csv" ] && [ "$(cat $SYS/data/.vd-compile.ver 2>/dev/null)" != "$csv" ]; then
         [ -f $CLOG ] && sed -i '/^[^ ]* [^ ]* fail /d' $CLOG 2>/dev/null
@@ -180,21 +180,21 @@ compile_scan() { # 所有还没编好的数据区应用排队
     compile_stale_pkgs | while read -r p st; do
         grep -q "^$p\$" $W/compile.stale 2>/dev/null && continue
         echo "$p" >> $W/compile.stale
-        # 记下 Android 给的真实状态（kOatBootImageOutOfDate / kOatDexOutOfDate / kOatNeedsRelocation / invalid）：
-        # KO3 用户诊断里 8 次启动有 3 次所有应用都被重编（约 10 分钟），原因要靠这个分清（编译被返回 Kindle 打断？启动镜像真的变了？）
+        # Record the real status Android gives (kOatBootImageOutOfDate / kOatDexOutOfDate / kOatNeedsRelocation / invalid):
+        # in a KO3 user diag 3 of 8 boots recompiled every app (~10 min); this is needed to tell why (compile interrupted by returning to Kindle? boot image really changed?)
         t "compile: $p compiled code not usable (${st:-?}, runs interpreted), recompiling"
-        : > $W/compile.nocode.$p      # 现在就没有能用的编译代码：在用着也可以编（compile_nocode）
+        : > $W/compile.nocode.$p      # no usable compiled code right now: may compile even while in use (compile_nocode)
         compile_enqueue "$p" force
     done
     [ -s $CQ ] && compile_kick
     return 0
 }
-# packages.list 变了（装 / 卸 / 更新了应用）就扫一遍。看门狗每一轮调一次：只比较 mtime 和大小，几乎不花时间
+# Scan when packages.list changes (apps installed / removed / updated). Called every watchdog round: only compares mtime and size, nearly free
 compile_watch() {
-    # 开机完成（after_boot 写 $W/booted）一分钟以后才开始：别和用户打开的第一个应用抢 CPU
+    # Only start one minute after boot completes (after_boot writes $W/booted): don't compete for CPU with the first app the user opens
     b=$(cat $W/booted 2>/dev/null); [ -n "$b" ] || return 0
     [ $(( $(cut -d. -f1 /proc/uptime) - b )) -ge 60 ] || return 0
-    # 工作进程因为内存一直不够先停了（队列还在）：到了约定时间再起一次，保证队列最终能编完
+    # The worker stopped earlier because memory stayed short (queue still there): start again at the agreed time so the queue eventually finishes
     if [ -s $CQ ] && [ -f $W/compile.retry_at ] && ! alive $W/compile.pid &&
        [ "$(cut -d. -f1 /proc/uptime)" -ge "$(cat $W/compile.retry_at 2>/dev/null || echo 0)" ]; then
         rm -f $W/compile.retry_at; compile_kick
@@ -222,7 +222,7 @@ compile_watch() {
     echo "$s" > $W/pkglist.stamp
     compile_scan
 }
-compile_kick() { # 没有在跑就起一个工作进程（看门狗和 install 命令可能同时调：mkdir 当锁）
+compile_kick() { # start a worker if none is running (watchdog and install command may call at the same time: mkdir as lock)
     [ -s $CQ ] || return 0
     if ! mkdir $W/compile.lock 2>/dev/null; then
         alive $W/compile.pid && return 0
@@ -232,39 +232,39 @@ compile_kick() { # 没有在跑就起一个工作进程（看门狗和 install �
     echo $! > $W/compile.pid
 }
 
-# 安装 / 卸载应用让路：dex2oat 跑着的时候 PackageManager 一直拿着安装锁（mInstallLock），这期间的安装（传书网页、商店、apps 文件夹）
-# 要等编译做完——微信读书 nice 19 下要编好几分钟，模拟器上安装等了 400 多秒，网页 10 分钟超时。
-# 安装前 compile_hold：标记“有安装在等”，给已装应用编译的 dex2oat / patchoat 立刻停掉（记下包名）；工作进程看到标记就先不开始下一个。
-# 安装完 compile_release：去掉标记，被打断的包强制重新排队，接着编。标记是 $W/compile.hold/<pid>，持有者死了自动失效。
-# 拿着锁的不只是我们自己的 cmd package compile：Android 自己的 BackgroundDexOptService 开机 1 分钟后（应用的 odex 对不上新的
-# 启动镜像时，正好是系统更新后的微信读书）和充电空闲时也会编，同样拿着安装锁，一个包接一个包。以前只在我们的工作进程在编时才动手，
-# Android 自己的编译不管（PW6 5.19.5 真机：装一个小 APK 等了 99 秒）。现在按 dex2oat 编的是哪个文件判断：/data/app/<包>-N/ 下的
-# （已装应用）都停掉，不管是谁发起的；安装自己的编译在 /data/app/vmdl*.tmp/ 下，不碰。持有期间有个看守进程每 0.5 秒再查一次
-# （Android 的后台任务杀掉一个就接着编下一个）。被杀的 dex2oat 由 installd 自己删掉没写完的输出（Dex2oatFileWrapper 失败时 unlink），
-# 包的 odex 因此没了，所以一律强制重编。
-compile_preempt() { # 停掉给已安装应用编译的 dex2oat / patchoat；每个被停的包名输出一行
+# Yield to app install / uninstall: while dex2oat runs, PackageManager holds the install lock (mInstallLock), so installs in the meantime (transfer web page, store, apps folder)
+# wait for the compile to finish -- WeRead at nice 19 takes several minutes; on the emulator an install waited 400+ s and the web page timed out at 10 min.
+# Before install, compile_hold: mark "an install is waiting" and immediately stop dex2oat / patchoat compiling installed apps (recording the package name); the worker sees the mark and doesn't start the next one.
+# After install, compile_release: remove the mark, force-requeue the interrupted packages and continue. The mark is $W/compile.hold/<pid>; it expires automatically if the holder dies.
+# It's not only our own cmd package compile that holds the lock: Android's own BackgroundDexOptService also compiles 1 minute after boot (when an app's odex doesn't match the new
+# boot image -- exactly WeRead after a system update) and when charging + idle, also holding the install lock, one package after another. We used to act only when our own worker was compiling
+# and ignored Android's own compiles (PW6 5.19.5 real device: installing a small APK waited 99 s). Now we decide by which file dex2oat is compiling: anything under /data/app/<pkg>-N/
+# (installed apps) is stopped, whoever started it; the install's own compile is under /data/app/vmdl*.tmp/ and is left alone. While held, a guard process rechecks every 0.5 s
+# (Android's background job moves on to the next package when one is killed). installd deletes the unfinished output of a killed dex2oat itself (unlink on Dex2oatFileWrapper failure),
+# so the package's odex is gone, and it is always force-recompiled.
+compile_preempt() { # stop dex2oat / patchoat compiling installed apps; print one line per stopped package name
     for p in $(pgrep dex2oat 2>/dev/null) $(pgrep patchoat 2>/dev/null); do
-        # 编的是哪个应用：命令行（--zip-location / --oat-location）加上打开的文件（patchoat 只有 fd）
+        # Which app it is compiling: command line (--zip-location / --oat-location) plus open files (patchoat only has fds)
         pk=$( { tr '\0' '\n' < /proc/$p/cmdline; for fd in /proc/$p/fd/*; do readlink "$fd"; done; } 2>/dev/null |
               sed -n 's#.*/data/app/\([A-Za-z0-9._]*\)-[0-9][0-9]*/.*#\1#p' | head -n 1)
         [ -n "$pk" ] || continue
         kill -9 "$p" 2>/dev/null && echo "$pk"
     done
 }
-compile_preempt_note() { # 把被停的包记进 compile.interrupted（compile_release 重新排队）
+compile_preempt_note() { # record stopped packages in compile.interrupted (compile_release requeues them)
     for pk in "$@"; do grep -qx "$pk" $W/compile.interrupted 2>/dev/null || echo "$pk" >> $W/compile.interrupted; done
 }
 compile_hold() {
     mkdir -p $W/compile.hold 2>/dev/null
     read -r hp _ < /proc/self/stat; echo "$hp" > $W/compile.hold/$hp; CHOLD=$hp
-    # 我们自己的工作进程在编：告诉 compile_one 这是给安装让路（记成 aborted，不是 fail，也不去补 interpret-only）
+    # Our own worker is compiling: tell compile_one this is yielding to an install (recorded as aborted, not fail, and no interpret-only fallback)
     pgrep -f "cmd package compile" >/dev/null 2>&1 && echo install > $W/compile.abort
     st=$(compile_preempt)
     if [ -n "$st" ]; then
         compile_preempt_note $st
         t "compile: stopped dexopt of $(echo $st) so an install can run (re-queued)"
     fi
-    # 看守：持有期间 Android 的后台编译接着编下一个包时也停掉
+    # Guard: while held, also stop Android's background compile when it moves on to the next package
     if ! alive $W/compile.guard; then
         (
             while compile_held; do
@@ -277,7 +277,7 @@ compile_hold() {
         echo $! > $W/compile.guard
     fi
     [ -n "$st" ] || return 0
-    # 等 PackageManager 把锁放开（cmd package compile 返回、dex2oat 都退了）：最多 10 秒
+    # Wait for PackageManager to release the lock (cmd package compile returned, all dex2oat exited): at most 10 s
     i=0
     while [ $i -lt 50 ]; do
         pgrep -f "cmd package compile" >/dev/null 2>&1 || pgrep dex2oat >/dev/null 2>&1 || break
@@ -296,7 +296,7 @@ compile_held() {
 }
 compile_release() {
     [ -n "$CHOLD" ] && rm -f $W/compile.hold/$CHOLD; CHOLD=
-    compile_held && return 0                     # 还有别的安装在等：最后一个放开时再接着编
+    compile_held && return 0                     # other installs still waiting: continue when the last one releases
     if [ -s $W/compile.interrupted ]; then
         for cr_p in $(cat $W/compile.interrupted); do compile_enqueue "$cr_p" force; done
         rm -f $W/compile.interrupted
@@ -304,32 +304,32 @@ compile_release() {
     compile_kick
 }
 
-# 电量：低于 20 % 且没在充电就暂停
+# Battery: pause when below 20 % and not charging
 compile_battery_ok() {
     b=$(kobo_battery 2>/dev/null)
     kobo_is_charging && return 0
     case "$b" in ''|*[!0-9]*) return 0 ;; esac
-    # 机型文件 COMPILE_CHARGING_ONLY=1（单核老机型）：以前只在充电时编。用户报告（PW4，0.8.8）：一直用电池看书的人，应用永远
-    # 不会被编（日志里每 5 分钟一条 "paused (… not charging)"，好几次开机都是），微信读书一直解释执行，“还是比较卡”。
-    # 现在电池上电量够（COMPILE_BATT_MIN，默认 40 %）也编：dex2oat 仍是 nice 19 + IO 空闲、单线程，用户在用且内存紧时
-    # 让路（compile_mem_need / babysit），屏保冻结时停着。COMPILE_BATT_MIN=101 = 回到只在充电时编。
+    # Model file COMPILE_CHARGING_ONLY=1 (single-core older models): used to compile only while charging. User report (PW4, 0.8.8): for people always reading on battery, apps were never
+    # compiled (a "paused (... not charging)" line every 5 min in the log, across several boots); WeRead kept running interpreted, "still rather laggy".
+    # Now also compile on battery when charge is high enough (COMPILE_BATT_MIN, default 40 %): dex2oat is still nice 19 + idle IO, single-threaded, yields when the user is active and memory is tight
+    # (compile_mem_need / babysit), and stops while frozen in screensaver. COMPILE_BATT_MIN=101 = back to compiling only while charging.
     [ "$COMPILE_CHARGING_ONLY" = 1 ] && { [ "$b" -ge "${COMPILE_BATT_MIN:-40}" ]; return; }
     [ "$b" -ge 20 ]
 }
 mem_avail_mb() { awk '/^MemAvailable:/{a=$2} /^MemFree:/{f=$2} /^Cached:/{c=$2} END{print int((a ? a : f + c) / 1024)}' /proc/meminfo; }
-# 前台应用的包名（VeraHome 写的 $X/fg；没有就空）
+# Package name of the foreground app ($X/fg written by VeraHome; empty if none)
 compile_fg() { head -n 1 $X/fg 2>/dev/null | tr -d '\r '; }
-# 应用有没有进程在跑（前台、后台服务、:push / :seg 这类子进程都算）：按 packages.list 里的 uid 找 /proc（宿主看得见容器里的进程），
-# 一次 awk 读完，不为每个进程 fork。dex2oat 是 installd 用 5xxxx 的共享 gid 起的，不会被算成应用自己。
-# 为什么要看（0.98 门禁 PW6 模拟器 0.97 -> 0.98 第一次开机）：cmd package compile -f 先删掉应用的 odex 再从头写新的，写完前
-# （dex2oat 中途崩了 / 被停掉时就一直）没有能用的 odex。已经在跑的进程手里是旧文件，不受影响；这期间新起的进程（用户点开、
-# 后台服务被拉起）拿到的是没有 / 写了一半的 odex，从 apk 现解压现解释，大应用（微信读书）开不起来、反复崩。所以有进程在跑的
-# 应用不编（等它退出），编着的时候它起了进程就停掉 dex2oat、重新排队。
-# 这个应用现在根本没有能用的编译代码（Android 说 odex 不能用 / 过滤器是 interpret-only / 没有 odex）：它的进程本来就从 apk
-# 解释执行，编着的时候新起的进程和不编时一样（都没有能用的代码），所以不用等它退出，在用着也编（COMPILE_RUNNING=auto，默认）。
-# 为什么（2026-11-18 Oasis 3 用户诊断）：系统更新后微信读书的 odex 失效，speed 编译跑了 341 秒、用户一打开微信读书就停掉重排；
-# 每次开机都这样，用户几分钟内就打开它，于是一直解释执行——“非常卡”。内存保护（在用时可用内存 < COMPILE_ACTIVE_ABORT_MB 就停）照旧。
-# COMPILE_RUNNING=0：回到以前（在跑的应用一律不编）。
+# Whether the app has any running process (foreground, background service, subprocesses like :push / :seg all count): find /proc by the uid in packages.list (the host sees container processes),
+# read in one awk pass, no fork per process. dex2oat is started by installd with a shared 5xxxx gid, so it isn't counted as the app itself.
+# Why check (0.98 gate, PW6 emulator, first boot 0.97 -> 0.98): cmd package compile -f first deletes the app's odex and writes a new one from scratch; until done
+# (or forever if dex2oat crashes / is stopped midway) there's no usable odex. Processes already running hold the old file and are unaffected; processes started meanwhile (user opens it,
+# a background service is started) get a missing / half-written odex and extract + interpret from the apk; large apps (WeRead) fail to open and keep crashing. So apps with running processes
+# aren't compiled (wait for them to exit), and if the app starts a process mid-compile, dex2oat is stopped and the app requeued.
+# This app has no usable compiled code at all right now (Android says the odex is unusable / filter is interpret-only / no odex): its processes already run interpreted from the apk,
+# and processes started mid-compile are no worse than without compiling (no usable code either way), so no need to wait for it to exit; compile even while in use (COMPILE_RUNNING=auto, default).
+# Why (2026-11-18 Oasis 3 user diag): after a system update WeRead's odex was invalidated; the speed compile ran 341 s and was stopped and requeued as soon as the user opened WeRead;
+# this happened every boot and the user opened it within minutes, so it always ran interpreted -- "very laggy". Memory protection (stop when available memory < COMPILE_ACTIVE_ABORT_MB while in use) still applies.
+# COMPILE_RUNNING=0: back to the old behaviour (running apps are never compiled).
 compile_nocode() { # pkg
     [ "${COMPILE_RUNNING:-auto}" != 0 ] || return 1
     [ -f $W/compile.nocode.$1 ] && return 0
@@ -339,11 +339,11 @@ compile_nocode() { # pkg
 compile_app_uid() { awk -v p="$1" '$1 == p { print $2; exit }' $SYS/data/system/packages.list 2>/dev/null; }
 compile_app_running() { # pkg
     car_u=$(compile_app_uid "$1"); [ -n "$car_u" ] || return 1
-    # 经 cat 读：busybox awk 打不开已退出进程的 status 时会提前中止导致误判
+    # Read via cat: busybox awk aborts early when it can't open the status of an exited process, causing misjudgement
     cat /proc/[0-9]*/status 2>/dev/null | awk -v u="$car_u" '/^Uid:/ { if ($2 == u) { f = 1; exit } } END { exit !f }'
 }
-# 队列里只剩在跑的应用（不在前台）：用户空闲、等了 COMPILE_RUNNING_WAIT_S（默认 600）秒以后，请 Android 结束它可以安全结束的
-# 进程（am kill：只杀后台 / 缓存进程，不碰前台和正在被用的服务），每个包 10 分钟最多一次。结束不了就继续等，不强编。
+# Only running apps (not in front) remain in the queue: once the user has been idle for COMPILE_RUNNING_WAIT_S (default 600) seconds, ask Android to end the processes it can safely end
+# (am kill: only background / cached processes, never the foreground or services in use), at most once per package per 10 min. If they can't be ended keep waiting; never force-compile.
 compile_bg_kill() { # pkg...
     for cbk_p in "$@"; do
         cbk_f=$W/compile.runwait.$cbk_p
@@ -355,15 +355,15 @@ compile_bg_kill() { # pkg...
         t "compile: $cbk_p kept running in the background, asked Android to end its background processes (am kill)$(compile_app_running "$cbk_p" && echo ", still running: waiting")"
     done
 }
-# 多久没摸屏（秒）。$W/lastinput 不存在（这次开机还没摸过、或手势全关所以没有 poke）按空闲算
+# Seconds since the last touch. If $W/lastinput doesn't exist (not touched yet this boot, or no poke because gestures are all off), count as idle
 compile_idle_s() {
     l=$(stat -c %Y $W/lastinput 2>/dev/null) || { echo 999999; return 0; }
     d=$(( $(date +%s) - l )); [ $d -lt 0 ] && d=0; echo $d
 }
 compile_user_active() { [ "$(compile_idle_s)" -lt "${COMPILE_IDLE_S:-300}" ]; }
 compile_charging() { kobo_is_charging; }
-# 开始编之前要有的可用内存（MB）：dex2oat 编一个大应用（微信读书 ~25 MB dex）要 150–250 MB。
-# 用户正在用：要求高得多（编译不能把前台应用挤进 zram），512 MB 机型按比例减半
+# Available memory (MB) required before starting: dex2oat compiling a large app (WeRead ~25 MB dex) needs 150-250 MB.
+# While the user is active: require much more (compiling must not push the foreground app into zram); halved proportionally on 512 MB models
 compile_mem_need() {
     if compile_user_active; then
         if lowmem_ram; then echo ${COMPILE_ACTIVE_MB_LOW:-200}; else echo ${COMPILE_ACTIVE_MB:-400}; fi
@@ -372,9 +372,9 @@ compile_mem_need() {
     fi
 }
 compile_mem_ok() { [ "$(mem_avail_mb)" -ge "$(compile_mem_need)" ]; }
-# 编着的时候用户在用、可用内存掉到这以下：停掉，等空闲再编
+# While compiling with the user active, if available memory drops below this: stop and compile when idle
 compile_active_abort_mb() { if lowmem_ram; then echo ${COMPILE_ACTIVE_ABORT_MB_LOW:-100}; else echo ${COMPILE_ACTIVE_ABORT_MB:-200}; fi; }
-# 只停给某一个包编译的 dex2oat / patchoat。返回 0 = 真的停掉了至少一个；1 = 一个也没找到 / 没杀掉
+# Stop only the dex2oat / patchoat compiling one particular package. Returns 0 = actually stopped at least one; 1 = none found / none killed
 compile_preempt_pkg() { # pkg
     cpp_r=1
     for p in $(pgrep dex2oat 2>/dev/null) $(pgrep patchoat 2>/dev/null); do
@@ -384,37 +384,37 @@ compile_preempt_pkg() { # pkg
     done
     return $cpp_r
 }
-# babysit 决定停掉这个包的编译：停到了才记原因（compile.abort）、算 killed；没停到下一轮再试
-compile_babysit_stop() { # 原因 包 日志
+# babysit decided to stop this package's compile: only once actually stopped, record the reason (compile.abort) and count it as killed; if not stopped, retry next round
+compile_babysit_stop() { # reason pkg log
     if compile_preempt_pkg "$2"; then
         t "$3"; echo "$1" > $W/compile.abort; killed=$1
     elif [ "$cbs_miss" != "$1" ]; then
         cbs_miss=$1; t "compile: wanted to stop dexopt of $2 ($1) but found no dex2oat / patchoat for it yet, retrying"
     fi
 }
-# dex2oat 是 Android 的 installd 起的，不是我们的子进程：自己的 nice 管不到它。编译期间每 2 秒把所有
-# dex2oat 线程调成 nice 19 + IO 空闲（ionice -c3；没有 ionice 就只调 nice）。内存低到危险时直接杀掉 dex2oat：
-# 编译失败只是应用继续用解释执行，总比让 lowmemorykiller 杀前台应用或让机器换页卡死好。
-compile_babysit() { # cmd 的 pid [包]
+# dex2oat is started by Android's installd, not our child process: our own nice doesn't reach it. While compiling, every 2 s set all
+# dex2oat threads to nice 19 + idle IO (ionice -c3; just nice without ionice). When memory gets dangerously low, kill dex2oat outright:
+# a failed compile only means the app keeps running interpreted, better than lowmemorykiller killing the foreground app or the device thrashing.
+compile_babysit() { # cmd pid [pkg]
     killed=; cbs_miss=; t0=$(cut -d. -f1 /proc/uptime)
-    # 没有能用代码的应用（compile_nocode，开始编之前判断：-f 一开始就把旧 odex 删了）：到了前台 / 起了进程也不停
+    # Apps without usable code (compile_nocode, decided before compiling starts: -f deletes the old odex right away): don't stop even if it comes to the front / starts a process
     nocode=; [ -n "$2" ] && [ -f $W/compile.nocode_now ] && nocode=1
     while kill -0 "$1" 2>/dev/null; do
-        # 已经决定停：cmd 还没返回时每一轮都再停一次这个包的 dex2oat / patchoat，不记日志
+        # Already decided to stop: while cmd hasn't returned, stop this package's dex2oat / patchoat again every round, without logging
         [ -n "$2" ] && [ -n "$killed" ] && [ "$killed" != memory ] && compile_preempt_pkg "$2"
-        # 正在编的应用被打开到了前台：停掉，等它离开前台再编（compile_one 重新排队）
+        # The app being compiled was opened into the foreground: stop and compile after it leaves the foreground (compile_one requeues)
         if [ -n "$2" ] && [ -z "$killed" ] && [ -z "$nocode" ] && [ "$(compile_fg)" = "$2" ]; then
             compile_babysit_stop foreground "$2" "compile: $2 came to the foreground, stopping its dexopt (will finish after it leaves the foreground)"
         fi
-        # 编着的时候这个应用起了进程（点开了 / 后台服务被拉起）：它拿到的是没写完的 odex，停掉，等它退出再编
+        # The app started a process mid-compile (opened / background service started): it gets an unfinished odex; stop and compile after it exits
         if [ -n "$2" ] && [ -z "$killed" ] && [ -z "$nocode" ] && compile_app_running "$2"; then
             compile_babysit_stop running "$2" "compile: $2 started while it was being compiled, stopping its dexopt (will finish after it exits)"
         fi
-        # 用户在用、内存紧：停掉，等空闲再编
+        # User active, memory tight: stop and compile when idle
         if [ -n "$2" ] && [ -z "$killed" ] && compile_user_active && [ "$(mem_avail_mb)" -lt "$(compile_active_abort_mb)" ]; then
             compile_babysit_stop busy "$2" "compile: device in use and only $(mem_avail_mb) MB available, stopping dexopt of $2 (will retry when idle)"
         fi
-        # 自己的超时（默认 540 秒，小于 PackageManager 10 分钟看门狗）：超时后无论前面有没有停过都强杀
+        # Our own timeout (default 540 s, below PackageManager's 10-minute watchdog): after the timeout, force-kill regardless of earlier stops
         if [ $(( $(cut -d. -f1 /proc/uptime) - t0 )) -ge ${COMPILE_MAX_S:-540} ]; then
             cbs_k=
             for p in $(pgrep dex2oat 2>/dev/null) $(pgrep patchoat 2>/dev/null); do kill -9 "$p" 2>/dev/null && cbs_k=1; done
@@ -439,8 +439,8 @@ compile_babysit() { # cmd 的 pid [包]
         sleep 2
     done
 }
-# 编译期间硬链接保住原来的 odex / art，避免后台编译时打开应用触发 ClassNotFoundException 或退回解释执行
-compile_oat_dir() { # pkg -> 宿主路径 $SYS/data/app/<包>-N/oat/<isa>
+# During compile, hard links keep the original odex / art, so opening the app during a background compile doesn't hit ClassNotFoundException or fall back to interpreting
+compile_oat_dir() { # pkg -> host path $SYS/data/app/<pkg>-N/oat/<isa>
     cod_d=$(app_dir "$1") || return 1
     for cod_i in arm arm64; do
         [ -d "$SYS/data/app/$cod_d/oat/$cod_i" ] && { echo "$SYS/data/app/$cod_d/oat/$cod_i"; return 0; }
@@ -469,7 +469,7 @@ compile_keep_divert() { # dir ext
     ln -f "$1/base.$2" "$1/.vd-new.$2" 2>/dev/null || return 1
     compile_keep_put "$1" "$2"
 }
-compile_keep_guard() { # cmd 的 pid  oat 目录  输出文件
+compile_keep_guard() { # cmd pid  oat dir  output file
     while kill -0 "$1" 2>/dev/null; do
         compile_keep_divert "$2" odex; compile_keep_divert "$2" art
         [ -f "$2/.vd-new.odex" ] && [ ! -f "$2/base.odex" ] && compile_keep_put "$2" odex
@@ -477,7 +477,7 @@ compile_keep_guard() { # cmd 的 pid  oat 目录  输出文件
     done
     compile_keep_end "$2" "$3"
 }
-compile_keep_end() { # oat 目录  输出文件
+compile_keep_end() { # oat dir  output file
     compile_keep_divert "$1" odex; compile_keep_divert "$1" art
     if grep -q Success "$2" 2>/dev/null && compile_elf_ok "$1/.vd-new.odex"; then
         mv -f "$1/.vd-new.odex" "$1/base.odex"
@@ -492,7 +492,7 @@ compile_keep_end() { # oat 目录  输出文件
     fi
     rm -f "$1"/.vd-keep.* "$1"/.vd-new.* "$1"/.vd-tmp.* 2>/dev/null
 }
-compile_pm_start() { # pkg 输出文件 cmd 参数...
+compile_pm_start() { # pkg output-file cmd args...
     cps_p=$1; cps_out=$2; shift 2
     cps_o=$(compile_keep_begin "$cps_p")
     adb_sh "cmd package compile $*" > "$cps_out" 2>&1 &
@@ -558,15 +558,15 @@ compile_one() { # pkg mode force
     pkg=$1; mode=$2
     dir=$(app_dir "$pkg") || return 1
     rm -f $W/compile.abort
-    # dex2oat 线程数：只有充电 + 空闲（不在用）时用系统默认（最快）；用户在用或用电池时单线程（内存峰值低很多、
-    # 不和前台抢 CPU）；512 MB 机型一律单线程。COMPILE_THREADS 可以强制指定。编完恢复。
+    # dex2oat thread count: system default (fastest) only when charging + idle (not in use); single-threaded when the user is active or on battery (much lower peak memory,
+    # no CPU contention with the foreground); always single-threaded on 512 MB models. COMPILE_THREADS can force a value. Restored after compiling.
     thr=${COMPILE_THREADS:-}
     if [ -z "$thr" ]; then
         if lowmem_ram || compile_user_active || ! compile_charging; then thr=1; fi
     fi
     othr=$(adb_sh "getprop dalvik.vm.dex2oat-threads" 2>/dev/null | tr -d '\r\n')
     [ -n "$thr" ] && adb_sh "setprop dalvik.vm.dex2oat-threads $thr" >/dev/null 2>&1
-    # dex2oat 自带看门狗：9.5 分钟没编完就自杀，超时由 compile_babysit 自己管。
+    # dex2oat's own watchdog: it kills itself if not done in 9.5 min; the timeout is managed by compile_babysit itself.
     oflags=$(adb_sh "getprop dalvik.vm.dex2oat-flags" 2>/dev/null | tr -d '\r\n')
     case "$oflags" in *--no-watch-dog*) ;; '') adb_sh "setprop dalvik.vm.dex2oat-flags --no-watch-dog" >/dev/null 2>&1 ;;
         *) adb_sh "setprop dalvik.vm.dex2oat-flags '$oflags --no-watch-dog'" >/dev/null 2>&1 ;; esac
@@ -607,7 +607,7 @@ compile_one() { # pkg mode force
     esac
     [ "$r" != fail ]
 }
-compile_nap() { # 秒
+compile_nap() { # seconds
     cn_i=0
     while [ $cn_i -lt "$1" ]; do
         alive $W/pid && [ ! -f $W/compile.quit ] || return 1
@@ -626,18 +626,18 @@ compile_worker() {
         last=$(cat $W/compile.last 2>/dev/null)
         if compile_held; then compile_status state=waiting reason=install "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last"; compile_nap 5 || break; continue; fi
         if [ -f $W/frozen ] || [ -f $W/saver_frozen ]; then compile_status state=waiting reason=frozen "index=$idx" "total=$(cat $W/compile.total)" "last=$last"; compile_nap 30 || break; continue; fi
-        if ! compile_battery_ok; then compile_status state=paused reason=battery "index=$idx" "total=$(cat $W/compile.total)" "last=$last" "msg=电量低，应用优化暂停：充电或电量回到 $( [ "$COMPILE_CHARGING_ONLY" = 1 ] && echo ${COMPILE_BATT_MIN:-40} || echo 20) % 以上会继续（没优化完的应用会慢一些）"; t "compile: paused (battery $(kobo_battery 2>/dev/null)%, not charging, need $( [ "$COMPILE_CHARGING_ONLY" = 1 ] && echo ${COMPILE_BATT_MIN:-40} || echo 20)%)"; compile_nap 300 || break; continue; fi
+        if ! compile_battery_ok; then compile_status state=paused reason=battery "index=$idx" "total=$(cat $W/compile.total)" "last=$last" "msg=$(L "Battery low, app optimisation paused: it resumes when charging or above $( [ "$COMPILE_CHARGING_ONLY" = 1 ] && echo ${COMPILE_BATT_MIN:-40} || echo 20) % (apps not yet optimised will be a bit slower)" "电量低，应用优化暂停：充电或电量回到 $( [ "$COMPILE_CHARGING_ONLY" = 1 ] && echo ${COMPILE_BATT_MIN:-40} || echo 20) % 以上会继续（没优化完的应用会慢一些）")"; t "compile: paused (battery $(kobo_battery 2>/dev/null)%, not charging, need $( [ "$COMPILE_CHARGING_ONLY" = 1 ] && echo ${COMPILE_BATT_MIN:-40} || echo 20)%)"; compile_nap 300 || break; continue; fi
         tot=$(cat $W/compile.total 2>/dev/null)
         if [ -f $W/compile.needidle ] && compile_user_active; then
-            compile_status state=waiting reason=你在用机器，等空闲时再优化 code=busy "index=$idx" "total=$tot" "last=$last" "msg=你在用机器，等空闲时再优化"; compile_nap 30 || break; continue
+            cr_m=$(L "You're using the device; will optimise when idle" "你在用机器，等空闲时再优化"); compile_status state=waiting "reason=$cr_m" code=busy "index=$idx" "total=$tot" "last=$last" "msg=$cr_m"; compile_nap 30 || break; continue
         fi
-        if alive $W/aot.pid; then compile_status state=waiting reason=正在优化桌面，稍后继续 code=busy "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last" "msg=正在优化桌面，稍后继续"; compile_nap 5 || break; continue; fi
-        # 用户正开着别的应用（读书 / 漫画 / 网页）时不开始新的 AOT：dex2oat 再 nice 19 也会占一个核和 eMMC，
-        # 微信读书的 :seg 分词被拖慢就会连带主线程 ANR（ANR 线程栈：main 卡在 getAllUrl 的 binder 里）。
-        # 回到桌面 / 空闲后再编，应用的 AOT 晚一点不影响使用。
+        if alive $W/aot.pid; then cr_m=$(L "Optimising the launcher; will continue shortly" "正在优化桌面，稍后继续"); compile_status state=waiting "reason=$cr_m" code=busy "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last" "msg=$cr_m"; compile_nap 5 || break; continue; fi
+        # While the user has another app open (books / comics / web) don't start a new AOT: even at nice 19 dex2oat takes a core and the eMMC,
+        # and slowing WeRead's :seg segmentation drags the main thread into ANR too (ANR stack: main stuck in getAllUrl's binder call).
+        # Compile after returning to the launcher / idle; app AOT a little later doesn't hurt.
         case "$(compile_fg)" in
             ''|com.veradroid.home) ;;
-            *) compile_status state=waiting reason=你在用应用，回桌面后再优化 code=busy "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last" "msg=你在用应用，回桌面后再优化"; compile_nap 30 || break; continue ;;
+            *) cr_m=$(L "You're using an app; will optimise after you return home" "你在用应用，回桌面后再优化"); compile_status state=waiting "reason=$cr_m" code=busy "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last" "msg=$cr_m"; compile_nap 30 || break; continue ;;
         esac
         fg=$(compile_fg); line=; crun=
         while read -r cl_p cl_f; do
@@ -652,16 +652,16 @@ compile_worker() {
         if [ -z "$line" ] && [ -n "$crun" ]; then
             compile_bg_kill $crun
             cr1=${crun# }; cr1=${cr1%% *}
-            compile_status state=waiting reason=等应用退出后再优化 code=running "pkg=$cr1" "index=$idx" "total=$tot" "last=$last" "msg=等应用退出后再优化"
+            cr_m=$(L "Will optimise after the app exits" "等应用退出后再优化"); compile_status state=waiting "reason=$cr_m" code=running "pkg=$cr1" "index=$idx" "total=$tot" "last=$last" "msg=$cr_m"
             compile_nap 30 || break; continue
         fi
         if [ -z "$line" ]; then
-            compile_status state=waiting reason=等你不用这个应用时再优化 code=foreground "pkg=$fg" "index=$idx" "total=$tot" "last=$last" "msg=等你不用这个应用时再优化"
+            cr_m=$(L "Will optimise when you're not using this app" "等你不用这个应用时再优化"); compile_status state=waiting "reason=$cr_m" code=foreground "pkg=$fg" "index=$idx" "total=$tot" "last=$last" "msg=$cr_m"
             compile_nap 10 || break; continue
         fi
         if ! compile_mem_ok; then
             if compile_user_active; then
-                compile_status state=waiting reason=你在用机器、内存不多，等空闲时再优化 code=busy "index=$idx" "total=$tot" "last=$last" "msg=你在用机器、内存不多，等空闲时再优化"
+                cr_m=$(L "You're using the device and memory is low; will optimise when idle" "你在用机器、内存不多，等空闲时再优化"); compile_status state=waiting "reason=$cr_m" code=busy "index=$idx" "total=$tot" "last=$last" "msg=$cr_m"
                 compile_nap 30 || break; continue
             fi
             compile_status state=waiting reason=memory "index=$idx" "total=$tot" "last=$last"
@@ -689,8 +689,8 @@ compile_worker() {
     compile_status state=idle "last=$(cat $W/compile.last 2>/dev/null)" "done=$idx"
     [ -s $CQ ] || rm -f $W/compile.total $W/compile.index
 }
-# 命令：compile all | compile <包>
-# 用户明确要求的编译在 APP_COMPILE=off 时也做（子 shell 里临时改成 speed，不影响命令监听进程自己的设置）
+# Command: compile all | compile <pkg>
+# Compiles the user explicitly asked for also run with APP_COMPILE=off (temporarily switched to speed in a subshell, without affecting the command listener's own settings)
 compile_cmd() {
     case "$1" in all) ;; *[!A-Za-z0-9._]*|'') return 1 ;; esac
     (

@@ -29,7 +29,7 @@ final class VeraToast {
         t.setTextColor(Color.BLACK);
         t.setPadding(Ui.dp(a, 18), Ui.dp(a, 12), Ui.dp(a, 18), Ui.dp(a, 12));
         t.setBackground(Ui.frame(a, false));
-        if (Blocks.on(a)) {   // 方块风格：带投影的直角框，粗体字
+        if (Blocks.on(a)) {   // block style: square frame with shadow, bold text
             t.setBackground(Blocks.frame(a));
             Fonts.apply(t, true);
             t.setPadding(Ui.dp(a, 18), Ui.dp(a, 12), Ui.dp(a, 18) + Blocks.shade(a), Ui.dp(a, 12) + Blocks.shade(a));
@@ -50,7 +50,7 @@ final class VeraToast {
             w.setLayout(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setGravity(Gravity.BOTTOM);
             w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-            // 不压暗背景：墨水屏上压暗 = 整屏变灰再变回来，两次全屏重绘
+            // no dimming of the background: on e-ink, dimming = the whole screen goes gray and back, two full-screen redraws
             w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
@@ -59,7 +59,7 @@ final class VeraToast {
     }
 
     /**
-     * 没有 Activity 的时候（下拉面板、服务里）：一个悬浮小窗口（和面板同一种窗口类型），在屏幕下方停 2.2 秒，不抢焦点、不挡点按。
+     * When there is no Activity (pull-down panel, services): a small floating window (same window type as the panel), 2.2 s at the bottom of the screen, never takes focus or blocks taps.
      */
     private static void overlay(Context c, String msg) {
         try {

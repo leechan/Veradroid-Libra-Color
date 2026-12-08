@@ -9,11 +9,11 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * 单手模式（设置 → 桌面 → 单手模式，偏好 onehand，默认关）。
+ * One-handed mode (Settings → Home → One-handed mode, pref onehand, off by default).
  *
- * 只动主页：开着时顶栏（回 Kobo / 搜索 / 快捷设置 / 菜单）和应用网格整体移到屏幕下半部分，上面空出来的地方
- * 放一个大的“下拉面板”按钮（亮度、Wi-Fi、刷新……不用再伸到最上边去划）。网格行数按剩下的高度自己重算，
- * 一页少几个应用，翻页照旧。不做动画、不跟手，开关一次只重搭一次主页。
+ * Only affects Home: when on, the top bar (back to Kobo / search / quick settings / menu) and the app grid move to the lower half of the screen as a whole; the space freed
+ * at the top holds a large "pull-down panel" button (brightness, Wi-Fi, refresh... no need to reach the top edge to swipe). The grid recomputes its rows from the remaining height,
+ * a few fewer apps per page, paging as before. No animation, no finger tracking; toggling rebuilds Home just once.
  */
 final class OneHand {
     private OneHand() { }
@@ -22,7 +22,7 @@ final class OneHand {
 
     static boolean on(Activity a) { return Store.prefs(a, "home").getBoolean(KEY, false); }
 
-    /** 主页最上面插的那一块（占屏幕高度的 40%）。关着时返回 null，什么都不加。 */
+    /** The block inserted at the very top of Home (40% of the screen height). Returns null when off, adding nothing. */
     static View topSpacer(final Activity a) {
         if (!on(a)) return null;
         LinearLayout box = new LinearLayout(a);
@@ -31,11 +31,11 @@ final class OneHand {
         box.setBackgroundColor(Color.WHITE);
         int h = a.getResources().getDisplayMetrics().heightPixels * 2 / 5;
         box.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h));
-        TextView hint = Ui.text(a, "单手模式：常用按钮在下半屏", 17, false);
+        TextView hint = Ui.text(a, L.s("One-handed mode: common buttons in the lower half", "单手模式：常用按钮在下半屏"), 17, false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, Ui.dp(a, 4), 0, Ui.dp(a, 16));
         box.addView(hint);
-        android.widget.Button pull = Ui.button(a, "打开下拉面板", 22, false, new View.OnClickListener() {
+        android.widget.Button pull = Ui.button(a, L.s("Open pull-down panel", "打开下拉面板"), 22, false, new View.OnClickListener() {
             @Override public void onClick(View v) { Panel.open(a); }
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(a.getResources().getDisplayMetrics().widthPixels * 2 / 3, Ui.dp(a, 72));

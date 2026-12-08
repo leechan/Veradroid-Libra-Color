@@ -1,23 +1,23 @@
 package com.veradroid.home;
 
 /**
- * 阅读器在整本书分完页之前的翻页与动画方向计算。
+ * Page-turn and animation-direction logic for the reader, used before the whole book has been paginated.
  */
 final class ReaderTurn {
     private ReaderTurn() { }
 
-    /** 从 from 开始一页排到哪里（ReaderActivity.pageEnd）。 */
+    /** Where a page starting at from ends (ReaderActivity.pageEnd). */
     interface Cut { int end(String s, int from); }
 
-    /** 跳过页首的空行（每页都不以空行开头）。 */
+    /** Skip blank lines at the top of a page (no page starts with a blank line). */
     static int skipBreaks(String s, int i) {
         while (i < s.length() && (s.charAt(i) == '\n' || s.charAt(i) == '\r')) i++;
         return i;
     }
 
     /**
-     * 这一章里、起点在 before 之前的最后一页的起点；before 前面没有页了返回 -1。
-     * before = Integer.MAX_VALUE：本章最后一页的起点；空章返回 -1。
+     * Start of the last page in this chapter that starts before before; -1 if there is no page before it.
+     * before = Integer.MAX_VALUE: start of the chapter's last page; -1 for an empty chapter.
      */
     static int prevStart(String s, int before, Cut cut) {
         int i = 0, last = -1;
@@ -31,12 +31,12 @@ final class ReaderTurn {
         return last;
     }
 
-    /** 这一页 [start, end) 之后本章还有字吗（没有 = 本章最后一页，下一页要进下一章）。 */
+    /** Is there more text in this chapter after page [start, end)? (No = last page of the chapter; the next page goes into the next chapter.) */
     static boolean chapterHasMore(String s, int end) {
         return skipBreaks(s, Math.max(0, end)) < s.length();
     }
 
-    /** 显示桥 SWIPE 的方向（0 下 1 上 2 左 3 右），-1 = 不动画。mode：0 关、1 跟随、2 左、3 右、4 上、5 下。 */
+    /** Direction for the display bridge SWIPE (0 down, 1 up, 2 left, 3 right); -1 = no animation. mode: 0 off, 1 follow, 2 left, 3 right, 4 up, 5 down. */
     static int slideDir(int mode, boolean noSwipe, int dir) {
         if (mode <= 0 || mode > 5 || noSwipe) return -1;
         switch (mode) {

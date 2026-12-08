@@ -86,7 +86,7 @@ final class WebFiles {
         if (p.equals("/api/theme/icon/clear")) return false;   // WebAdmin
         JSONObject b;
         try { b = new JSONObject(new String(t.body(r, in, p.equals("/api/fs/text") ? TEXT_MAX * 6 + 4096 : 16384), "UTF-8")); }
-        catch (Exception e) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", "请求太大或格式不对")); return true; }
+        catch (Exception e) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", L.s("Request too large or malformed", "请求太大或格式不对"))); return true; }
         JSONObject res;
         if (p.equals("/api/fs/move")) res = move(b);
         else if (p.equals("/api/fs/mkdirp")) res = mkdirp(b.optString("root"), b.optString("path"), b.optString("rel"));
@@ -96,7 +96,7 @@ final class WebFiles {
         else if (p.equals("/api/theme/gallery/delete")) res = galleryDelete(b.optString("name"));
         else if (p.equals("/api/theme/icon/set")) res = iconSet(b.optString("pkg"), b.optString("name"));
         else if (p.equals("/api/app/compile")) res = compile(b.optString("pkg"));
-        else res = Transfer.obj("ok", false, "msg", "不支持");
+        else res = Transfer.obj("ok", false, "msg", L.s("Not supported", "不支持"));
         Transfer.json(out, 200, res);
         return true;
     }
@@ -116,39 +116,39 @@ final class WebFiles {
         boolean copy = b.optBoolean("copy", false);
         JSONArray names = b.optJSONArray("names");
         File sd = WebAdmin.resolve(sr, sp), dd = WebAdmin.resolve(dr, dp);
-        if (sd == null || !sd.isDirectory()) return err("原来的文件夹不存在");
-        if (dd == null || !dd.isDirectory()) return err("目标文件夹不存在");
+        if (sd == null || !sd.isDirectory()) return err(L.s("The source folder does not exist", "原来的文件夹不存在"));
+        if (dd == null || !dd.isDirectory()) return err(L.s("The target folder does not exist", "目标文件夹不存在"));
         if (!copy) { String ro = WebAdmin.readOnlyWhy(sr, sd); if (ro != null) return err(ro); }
         String ro2 = WebAdmin.readOnlyWhy(dr, dd);
-        if (ro2 != null) return err("目标文件夹：" + ro2);
-        if (names == null || names.length() == 0 || names.length() > 500) return err("没有选文件");
+        if (ro2 != null) return err(L.s("Target folder: ", "目标文件夹：") + ro2);
+        if (names == null || names.length() == 0 || names.length() > 500) return err(L.s("No files selected", "没有选文件"));
         String ddc = dd.getCanonicalPath();
         int done = 0;
         JSONArray failed = new JSONArray();
         for (int i = 0; i < names.length(); i++) {
             String n = names.optString(i);
-            if (n.length() == 0 || n.indexOf('/') >= 0 || n.startsWith(".") || WebAdmin.isProtected(n) || specialRootEntry(sr, sd, n)) { failed.put(n + "（受保护）"); continue; }
+            if (n.length() == 0 || n.indexOf('/') >= 0 || n.startsWith(".") || WebAdmin.isProtected(n) || specialRootEntry(sr, sd, n)) { failed.put(n + L.s(" (protected)", "（受保护）")); continue; }
             File f = WebAdmin.resolve(sr, (sp == null ? "" : sp) + "/" + n);
-            if (f == null || !f.exists()) { failed.put(n + "（不存在或是链接）"); continue; }
+            if (f == null || !f.exists()) { failed.put(n + L.s(" (missing or a link)", "（不存在或是链接）")); continue; }
             String fc = f.getCanonicalPath();
-            if (f.isDirectory() && (ddc.equals(fc) || ddc.startsWith(fc + "/"))) { failed.put(n + "（不能放进它自己里面）"); continue; }
-            if (!copy && sd.getCanonicalPath().equals(ddc)) { failed.put(n + "（已经在这个文件夹里）"); continue; }
-            if (f.isDirectory() && (WebAdmin.readOnlyWhy(sr, f) != null || lockedInside(f, 0, new int[] { 200000 }))) { failed.put(n + "（里面有脚本或受保护的文件）"); continue; }
+            if (f.isDirectory() && (ddc.equals(fc) || ddc.startsWith(fc + "/"))) { failed.put(n + L.s(" (cannot go inside itself)", "（不能放进它自己里面）")); continue; }
+            if (!copy && sd.getCanonicalPath().equals(ddc)) { failed.put(n + L.s(" (already in this folder)", "（已经在这个文件夹里）")); continue; }
+            if (f.isDirectory() && (WebAdmin.readOnlyWhy(sr, f) != null || lockedInside(f, 0, new int[] { 200000 }))) { failed.put(n + L.s(" (contains scripts or protected files)", "（里面有脚本或受保护的文件）")); continue; }
             File target = unique(dd, n);
             boolean ok = !copy && f.renameTo(target);
-            if (!ok) {   // 复制；或者跨文件系统的移动（Android 存储 <-> Kobo 书库）：复制后删除
+            if (!ok) {   // copy; or a move across file systems (Android storage <-> Kobo library): copy, then delete
                 long need = f.isDirectory() ? size(f, 0) : f.length();
-                if (need > dd.getUsableSpace() - 64L * 1024 * 1024) { failed.put(n + "（空间不够）"); continue; }
-                // 移动时隐藏文件也搬过去：后面会把原文件夹整个删掉，以前 .nomedia、应用的点文件就这样丢了（lockedInside 已经拦下了危险的点文件）
+                if (need > dd.getUsableSpace() - 64L * 1024 * 1024) { failed.put(n + L.s(" (not enough space)", "（空间不够）")); continue; }
+                // A move takes hidden files along too: the source folder is deleted afterwards, and .nomedia / apps' dotfiles used to get lost that way (lockedInside has already stopped the dangerous dotfiles)
                 int[] skipped = { 0 };
                 ok = copyTree(f, target, 0, !copy, skipped);
                 if (!ok) deleteTree(target, 0);
-                else if (!copy && skipped[0] > 0) { failed.put(n + "（已复制过去；里面有隐藏的文件夹或脚本没有搬，原文件夹留着）"); continue; }
+                else if (!copy && skipped[0] > 0) { failed.put(n + L.s(" (copied; hidden folders or scripts inside were not moved, so the original folder stays)", "（已复制过去；里面有隐藏的文件夹或脚本没有搬，原文件夹留着）")); continue; }
                 else if (!copy) ok = deleteTree(f, 0);
             }
             if (ok) done++; else failed.put(n);
         }
-        return Transfer.obj("ok", failed.length() == 0, "done", done, "failed", failed, "msg", failed.length() == 0 ? "" : "有些没有完成");
+        return Transfer.obj("ok", failed.length() == 0, "done", done, "failed", failed, "msg", failed.length() == 0 ? "" : L.s("Some items were not done", "有些没有完成"));
     }
 
     static boolean lockedInside(File d, int depth, int[] budget) {
@@ -158,7 +158,7 @@ final class WebFiles {
         for (File f : fs) {
             if (WebAdmin.isLink(f)) continue;
             String n = f.getName();
-            // 普通的隐藏文件（.DS_Store、.nomedia…）不算：复制时本来就跳过；以点开头的 .sh 照样拦
+            // ordinary hidden files (.DS_Store, .nomedia…) do not count: copying skips them anyway; a dot-prefixed .sh is still blocked
             if (n.startsWith(".") && !Transfer.isScript(n.substring(1)) && !WebAdmin.isProtected(n.substring(1))) continue;
             if (WebAdmin.isProtected(n)) return true;
             if (f.isDirectory() && lockedInside(f, depth + 1, budget)) return true;
@@ -194,7 +194,7 @@ final class WebFiles {
             if (fs == null) return false;
             for (File f : fs) {
                 String fn = f.getName();
-                // 点文件只搬普通文件（不搬隐藏文件夹：lockedInside 不检查它们里面），脚本 / 受保护的名字永远不搬
+                // dotfiles: only plain files are moved (not hidden folders: lockedInside does not look inside them); scripts / protected names never
                 if (WebAdmin.isLink(f) || (fn.startsWith(".") && (!dots || f.isDirectory() || Transfer.isScript(fn.substring(1)) || WebAdmin.isProtected(fn.substring(1))))) {
                     if (dots && !WebAdmin.isLink(f)) skipped[0]++;
                     continue;
@@ -230,25 +230,25 @@ final class WebFiles {
 
     private JSONObject mkdirp(String which, String path, String rel) throws Exception {
         File d = WebAdmin.resolve(which, path);
-        if (d == null || !d.isDirectory()) return err("文件夹不存在");
-        if (rel == null || rel.length() == 0 || rel.length() > 1024) return err("路径不对");
+        if (d == null || !d.isDirectory()) return err(L.s("Folder does not exist", "文件夹不存在"));
+        if (rel == null || rel.length() == 0 || rel.length() > 1024) return err(L.s("Invalid path", "路径不对"));
         String sub = path == null ? "" : path;
         for (String seg : rel.split("/")) {
             if (seg.length() == 0) continue;
             String n = WebAdmin.checkName(seg);
-            if (n == null) return err("文件夹名字不能用：" + seg);
+            if (n == null) return err(L.s("Folder name not allowed: ", "文件夹名字不能用：") + seg);
             File cur = WebAdmin.resolve(which, sub);
-            if (cur == null) return err("路径不对");
+            if (cur == null) return err(L.s("Invalid path", "路径不对"));
             String ro = WebAdmin.readOnlyWhy(which, cur);
             if (ro != null) return err(ro);
             File next = new File(cur, n);
             if (!next.exists()) {
-                if (!next.mkdir()) return err("建不了文件夹 " + n);
+                if (!next.mkdir()) return err(L.s("Could not create folder ", "建不了文件夹 ") + n);
                 next.setReadable(true, false); next.setWritable(true, false); next.setExecutable(true, false);
             }
             sub = sub.length() == 0 ? n : sub + "/" + n;
             File chk = WebAdmin.resolve(which, sub);
-            if (chk == null || !chk.isDirectory()) return err("“" + n + "”已经是一个文件，或者是链接");
+            if (chk == null || !chk.isDirectory()) return err(L.s("\"" + n + "\" is already a file, or a link", "“" + n + "”已经是一个文件，或者是链接"));
         }
         return Transfer.obj("ok", true, "path", sub);
     }
@@ -271,18 +271,18 @@ final class WebFiles {
 
     private void zip(String which, String path, String namesJson, OutputStream out) throws Exception {
         File d = WebAdmin.resolve(which, path);
-        if (d == null || !d.isDirectory()) { Transfer.json(out, 404, err("文件夹不存在")); return; }
+        if (d == null || !d.isDirectory()) { Transfer.json(out, 404, err(L.s("Folder does not exist", "文件夹不存在"))); return; }
         List<Item> items = new ArrayList<Item>();
         long[] total = { 0 };
         String zipName;
         if (namesJson == null || namesJson.length() == 0) {
-            zipName = d.equals(WebAdmin.rootDir(which)) ? ("kindle".equals(which) ? "Kobo书库" : "Android存储") : d.getName();
+            zipName = d.equals(WebAdmin.rootDir(which)) ? ("kindle".equals(which) ? L.s("Kobo-library", "Kobo书库") : L.s("Android-storage", "Android存储")) : d.getName();
             collect(d, zipName + "/", items, total, 0);
         } else {
             JSONArray names;
-            try { names = new JSONArray(namesJson); } catch (Exception e) { Transfer.json(out, 400, err("参数不对")); return; }
-            if (names.length() == 0 || names.length() > 500) { Transfer.json(out, 400, err("没有选文件")); return; }
-            zipName = names.length() == 1 ? names.optString(0) : (d.equals(WebAdmin.rootDir(which)) ? "选中的文件" : d.getName() + "-选中");
+            try { names = new JSONArray(namesJson); } catch (Exception e) { Transfer.json(out, 400, err(L.s("Invalid parameters", "参数不对"))); return; }
+            if (names.length() == 0 || names.length() > 500) { Transfer.json(out, 400, err(L.s("No files selected", "没有选文件"))); return; }
+            zipName = names.length() == 1 ? names.optString(0) : (d.equals(WebAdmin.rootDir(which)) ? L.s("selected-files", "选中的文件") : d.getName() + L.s("-selected", "-选中"));
             for (int i = 0; i < names.length(); i++) {
                 String n = names.optString(i);
                 if (n.length() == 0 || n.indexOf('/') >= 0 || n.startsWith(".") || WebAdmin.isProtected(n)) continue;
@@ -292,8 +292,8 @@ final class WebFiles {
                 else { Item it = new Item(); it.f = f; it.name = n; items.add(it); total[0] += f.length(); }
             }
         }
-        if (items.isEmpty()) { Transfer.json(out, 404, err("没有可以打包的文件（脚本、隐藏文件和链接不会打包）")); return; }
-        if (total[0] > ZIP_MAX) { Transfer.json(out, 413, err("太大了：" + (total[0] >> 20) + " MB，一次最多打包 " + (ZIP_MAX >> 20) + " MB")); return; }
+        if (items.isEmpty()) { Transfer.json(out, 404, err(L.s("Nothing to zip (scripts, hidden files and links are left out)", "没有可以打包的文件（脚本、隐藏文件和链接不会打包）"))); return; }
+        if (total[0] > ZIP_MAX) { Transfer.json(out, 413, err(L.s("Too large: " + (total[0] >> 20) + " MB; at most " + (ZIP_MAX >> 20) + " MB per zip", "太大了：" + (total[0] >> 20) + " MB，一次最多打包 " + (ZIP_MAX >> 20) + " MB"))); return; }
         String fn = zipName + ".zip";
         String ascii = fn.replaceAll("[^A-Za-z0-9._ ()-]", "_");
         String head = "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename=\"" + ascii
@@ -325,47 +325,48 @@ final class WebFiles {
 
     private JSONObject textRead(String which, String path) throws Exception {
         File f = WebAdmin.resolve(which, path);
-        if (f == null || !f.isFile()) return err("没有这个文件");
-        if (WebAdmin.isProtected(f.getName())) return err("这个文件不能在这里打开");
-        if (f.length() > TEXT_MAX) return Transfer.obj("ok", false, "msg", "文件太大（超过 512 KB），请下载后用电脑编辑", "tooBig", true);
+        if (f == null || !f.isFile()) return err(L.s("No such file", "没有这个文件"));
+        if (WebAdmin.isProtected(f.getName())) return err(L.s("This file cannot be opened here", "这个文件不能在这里打开"));
+        if (f.length() > TEXT_MAX) return Transfer.obj("ok", false, "msg", L.s("File too large (over 512 KB); download it and edit it on a computer", "文件太大（超过 512 KB），请下载后用电脑编辑"), "tooBig", true);
         byte[] raw;
-        try { raw = HostReq.read(f, TEXT_MAX + 1); } catch (Exception e) { return err("读不了：" + e.getMessage()); }
+        try { raw = HostReq.read(f, TEXT_MAX + 1); } catch (Exception e) { return err(L.s("Cannot read: ", "读不了：") + e.getMessage()); }
         CharsetDecoder dec = java.nio.charset.Charset.forName("UTF-8").newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT);
         String text;
         try { CharBuffer cb = dec.decode(ByteBuffer.wrap(raw)); text = cb.toString(); }
-        catch (CharacterCodingException e) { return Transfer.obj("ok", false, "msg", "不是 UTF-8 文本，不能在网页里编辑", "binary", true); }
+        catch (CharacterCodingException e) { return Transfer.obj("ok", false, "msg", L.s("Not UTF-8 text; cannot be edited on the web page", "不是 UTF-8 文本，不能在网页里编辑"), "binary", true); }
         File dir = f.getParentFile();
         boolean canEdit = editable(f.getName()) && WebAdmin.readOnlyWhy(which, dir) == null;
         return Transfer.obj("ok", true, "text", text, "size", f.length(), "mtime", f.lastModified(), "editable", canEdit,
-            "why", canEdit ? "" : !editable(f.getName()) ? "这种文件只能查看" : WebAdmin.readOnlyWhy(which, dir));
+            "why", canEdit ? "" : !editable(f.getName()) ? L.s("This kind of file can only be viewed", "这种文件只能查看") : WebAdmin.readOnlyWhy(which, dir));
     }
 
     private JSONObject textWrite(JSONObject b) throws Exception {
         String which = b.optString("root"), path = b.optString("path");
         String text = b.optString("text", null);
-        if (text == null) return err("没有内容");
+        if (text == null) return err(L.s("No content", "没有内容"));
         byte[] data = text.getBytes("UTF-8");
-        if (data.length > TEXT_MAX) return err("太大了：网页里最多编辑 512 KB 的文件");
+        if (data.length > TEXT_MAX) return err(L.s("Too large: the web editor handles files up to 512 KB", "太大了：网页里最多编辑 512 KB 的文件"));
         int slash = path.lastIndexOf('/');
         String dirRel = slash < 0 ? "" : path.substring(0, slash), name = slash < 0 ? path : path.substring(slash + 1);
         File dir = WebAdmin.resolve(which, dirRel);
-        if (dir == null || !dir.isDirectory()) return err("文件夹不存在");
+        if (dir == null || !dir.isDirectory()) return err(L.s("Folder does not exist", "文件夹不存在"));
         String ro = WebAdmin.readOnlyWhy(which, dir);
         if (ro != null) return err(ro);
         boolean create = b.optBoolean("create", false);
         String n = WebAdmin.checkName(name);
-        if (n == null || !editable(n)) return err("只能编辑 " + android.text.TextUtils.join(" / ", TEXT_EXT) + " 文本文件（不能是脚本或隐藏文件）");
+        if (n == null || !editable(n)) return err(L.s("Only " + android.text.TextUtils.join(" / ", TEXT_EXT) + " text files can be edited (no scripts or hidden files)",
+            "只能编辑 " + android.text.TextUtils.join(" / ", TEXT_EXT) + " 文本文件（不能是脚本或隐藏文件）"));
         File f = new File(dir, n);
-        if (create) { if (f.exists()) return err("已经有同名的文件"); }
+        if (create) { if (f.exists()) return err(L.s("A file with that name already exists", "已经有同名的文件")); }
         else {
             File rf = WebAdmin.resolve(which, path);
-            if (rf == null || !rf.isFile()) return err("没有这个文件");
+            if (rf == null || !rf.isFile()) return err(L.s("No such file", "没有这个文件"));
             long mt = b.optLong("mtime", 0);
             if (mt > 0 && rf.lastModified() != mt && !b.optBoolean("force", false))
-                return Transfer.obj("ok", false, "conflict", true, "msg", "这个文件在你打开之后被改过了");
+                return Transfer.obj("ok", false, "conflict", true, "msg", L.s("This file was changed after you opened it", "这个文件在你打开之后被改过了"));
         }
-        if (data.length > dir.getUsableSpace() - 1024 * 1024) return err("空间不够");
+        if (data.length > dir.getUsableSpace() - 1024 * 1024) return err(L.s("Not enough space", "空间不够"));
         File tmp = new File(dir, ".vdedit-" + Long.toHexString(rnd.nextLong()));
         try {
             FileOutputStream o = new FileOutputStream(tmp);
@@ -373,10 +374,11 @@ final class WebFiles {
         } catch (IOException e) {
             tmp.delete();
             String m = String.valueOf(e.getMessage());
-            return err(m.contains("Required key not available") ? "这台 Kobo 的书库是加密的，Android 这边写不进去" : "保存失败：" + m);
+            return err(m.contains("Required key not available") ? L.s("This Kobo's library is encrypted; Android cannot write to it", "这台 Kobo 的书库是加密的，Android 这边写不进去")
+                : L.s("Save failed: ", "保存失败：") + m);
         }
         tmp.setReadable(true, false);
-        if (!tmp.renameTo(f)) { tmp.delete(); return err("保存失败"); }
+        if (!tmp.renameTo(f)) { tmp.delete(); return err(L.s("Save failed", "保存失败")); }
         return Transfer.obj("ok", true, "mtime", f.lastModified(), "size", f.length());
     }
 
@@ -510,10 +512,10 @@ final class WebFiles {
 
     private JSONObject wallSet(String name) throws Exception {
         String n = galleryName(name);
-        if (n == null) return err("图片名字不对");
+        if (n == null) return err(L.s("Invalid image name", "图片名字不对"));
         File f = new File(Theme.USER_WALL, n);
-        if (!f.isFile() || WebAdmin.isLink(f)) return err("图库里没有这张图");
-        final String[] res = { "超时" };
+        if (!f.isFile() || WebAdmin.isLink(f)) return err(L.s("That image is not in the gallery", "图库里没有这张图"));
+        final String[] res = { L.s("Timed out", "超时") };
         final CountDownLatch l = new CountDownLatch(1);
         Theme.setWallpaper(ctx, f, new Theme.Done() { @Override public void done(String e) { res[0] = e; l.countDown(); } });
         l.await(30, TimeUnit.SECONDS);
@@ -522,19 +524,19 @@ final class WebFiles {
 
     private JSONObject galleryDelete(String name) {
         String n = galleryName(name);
-        if (n == null) return err("图片名字不对");
+        if (n == null) return err(L.s("Invalid image name", "图片名字不对"));
         File f = new File(Theme.USER_WALL, n);
-        if (WebAdmin.isLink(f)) return err("不能删除链接");
+        if (WebAdmin.isLink(f)) return err(L.s("Links cannot be deleted", "不能删除链接"));
         return Transfer.obj("ok", f.isFile() && f.delete());
     }
 
     private JSONObject iconSet(String pkg, String name) {
-        if (pkg == null || !pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) return err("包名不对");
-        try { ctx.getPackageManager().getPackageInfo(pkg, 0); } catch (Exception e) { return err("没有这个应用"); }
+        if (pkg == null || !pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) return err(L.s("Invalid package name", "包名不对"));
+        try { ctx.getPackageManager().getPackageInfo(pkg, 0); } catch (Exception e) { return err(L.s("No such app", "没有这个应用")); }
         String n = galleryName(name);
-        if (n == null) return err("图片名字不对");
+        if (n == null) return err(L.s("Invalid image name", "图片名字不对"));
         File f = new File(Theme.USER_WALL, n);
-        if (!f.isFile() || WebAdmin.isLink(f)) return err("图库里没有这张图");
+        if (!f.isFile() || WebAdmin.isLink(f)) return err(L.s("That image is not in the gallery", "图库里没有这张图"));
         String e = Theme.setIcon(pkg, f);
         return e == null ? Transfer.obj("ok", true) : err(e);
     }
@@ -557,8 +559,8 @@ final class WebFiles {
 
     private JSONObject compile(String pkg) {
         if ("all".equals(pkg)) { HostLink.cmd("compile all"); return Transfer.obj("ok", true); }
-        if (pkg == null || !pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+") || pkg.length() > 200) return err("包名不对");
-        try { ctx.getPackageManager().getPackageInfo(pkg, 0); } catch (Exception e) { return err("没有这个应用"); }
+        if (pkg == null || !pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+") || pkg.length() > 200) return err(L.s("Invalid package name", "包名不对"));
+        try { ctx.getPackageManager().getPackageInfo(pkg, 0); } catch (Exception e) { return err(L.s("No such app", "没有这个应用")); }
         HostLink.cmd("compile " + pkg);
         return Transfer.obj("ok", true);
     }

@@ -28,14 +28,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 书库的数据：进程里只有一份，书库页用它。主页上不再有书，所以第一次打开书库（或主页闲下来预先搭书库）时才读索引。
+ * Library data: one copy per process, used by the library page. Books are no longer on the home page, so the index is only read the first time the library opens (or when home pre-builds the library while idle).
  *
- * 为什么不放在页面里：页面切换必须一帧画完，不能先画空页、几百毫秒后再把书和封面补上（墨水屏上就是刷两次）。
- * 所以书单、书名、作者都存一份索引（偏好文件 libidx），进程一起来就同步读进来；扫目录（/mnt/us 是 FUSE，会卡）
- * 永远在后台做，扫完和手里的一样就什么都不动。封面只在内存里留最近用到的几十张，磁盘上有缩好的 PNG，
- * 翻到新一页时同步解码（每张几毫秒），没生成过的才后台生成、生成完合并成一次重画。
+ * Why not keep it in the page: a page switch must be drawn in one frame, not as an empty page with books and covers filled in a few hundred ms later (that's two refreshes on e-ink).
+ * So the book list, titles and authors are kept in an index (pref file libidx) that is read synchronously when the process starts; scanning directories (/mnt/us is FUSE and stalls)
+ * always happens in the background, and if the result matches what we have nothing changes. Only the few dozen most recently used covers stay in memory; scaled PNGs are on disk
+ * and decoded synchronously when turning to a new page (a few ms each); only covers never generated are made in the background, merged into a single redraw when done.
  *
- * 除了标明“后台”的方法，其余都只在主线程调用。
+ * Except for methods marked "background", everything is called on the main thread only.
  */
 final class Lib {
     private Lib() { }
@@ -49,12 +49,12 @@ final class Lib {
         String title, author = "";
         long mtime, size;
         int percent;          // 0..100
-        boolean done;         // 用户标为已读
-        long lastRead;        // 上次打开的时间；0 = 没打开过
-        boolean noCover;      // 生成过，确实没有封面（TXT 等）
+        boolean done;         // user marked as read
+        long lastRead;        // last opened time; 0 = never opened
+        boolean noCover;      // generated, and really has no cover (TXT etc.)
         Book(String p) { path = p; file = new File(p); title = base(file.getName()); }
         String ext() { return Lib.ext(file.getName()); }
-        /** 排“最近”用：读过的按上次打开，没读过的按放进来的时间。 */
+        /** For "Recent" sorting: read books by last opened, unread ones by when they were added. */
         long recent() { return Math.max(lastRead, mtime); }
         boolean builtin() {
             String n = path.toLowerCase(Locale.US);
@@ -86,7 +86,7 @@ final class Lib {
 
     // ------------------------------------------------------------------ index + progress
 
-    /** 进程起来后第一次用：从索引里同步读出书单（不碰 FUSE），再读一遍进度。 */
+    /** First use after the process starts: read the book list synchronously from the index (no FUSE access), then read progress. */
     static void load(Context c) {
         if (loaded) return;
         loaded = true;
@@ -118,7 +118,7 @@ final class Lib {
         } catch (Throwable ignored) { }
     }
 
-    /** 重新读阅读进度（阅读器写在 reader 偏好里）。返回有没有变。 */
+    /** Re-read reading progress (the reader writes it to the reader prefs). Returns whether anything changed. */
     static boolean refreshProgress(Context c) {
         boolean ch = false;
         try {
@@ -127,7 +127,7 @@ final class Lib {
                 int at = p.getInt("p:" + b.path, 0), total = p.getInt("t:" + b.path, 0);
                 boolean done = p.getBoolean("d:" + b.path, false);
                 int pct = done ? 100 : total > 0 ? Math.min(100, (at + 1) * 100 / total) : 0;
-                long r = p.getLong("r:" + b.path, total > 0 ? 1 : 0);   // 旧版本读过的书没有时间，只知道读过
+                long r = p.getLong("r:" + b.path, total > 0 ? 1 : 0);   // books read by old versions have no time, only that they were read
                 if (pct != b.percent || done != b.done || r != b.lastRead) ch = true;
                 b.percent = pct; b.done = done; b.lastRead = r;
             }
@@ -151,7 +151,7 @@ final class Lib {
 
     // ------------------------------------------------------------------ scan (background)
 
-    /** 后台重新扫一遍书的目录；和手里的一样就不通知任何人。minAgeMs：离上次扫描不到这么久就不扫。 */
+    /** Rescan the book directories in the background; nobody is notified if the result matches what we have. minAgeMs: skip if the last scan was less than this long ago. */
     static void scan(Context c, long minAgeMs) {
         final Context app = c.getApplicationContext();
         load(app);
@@ -162,7 +162,7 @@ final class Lib {
         worker.execute(new Runnable() {
             @Override public void run() {
                 final List<Book> found = new ArrayList<Book>();
-                final List<Object[]> updates = new ArrayList<Object[]>();   // 旧书文件变了：{book, mtime, size, info}
+                final List<Object[]> updates = new ArrayList<Object[]>();   // existing book file changed: {book, mtime, size, info}
                 final boolean[] differs = { false };
                 final java.util.HashSet<String> seen = new java.util.HashSet<String>();
                 try {
@@ -170,7 +170,7 @@ final class Lib {
                                     new File(Transfer.KINDLE), new File(Transfer.KINDLE + "/Downloads") };
                     List<File[]> lists = new ArrayList<File[]>();
                     for (File dir : dirs) lists.add(dir.listFiles());
-                    lists.add(history(app));   // 在“文件”里从别的文件夹打开读过的书也算书库里的书（不然“最近阅读”永远没有它）
+                    lists.add(history(app));   // books opened from other folders in "Files" also count as library books (otherwise "Recently read" would never show them)
                     for (File[] fs : lists) {
                         if (fs == null) continue;
                         for (File f : fs) {
@@ -224,7 +224,7 @@ final class Lib {
         });
     }
 
-    /** 阅读器读过（有上次阅读时间）、还在的书，不管在哪个文件夹。后台线程调。 */
+    /** Books the reader has read (have a last-read time) that still exist, in any folder. Called on a background thread. */
     private static File[] history(Context c) {
         List<File> out = new ArrayList<File>();
         try {
@@ -237,7 +237,7 @@ final class Lib {
         return out.toArray(new File[0]);
     }
 
-    /** 打开了一本书库里还没有的书（“文件”里别的文件夹）：马上加进书库，回到主页“最近阅读”里就有它（不等下一次扫描）。 */
+    /** A book not yet in the library was opened (another folder in "Files"): add it right away so it shows in "Recently read" back on home (without waiting for the next scan). */
     static void adopt(Context c, Book b) {
         if (!loaded || known.containsKey(b.path) || !isBook(b.file.getName())) return;
         try {
@@ -249,10 +249,10 @@ final class Lib {
         books.add(b);
         known.put(b.path, b);
         saveIndex(c);
-        version++;   // 不通知页面（正要打开阅读器，主页这时别重画）；回到主页时按签名重搭
+        version++;   // don't notify pages (the reader is about to open, home shouldn't redraw now); rebuilt by signature when returning home
     }
 
-    /** “最近阅读”：读过的书按上次阅读时间排（最新的在前）；不够 n 本再用最近放进来的没读过的书补上。 */
+    /** "Recently read": read books by last read time (newest first); if fewer than n, fill up with the most recently added unread books. */
     static List<Book> recentlyRead(int n) {
         List<Book> read = new ArrayList<Book>(), unread = new ArrayList<Book>();
         for (Book b : books) (b.lastRead > 1 ? read : unread).add(b);
@@ -302,21 +302,21 @@ final class Lib {
         try { return ((ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).isLowRamDevice(); } catch (Throwable t) { return false; }
     }
 
-    /** 封面只有一种尺寸（书库三列时一格的宽度），列表视图的小封面由它缩放。 */
+    /** Covers come in one size only (one cell wide in the 3-column library); the small covers in list view are scaled from it. */
     static int coverW(Context c) {
         int screen = c.getResources().getDisplayMetrics().widthPixels;
         int pad = Ui.dp(c, 14) * 2 + Ui.dp(c, 10) * 2;
         int natural = Math.max(120, (screen - pad - Ui.dp(c, 8) * 2) / 3);
-        // 以前小内存机型封顶 180（那时每本书常驻一张）；现在内存里最多二十来张，用格子的实际宽度，不再放大发虚
+        // Low-memory models used to be capped at 180 (back when every book kept one in memory); now at most twenty-odd are in memory, so use the real cell width instead of upscaling and blurring
         return Math.min(natural, 400);
     }
     static int coverH(Context c) { return coverW(c) * 3 / 2; }
 
     private static int capCovers = 18;
-    /** 内存里最多留这么多张（按最近用到的顺序）：PW6 上一张约 470 KB，6 寸机型约 320 KB；小内存 18 张，其余 24 张。 */
+    /** Keep at most this many in memory (most recently used order): about 470 KB each on PW6, about 320 KB on 6-inch models; 18 on low-memory devices, 24 otherwise. */
     private static final LinkedHashMap<String, Bitmap> covers = new LinkedHashMap<String, Bitmap>(32, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) { return size() > capCovers; }
-        // 挤出去的不 recycle：可能还挂在某个不可见的格子上，等它被换掉后由 GC 回收
+        // Evicted ones are not recycled: one may still be attached to an invisible cell; GC reclaims it once replaced
     };
 
     private static File coverFile(Context c, Book b) {
@@ -325,7 +325,7 @@ final class Lib {
         return new File(dir, key + ".png");
     }
 
-    /** 同步拿封面：内存里有就用，否则解码磁盘上缩好的那张。都没有返回 null（需要的话调 generate）。 */
+    /** Get a cover synchronously: from memory if present, otherwise decode the scaled one on disk. Returns null if neither exists (call generate if needed). */
     static Bitmap cover(Context c, Book b) {
         Bitmap bm = covers.get(b.path);
         if (bm != null && !bm.isRecycled()) return bm;
@@ -334,14 +334,14 @@ final class Lib {
             File f = coverFile(c, b);
             if (!f.isFile()) return null;
             BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inPreferredConfig = Bitmap.Config.RGB_565;   // 每像素 2 字节；墨水屏只有灰度，看不出差别
+            o.inPreferredConfig = Bitmap.Config.RGB_565;   // 2 bytes per pixel; e-ink is greyscale only, no visible difference
             bm = BitmapFactory.decodeFile(f.getAbsolutePath(), o);
             if (bm != null) covers.put(b.path, bm);
             return bm;
         } catch (Throwable t) { return null; }
     }
 
-    /** 这本书的封面还没生成过（既不在磁盘上，也没标记为“没有封面”）。 */
+    /** This book's cover has never been generated (not on disk, and not marked "no cover"). */
     static boolean coverMissing(Context c, Book b) {
         if (b.noCover) return false;
         Bitmap bm = covers.get(b.path);
@@ -350,7 +350,7 @@ final class Lib {
 
     private static final java.util.HashSet<String> generating = new java.util.HashSet<String>();
 
-    /** 后台给这些书生成封面缩略图；全部做完后只通知一次（一次重画）。 */
+    /** Generate cover thumbnails for these books in the background; notify only once when all are done (one redraw). */
     static void generate(Context c, List<Book> want) {
         final Context app = c.getApplicationContext();
         capCovers = lowRam(app) ? 18 : 24;
@@ -411,19 +411,19 @@ final class Lib {
 
     // ------------------------------------------------------------------ open / delete
 
-    /** 点一本书：直接进阅读器，回到上次的位置。只有用户自己在菜单里选了“每次询问”才问。 */
+    /** Tap a book: go straight into the reader at the last position. Only asks if the user chose "Ask every time" in the menu. */
     static void open(final Activity a, final Book b) {
         String def = Store.prefs(a, "home").getString("reader_default", "builtin");
         if (!b.builtin() || ("koreader".equals(def) && koreaderInstalled(a))) { openKoreader(a, b); return; }
         if ("ask".equals(def)) {
             new VeraDialog.Builder(a).title(b.title)
-                .items(new String[] { "用 VeraDroid 阅读器", koreaderInstalled(a) ? "用 KOReader 打开" : "安装 KOReader" }, new VeraDialog.OnPick() {
+                .items(new String[] { L.s("Open in VeraDroid reader", "用 VeraDroid 阅读器"), koreaderInstalled(a) ? L.s("Open in KOReader", "用 KOReader 打开") : L.s("Install KOReader", "安装 KOReader") }, new VeraDialog.OnPick() {
                     @Override public void onPick(int which) {
                         if (which == 0) openBuiltin(a, b);
                         else if (koreaderInstalled(a)) openKoreader(a, b);
-                        else VeraToast.show(a, "没有安装 KOReader，先从“我的 → 传输”装一个");
+                        else VeraToast.show(a, L.s("KOReader isn't installed; install it from Me → Transfer first", "没有安装 KOReader，先从“我的 → 传输”装一个"));
                     }
-                }).negative("取消", null).show();
+                }).negative(L.s("Cancel", "取消"), null).show();
             return;
         }
         openBuiltin(a, b);
@@ -436,7 +436,7 @@ final class Lib {
         i.putExtra("path", b.path);
         i.putExtra("title", b.title);
         i.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
-        ReaderActivity.opening = true;   // 状态栏等阅读器第一页一起出来（见 HomeActivity.onPause）
+        ReaderActivity.opening = true;   // the status bar appears together with the reader's first page (see HomeActivity.onPause)
         try { a.startActivity(i); } catch (RuntimeException e) { ReaderActivity.opening = false; throw e; }
         a.overridePendingTransition(0, 0);
     }
@@ -456,13 +456,13 @@ final class Lib {
         Intent i = new Intent(Intent.ACTION_VIEW);
         i.setDataAndType(Uri.fromFile(b.file), mime);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        // targetSdk 25：带 file:// 的 Intent 会被 StrictMode 拦下（FileUriExposedException），书一本也打不开。
-        // KOReader / 静读天下都按文件路径记进度，所以仍给 file://，只在这一次 startActivity 时放开这条检查（/sdcard 对所有应用可读）。
+        // targetSdk 25: an Intent with file:// is blocked by StrictMode (FileUriExposedException) and no book opens.
+        // KOReader / Moon+ Reader track progress by file path, so still pass file:// and relax this check only for this one startActivity (/sdcard is readable by all apps).
         android.os.StrictMode.VmPolicy vp = android.os.StrictMode.getVmPolicy();
         android.os.StrictMode.setVmPolicy(new android.os.StrictMode.VmPolicy.Builder().build());
         try { a.startActivity(i); adopt(a, b); touch(a, b); }
-        catch (ActivityNotFoundException e) { VeraToast.show(a, b.builtin() ? "还没装 KOReader，可从“我的 → 传输”安装" : "这种格式要用 KOReader 打开，可从“我的 → 传输”安装"); }
-        catch (Exception e) { VeraToast.show(a, "打不开 KOReader：" + e.getMessage()); }
+        catch (ActivityNotFoundException e) { VeraToast.show(a, b.builtin() ? L.s("KOReader isn't installed yet; install it from Me → Transfer", "还没装 KOReader，可从“我的 → 传输”安装") : L.s("This format needs KOReader; install it from Me → Transfer", "这种格式要用 KOReader 打开，可从“我的 → 传输”安装")); }
+        catch (Exception e) { VeraToast.show(a, L.s("Can't open KOReader: ", "打不开 KOReader：") + e.getMessage()); }
         finally { android.os.StrictMode.setVmPolicy(vp); }
     }
 
@@ -480,9 +480,9 @@ final class Lib {
 
     static boolean isBook(String n) {
         String s = n.toLowerCase(Locale.US);
-        // 越狱工具放在 Kobo 书库里的标记文件，不是书
+        // Marker files that jailbreak tools put in the Kobo library are not books
         if (s.startsWith("jailbroken") || s.startsWith(".")) return false;
-        // Kobo 自己往 documents 里丢的崩溃报告（KPPMainApp…_crash_….txt）也不是书
+        // Crash reports Kobo itself drops into documents (KPPMainApp…_crash_….txt) are not books either
         if (s.contains("_crash_") || s.startsWith("kppmainapp")) return false;
         return s.endsWith(".epub") || s.endsWith(".pdf") || s.endsWith(".txt")
             || s.endsWith(".mobi") || s.endsWith(".azw3") || s.endsWith(".azw")

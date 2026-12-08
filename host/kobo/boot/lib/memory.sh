@@ -40,17 +40,17 @@ heap_fix() {
     _prop ro.config.low_ram true
     _prop ro.config.max_starting_bg "${MAX_STARTING_BG:-2}"
     _prop ro.sys.fw.bg_apps_limit "${PROC_LIMIT:-2}"
-    # 慢 CPU 机型：把 ANR 判定时间放大（默认 4 倍：输入 20 秒、前台广播 40 秒、前台服务 80 秒）。
-    # 微信读书排版/分词、多看墨水屏渲染偶尔超过 15 秒只是“慢”，不是真死；以前会被判 ANR 直接杀掉再重启，
-    # 看起来就是“卡死后回到首页 / 闪退”。倍数只影响“等多久才判死”，不改变速度。
+    # Slow-CPU models: scale up ANR timeouts (default 4x: input 20 s, foreground broadcast 40 s, foreground service 80 s).
+    # WeRead layout/segmentation and Duokan e-ink rendering occasionally take over 15 s; that's just "slow", not hung. They used to be ANR'd, killed and restarted,
+    # which looked like "froze then went back to home / crashed". The multiplier only changes how long to wait before declaring a hang, not speed.
     _prop ro.hw_timeout_multiplier "${HW_TIMEOUT_MULTIPLIER:-4}"
     _prop persist.sys.strictmode.disable true
-    # 省电 / 省 IO 的 AOSP 开关（都不改界面和功能）：
-    _prop ro.config.nocheckin 1                 # 不跑 checkin 上报
-    _prop debug.sf.nobootanimation 1            # 开机动画由宿主 splash 负责，省掉 SF 的动画
-    _prop ro.logd.size 256K                     # 限制内核 logd 环形缓冲（减少常驻内存与写入）
+    # AOSP switches that save power / IO (none change UI or features):
+    _prop ro.config.nocheckin 1                 # don't run checkin reporting
+    _prop debug.sf.nobootanimation 1            # boot animation is handled by the host splash; skip SF's animation
+    _prop ro.logd.size 256K                     # cap the logd ring buffer (less resident memory and writes)
     _prop ro.logd.size.stats 256K
-    _prop persist.sys.disable_rescue true       # 关掉 rescue party 的反复重启/清数据保护
+    _prop persist.sys.disable_rescue true       # disable rescue party's repeated-reboot / data-wipe protection
     _prop ro.product.model "VeraDroid on ${MODEL_NAME:-Kobo}"
     _prop ro.product.board "${MODEL_ID:-libra2}"
     _prop ro.config.low_ram "${ANDROID_LOW_RAM:-true}"
@@ -68,7 +68,7 @@ zram_on() {
     [ "$ZRAM_MB" -gt "$zm" ] && ZRAM_MB=$zm
     if ! grep -q '^/dev/zram0 ' /proc/swaps; then
         [ "$(cat "$Z/disksize" 2>/dev/null)" != 0 ] && echo 1 > "$Z/reset" 2>/dev/null || true
-        # 压缩算法：优先 lz4（同样压缩率下 CPU 明显更低），只在内核列出的算法里选
+        # Compression algorithm: prefer lz4 (noticeably less CPU at similar ratio), chosen only from the algorithms the kernel lists
         if [ -w "$Z/comp_algorithm" ]; then
             _ca=$(cat "$Z/comp_algorithm" 2>/dev/null)
             case "$_ca" in
@@ -76,7 +76,7 @@ zram_on() {
                 *lz4*) echo lz4 > "$Z/comp_algorithm" 2>/dev/null && t "zram: comp_algorithm=lz4 (was $_ca)" ;;
             esac
         fi
-        # 请求队列数与预读：eMMC / loop 都调小，减少排队与多余 IO
+        # Request queue and read-ahead: tune down for both eMMC and loop to reduce queuing and extra IO
         for _b in /sys/block/mmcblk[0-9] /sys/block/loop[0-9]*; do
             [ -d "$_b/queue" ] || continue
             [ -w "$_b/queue/iostats" ] && echo 0 > "$_b/queue/iostats" 2>/dev/null
@@ -182,7 +182,7 @@ tune_apply() {
         [ -f "$W/vm.$k.state" ] || cat "$f" > "$W/vm.$k.state"
         echo "$v" > "$f" 2>/dev/null && t "vm: $k=$v (was $(cat "$W/vm.$k.state"))"
     done
-    # inotify：桌面用 FileObserver 监听 ctl 目录（wifi / 状态 / 日志），默认 watches 太小会静默失败。
+    # inotify: the launcher uses FileObserver to watch the ctl directory (wifi / status / logs); the default watch limit is too small and fails silently.
     for _kv in max_user_watches:32768 max_user_instances:256 max_queued_events:32768; do
         _k=${_kv%%:*}; _v=${_kv#*:}; _f=/proc/sys/fs/inotify/$_k
         [ -w "$_f" ] || continue

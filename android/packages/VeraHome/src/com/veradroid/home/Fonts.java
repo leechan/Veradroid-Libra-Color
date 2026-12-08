@@ -8,39 +8,39 @@ import android.widget.TextView;
 import java.io.File;
 
 /**
- * VeraDroid 桌面自己的界面字体。
+ * VeraDroid launcher's own UI fonts.
  *
- * - 设置里选了“系统字体”（霞鹜文楷之类，键 system_font_path）：一律用它，粗体是它的合成粗体（和以前一样）；
- *   方块风格界面字重选“粗”时正文也用它的合成粗体（这种字体一般只有一种字重，没有真粗体可换）。
- * - 经典风格：系统默认字体（Roboto + DroidSansFallback），和以前一样。
- * - 方块风格：界面字重（显示与刷新 → 界面字重，键 ui_weight：0 常规 / 1 中粗 / 2 粗，默认 2）。
- *   中粗 / 粗用真正的粗字形，不是把细字描粗：英文和数字用 Kobo 自带的 Amazon Ember（Medium / Bold / Heavy），
- *   中文用 Kobo 自带的华文黑体（STHeitiMedium / STHeitiBold）。这些字体只在运行时从机器上读
- *   （宿主把 /usr/java/lib/fonts 只读挂在 /data/media/0/KindleFonts），不拷进镜像、不进仓库。
- *   机器上没有这些字体时退回系统的 Roboto Bold + DroidSansFallback（中文是合成粗体）。
+ * - If "System font" was chosen in Settings (LXGW WenKai and the like, key system_font_path): always use it; bold is its synthetic bold (as before);
+ *   with Blocks style UI weight "Bold", body text also uses its synthetic bold (such fonts usually have only one weight, no real bold to switch to).
+ * - Classic style: system default fonts (Roboto + DroidSansFallback), as before.
+ * - Blocks style: UI weight (Display & refresh → UI font weight, key ui_weight: 0 regular / 1 medium / 2 bold, default 2).
+ *   Medium / bold use real bold glyphs, not thin glyphs stroked thicker: Latin and digits use Kobo's built-in Amazon Ember (Medium / Bold / Heavy),
+ *   Chinese uses Kobo's built-in STHeiti (STHeitiMedium / STHeitiBold). These fonts are only read from the device at runtime
+ *   (the host mounts /usr/java/lib/fonts read-only at /data/media/0/KindleFonts); they are not copied into the image or the repo.
+ *   Without these fonts on the device it falls back to the system Roboto Bold + DroidSansFallback (Chinese in synthetic bold).
  *
- * Typeface 都缓存起来：以前每个 TextView 都去解析一遍 18 MB 的楷体，界面明显发卡。字体文件是 mmap 的，不占 Java 堆。
+ * Typefaces are all cached: every TextView used to parse the 18 MB Kai font again, and the UI visibly stuttered. Font files are mmapped and don't use the Java heap.
  */
 final class Fonts {
     private Fonts() { }
 
     static final String WEIGHT_KEY = "ui_weight";
-    static final String[] WEIGHT_L = { "常规", "中粗", "粗" };
+    static final String[] WEIGHT_L = L.a(new String[] { "Regular", "Medium", "Bold" }, new String[] { "常规", "中粗", "粗" });
     static final String KINDLE = "/data/media/0/KindleFonts/";
 
-    /** 0 常规，1 中粗，2 粗（默认）。只在方块风格、没有选系统字体时起作用。 */
+    /** 0 regular, 1 medium, 2 bold (default). Only applies in Blocks style when no system font is chosen. */
     static int weight(Context c) {
         try { return Math.max(0, Math.min(2, Store.prefs(c, "home").getInt(WEIGHT_KEY, 2))); } catch (Throwable t) { return 2; }
     }
 
     private static String cachedKey;
     private static Typeface cached, cachedBold;
-    /** 用的是拼起来的粗体（Amazon Ember 的行高比 Roboto 大）：去掉字体自带的上下留白，行高和以前差不多，页面不因为换字体多出一页。 */
+    /** Using the composed bold (Amazon Ember has larger line height than Roboto): drop the font's own top/bottom padding so line height stays about the same and pages don't gain an extra page from the font change. */
     private static boolean tight;
     /**
-     * 正文 / 粗体角色要不要“描粗”（Skia 的 fake bold，画字时每一笔加一圈）。只有一种字重的字体（选的系统字体、
-     * 没有华文黑体时的 DroidSansFallback）靠它变粗。Typeface.create(tf, BOLD) 在 7.1 上对这种从文件读的字体并不总会描粗
-     * （真机上实测正文没变粗），所以直接在画笔上开。
+     * Whether body / bold roles get "fake bold" (Skia's fake bold, adds an outline to each stroke when drawing). Single-weight fonts (a chosen system font,
+     * DroidSansFallback when there's no STHeiti) rely on it to look bold. Typeface.create(tf, BOLD) on 7.1 doesn't always fake-bold such file-loaded fonts
+     * (measured on a real device: body text didn't get bolder), so it's turned on directly on the paint.
      */
     private static boolean bodyFake, boldFake;
     private static boolean lastRealCjk;
@@ -57,11 +57,11 @@ final class Fonts {
             w = weight(c);
         } catch (Throwable ignored) { }
         if (p == null) p = "";
-        // 新装默认用随包的霞鹜文楷（以前只有手动选过才用）。用户自己选过字体 / 选过“系统默认”后
-        // font_choice_made=true，不再覆盖。字体文件由宿主 bind 到 /data/media/0/Fonts。
+        // New installs default to the bundled LXGW WenKai (it used to apply only if chosen manually). Once the user has chosen a font / chosen "System default",
+        // font_choice_made=true and it's no longer overridden. The font file is bind-mounted by the host to /data/media/0/Fonts.
         String fn = "";
         try { fn = sp == null ? "" : sp.getString("system_font_name", ""); } catch (Throwable ignored) { }
-        // system_font_name 为空 = 从没选过；选过“系统默认”时名字是“系统默认”，不要覆盖用户的选择
+        // empty system_font_name = never chosen; after choosing "System default" the name is "System default", don't override the user's choice
         if (p.length() == 0 && fn.length() == 0 && sp != null && !sp.getBoolean("font_choice_made", false)) {
             File wf = new File("/data/media/0/Fonts/LXGWWenKai-Regular.ttf");
             if (wf.isFile()) {
@@ -81,10 +81,10 @@ final class Fonts {
         cached = null; cachedBold = null; tight = false; bodyFake = false; boldFake = false;
         if (p.length() > 0) {
             try { cached = Typeface.createFromFile(p); } catch (Throwable ignored) { }
-            // 选了系统字体（霞鹜文楷之类，只有一种字重）：方块风格里粗体描粗；界面字重“粗”时正文也描粗
+            // A system font is chosen (LXGW WenKai and the like, single weight): in Blocks style bold is fake-bolded; with UI weight "Bold" body text is fake-bolded too
             if (cached != null && blocks) { boldFake = w > 0; bodyFake = w == 2; if (w > 0) cachedBold = cached; }
         } else if (blocks && w > 0) {
-            // 正文 / 粗体两种角色各用哪一档字形
+            // Which glyph weight each of the body / bold roles uses
             cached = family(w == 2 ? "Bold" : "Medium", w == 2 ? "STHeitiBold" : "STHeitiMedium");
             bodyFake = cached != null && !lastRealCjk && w == 2;
             cachedBold = family(w == 2 ? "Heavy" : "Bold", "STHeitiBold");
@@ -96,10 +96,10 @@ final class Fonts {
     }
 
     /**
-     * 一个由几套字体拼起来的 Typeface：先英文（Amazon Ember 的某一档，没有就 Roboto Bold），再中文（华文黑体的某一档），
-     * 后面接系统的后备字体（日文、符号……）。逐字找第一个有这个字的字体。
-     * Android 7.1 的 FontFamily / createFromFamiliesWithDefault 是隐藏接口，用反射调（我们是平台签名的系统应用）。
-     * 机器上没有华文黑体时 lastRealCjk = false，调用方给这一角色开描粗（中文是 DroidSansFallback）。
+     * A Typeface composed of several fonts: Latin first (a weight of Amazon Ember, otherwise Roboto Bold), then Chinese (a weight of STHeiti),
+     * followed by the system fallback fonts (Japanese, symbols…). Each character uses the first font that has it.
+     * Android 7.1's FontFamily / createFromFamiliesWithDefault are hidden APIs, called via reflection (we're a platform-signed system app).
+     * Without STHeiti on the device lastRealCjk = false, and the caller enables fake bold for that role (Chinese is DroidSansFallback).
      */
     private static Typeface family(String emberWeight, String heiti) {
         lastRealCjk = false;
@@ -129,8 +129,8 @@ final class Fonts {
     static Typeface typeface(Context c) { load(c); return cached; }
 
     /**
-     * 换系统字体（设置里的“系统字体”走这里）：桌面 / 设置 / 阅读器一起换；开着“应用到所有应用”时
-     * 告诉宿主（SYSTEM_FONT），和宿主现在用着的不一样就问要不要重启 Android。path = null：回到系统默认。
+     * Change the system font (Settings' "System font" goes through here): launcher / settings / reader change together; with "Apply to all apps" on,
+     * tell the host (SYSTEM_FONT), and if it differs from what the host currently uses, ask whether to restart Android. path = null: back to system default.
      */
     static void setSystem(final android.app.Activity a, String path, String name) {
         android.content.SharedPreferences prefs = Store.prefs(a, "home");
@@ -141,11 +141,11 @@ final class Fonts {
         HostLink.settings("SYSTEM_FONT=" + (path == null ? "default" : path) + "\n");
         String live = HostLink.kv(HostLink.KFB + "settings").get("SYSTEM_FONT_LIVE");
         if ((path == null ? "" : path).equals(live == null ? "" : live)) return;
-        new VeraDialog.Builder(a).title("重启 Android").message("需要重启 Android 才能让其他应用也用这个字体（约 15 秒）。桌面和阅读器已经换好了。")
-            .negative("稍后", null).positive("现在重启", new Runnable() { @Override public void run() { HostLink.cmd("restart"); } }).show();
+        new VeraDialog.Builder(a).title(L.s("Restart Android", "重启 Android")).message(L.s("Android needs to restart for other apps to use this font too (about 15 s). The launcher and reader have already switched.", "需要重启 Android 才能让其他应用也用这个字体（约 15 秒）。桌面和阅读器已经换好了。"))
+            .negative(L.s("Later", "稍后"), null).positive(L.s("Restart now", "现在重启"), new Runnable() { @Override public void run() { HostLink.cmd("restart"); } }).show();
     }
 
-    /** 只换阅读器的正文字体（阅读器自己的设置里存的那一份也改掉，不然它还用上次选的）。path = null：系统默认。 */
+    /** Change only the reader's body font (also update the copy saved in the reader's own settings, otherwise it keeps the last choice). path = null: system default. */
     static void setReader(Context c, String path, String name) {
         Store.prefs(c, "home").edit().putString("reader_font_path", path).putString("reader_font_name", name).commit();
         Store.prefs(c, "reader").edit().putString("font", path).putString("fontName", name).commit();

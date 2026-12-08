@@ -22,14 +22,14 @@ import android.widget.LinearLayout;
 import java.lang.reflect.Method;
 
 /**
- * 传统“三大金刚键”导航栏：屏幕底部 返回 / 主页 / 多任务。
- * 用 overscan 把底部这一条从应用的显示区域里让出来，所以不会挡住应用自己的底栏（比如微信读书的工具栏）。
- * 设置 → 桌面 → 导航方式 里打开；prefs "navmode"：0 手势，1 三大金刚键，2 两者都要。
+ * Classic three-button navigation bar: Back / Home / Recents at the bottom of the screen.
+ * overscan takes this bottom strip out of the apps' display area, so it does not cover an app's own bottom bar (e.g. WeRead's toolbar).
+ * Turned on in Settings → Home → Navigation; prefs "navmode": 0 gestures, 1 three buttons, 2 both.
  */
 public class NavBarService extends Service {
     private static final String TAG = "VeraNavBar";
     private static final int TYPE_NAVIGATION_BAR = 2019; // WindowManager.LayoutParams.TYPE_NAVIGATION_BAR (@hide in SDK)
-    static final int HEIGHT_DP = 28;   // 24 → 28：三个键按得更准（用户反馈“有点小”）
+    static final int HEIGHT_DP = 28;   // 24 → 28: the three buttons are easier to hit (user feedback "a bit small")
     private WindowManager wm;
     private View bar;
 

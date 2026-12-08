@@ -70,18 +70,17 @@ final class Stats {
         long startTs = sp.getLong("batt." + d + ".startTs", 0);
         int last = sp.getInt("batt." + d + ".last", pct);
         long lastTs = sp.getLong("batt." + d + ".lastTs", 0);
-        String drain = "今天还没有耗电记录";
-        String rate = "插电时暂停统计";
+        String drain = L.s("No battery usage recorded today yet", "今天还没有耗电记录");
+        String rate = L.s("Paused while plugged in", "插电时暂停统计");
         if (!charging && start >= 0 && last >= 0 && lastTs > startTs) {
             int used = Math.max(0, start - last);
             double hours = (lastTs - startTs) / 3600000.0;
-            drain = "今日耗电 " + used + "%（从 " + start + "% 到 " + last + "%）";
-            if (hours >= 0.15) rate = "约 " + String.format(Locale.US, "%.1f", used / hours) + "% / 小时";
+            drain = L.s("Used today ", "今日耗电 ") + used + L.s("% (from ", "%（从 ") + start + L.s("% to ", "% 到 ") + last + L.s("%)", "%）");
+            if (hours >= 0.15) rate = L.s("About ", "约 ") + String.format(Locale.US, "%.1f", used / hours) + L.s("% / h", "% / 小时");
         }
         return new String[] {
-            pct >= 0 ? "当前电量 " + pct + "%" : "当前电量未知",
-            charging ? "正在充电 · 耗电统计暂停" : "使用中",
-            drain, rate
+            pct >= 0 ? L.s("Battery now ", "当前电量 ") + pct + "%" : L.s("Battery level unknown", "当前电量未知"),
+            charging ? L.s("Charging · usage tracking paused", "正在充电 · 耗电统计暂停") : L.s("In use", "使用中"),
         };
     }
 
@@ -108,7 +107,7 @@ final class Stats {
         ed.apply();
     }
 
-    /** 第三方阅读应用前台有效时长跟踪（使用 uptimeMillis 自动跳过深度休眠，并检查宿主机休眠标记）。 */
+    /** Tracks the active foreground time of third-party reading apps (uses uptimeMillis to skip deep sleep automatically, and checks the host's sleep marker). */
     private static final String[] READER_APPS = {
         "com.tencent.weread.eink", "com.tencent.weread",
         "org.koreader.launcher", "org.koreader.launcher.fdroid",
@@ -138,7 +137,7 @@ final class Stats {
         if (fgReaderPkg != null && fgReaderStartUp > 0 && c != null) {
             long dur = nowUp - fgReaderStartUp;
             boolean sleeping = new java.io.File(HostLink.CTL + "sleep").exists();
-            // 结合宿主机 /dev/kfb/lasttouch 触摸时间戳：如果阅读中途放桌上超过 5 分钟无操作，只计到最后一次触摸后 5 分钟
+            // Combined with the host's /dev/kfb/lasttouch touch timestamp: if the device was left idle for over 5 min mid-reading, only count up to 5 min after the last touch
             long lastTouch = new java.io.File(HostLink.KFB + "lasttouch").lastModified();
             if (lastTouch > 0 && fgReaderStartWall > 0 && nowWall > lastTouch + 5L * 60000L) {
                 long activeEnd = Math.max(fgReaderStartWall, lastTouch) + 5L * 60000L;
@@ -146,7 +145,7 @@ final class Stats {
                 if (touchDur < dur) dur = touchDur;
             }
             if (!sleeping && dur >= 5000L) {
-                if (dur > 30L * 60000L) dur = 30L * 60000L;   // 单段无切换兜底封顶 30 分钟
+                if (dur > 30L * 60000L) dur = 30L * 60000L;   // fallback cap of 30 min for a single stretch without switching
                 addAppReading(c, fgReaderPkg, dur, 0);
             }
         }
@@ -183,7 +182,7 @@ final class Stats {
         String[] out = new String[n];
         for (int i = 0; i < n; i++) {
             String pkg = list.get(i).getKey();
-            String label = "builtin".equals(pkg) ? "内置阅读器" : pkg;
+            String label = "builtin".equals(pkg) ? L.s("Built-in reader", "内置阅读器") : pkg;
             if (!"builtin".equals(pkg)) {
                 try { label = String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))); } catch (Throwable ignored) { }
             }
@@ -217,22 +216,22 @@ final class Stats {
             weekPages += sp.getInt("read." + k + ".pages", 0);
         }
         return new String[] {
-            "今日 " + duration(todayMs) + " · " + todayPages + " 页",
-            "本周 " + duration(weekMs) + " · " + weekPages + " 页",
-            "累计 " + duration(sp.getLong("read.total.ms", 0)) + " · " + sp.getInt("read.total.pages", 0) + " 页"
+            L.s("Today ", "今日 ") + duration(todayMs) + " · " + todayPages + L.s(" pages", " 页"),
+            L.s("This week ", "本周 ") + duration(weekMs) + " · " + weekPages + L.s(" pages", " 页"),
+            L.s("Total ", "累计 ") + duration(sp.getLong("read.total.ms", 0)) + " · " + sp.getInt("read.total.pages", 0) + L.s(" pages", " 页")
         };
     }
 
     static String duration(long ms) {
         long min = Math.max(0, ms) / 60000L;
-        if (min < 60) return min + " 分钟";
-        return (min / 60) + " 小时 " + (min % 60) + " 分";
+        if (min < 60) return min + L.s(" min", " 分钟");
+        return (min / 60) + L.s(" h ", " 小时 ") + (min % 60) + L.s(" min", " 分");
     }
 
-    /** 最近 days 天（含今天）的阅读毫秒数（方块主页“本周阅读时长”、“我的”页本月）。 */
+    /** Reading milliseconds over the last days days (including today) (Blocks home "Reading this week", the Me page this month). */
     static long readingMs(Context c, int days) {
         SharedPreferences sp = p(c);
-        // 方块主页 / “我的”的签名每次换页、回到前台都要算（本月最多 31 次日期格式化）：同一天、阅读记录没变就用上次的
+        // The Blocks home / "Me" signature is computed on every page switch and return to foreground (up to 31 date formats for this month): reuse the last result for the same day if reading records haven't changed
         if (readL == null) {
             readL = new SharedPreferences.OnSharedPreferenceChangeListener() {
                 @Override public void onSharedPreferenceChanged(SharedPreferences p, String k) { if (k == null || k.startsWith("read.")) READ_MEMO.clear(); }
@@ -258,25 +257,25 @@ final class Stats {
         return ms;
     }
 
-    /** 本周（周一起）的阅读毫秒数。 */
+    /** Reading milliseconds this week (from Monday). */
     static long weekMs(Context c) {
         java.util.Calendar cal = java.util.Calendar.getInstance();
-        int dow = (cal.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;   // 周一 = 0
+        int dow = (cal.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;   // Monday = 0
         return readingMs(c, dow + 1);
     }
 
-    /** 本月的阅读毫秒数。 */
+    /** Reading milliseconds this month. */
     static long monthMs(Context c) { return readingMs(c, java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)); }
 
-    /** “12h 19m” 这种短写法（方块风格的统计格）。 */
+    /** Short form like "12h 19m" (Blocks style stat cells). */
     static String shortDuration(long ms) {
         long min = Math.max(0, ms) / 60000L;
         return min < 60 ? min + "m" : (min / 60) + "h " + (min % 60) + "m";
     }
 
-    /** 所有书的书签总数（阅读器存在 reader 偏好的 bm:<路径>，分号隔开）。 */
+    /** Total bookmarks across all books (the reader stores bm:<path> in the reader prefs, separated by semicolons). */
     static int bookmarkCount(Context c) {
-        // 以前每次都把阅读器偏好整个复制一遍（每本书好几项）：签名里要用，换页、回到前台、预搭时一再调用。书签变了才重数
+        // This used to copy the whole reader prefs every time (several entries per book): it's used in the signature and called repeatedly on page switch, return to foreground and pre-build. Only recount when bookmarks change
         SharedPreferences rp = Store.prefs(c, "reader");
         if (bmL == null) {
             bmL = new SharedPreferences.OnSharedPreferenceChangeListener() {
@@ -297,12 +296,12 @@ final class Stats {
     }
 
     // ------------------------------------------------------------------ pruning
-    // 两个偏好文件以前只增不删：reader 每打开过一本书留下十来个键（p: t: s: c: o: e: ch: st: fl: r: bm: d:），书删了也还在；
-    // usage_stats 每天 5 个 batt.<日期>.* 和 2 个 read.<日期>.*。SharedPreferences 每次 apply() 都整份重写文件，Activity 的
-    // onPause / onStop 和服务启动还要等这些写完：文件越大，翻页存进度、离开阅读器 / 主页时卡得越久。一天最多清一次，在后台线程：
-    //  - batt.<日期>.*、read.<日期>.* 只留最近 62 天（只用到今天的电量和最近 31 天的阅读时长；累计数在 read.total.* 里，不动）；
-    //  - reader 里书已经不在的那些键：路径是绝对路径、文件不存在，而且它所在的文件夹在、不是空的（书库没挂上时挂载点是空的，
-    //    那时什么都不删），并且 60 天没打开过。还在的书的进度一个键都不动。
+    // Both pref files used to only grow: reader leaves a dozen keys for every book ever opened (p: t: s: c: o: e: ch: st: fl: r: bm: d:), even after the book is deleted;
+    // usage_stats gets 5 batt.<date>.* and 2 read.<date>.* per day. SharedPreferences rewrites the whole file on every apply(), and an Activity's
+    // onPause / onStop and service start wait for those writes: the bigger the file, the longer saving progress on page turn and leaving the reader / home stalls. At most once a day, on a background thread:
+    //  - batt.<date>.*, read.<date>.* keep only the last 62 days (only today's battery and the last 31 days of reading time are used; totals in read.total.* are untouched);
+    //  - reader keys for books that are gone: the path is absolute, the file doesn't exist, its folder exists and isn't empty (when the library isn't mounted the mount point is empty,
+    //    and nothing is deleted then), and it hasn't been opened for 60 days. Not a single key of an existing book's progress is touched.
     private static final String READER_PFX[] = { "p:", "t:", "s:", "c:", "o:", "e:", "ch:", "st:", "fl:", "r:", "bm:", "d:" };
 
     static void pruneAsync(final Context c) {
@@ -324,7 +323,7 @@ final class Stats {
         for (String k : new java.util.ArrayList<String>(sp.getAll().keySet())) {
             if (!(k.startsWith("batt.") || k.startsWith("read."))) continue;
             int a = k.indexOf('.') + 1, b = k.indexOf('.', a);
-            if (b - a != 8) continue;                               // read.total.* 等不是日期的不动
+            if (b - a != 8) continue;                               // leave non-date keys like read.total.* alone
             String d = k.substring(a, b);
             if (d.compareTo(cut) < 0) { e.remove(k); nu++; }
         }
@@ -352,9 +351,9 @@ final class Stats {
             if (f.exists()) continue;
             java.io.File dir = f.getParentFile();
             String[] sib = dir == null ? null : dir.list();
-            if (sib == null || sib.length == 0) continue;            // 文件夹不在 / 是空的（书库没挂上）：不能断定书没了
+            if (sib == null || sib.length == 0) continue;            // folder missing / empty (library not mounted): can't conclude the book is gone
             Object r = all.get("r:" + path);
-            if (r instanceof Long && (Long) r > old) continue;        // 最近读过：可能只是暂时挪开了
+            if (r instanceof Long && (Long) r > old) continue;        // read recently: may just have been moved away temporarily
             for (String k : en.getValue()) { re.remove(k); nk++; }
             nb++;
         }

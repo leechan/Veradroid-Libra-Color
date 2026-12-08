@@ -30,7 +30,7 @@ need   "$S/BlocksHome.java" 'a\.touching\(\)' 'home rebuild still waits for the 
 # 3. TouchGuard: one pointer, latest wins; stale view -> cancel + swallow; framework exception -> cancel, no crash
 G=$S/TouchGuard.java
 need   "$G" 'act == MotionEvent\.ACTION_POINTER_DOWN' 'handles a new pointer'
-need   "$G" 'if \(tracked >= 0\) cancel\(e\);       // 后按下的手指接管' 'a new pointer cancels the old one'
+need   "$G" 'if \(tracked >= 0\) cancel\(e\);       // a finger pressed later takes over' 'a new pointer cancels the old one'
 need   "$G" 'return sendSingle\(e, MotionEvent\.ACTION_DOWN, idx\);' 'new pointer becomes its own ACTION_DOWN'
 need   "$G" 'if \(tracked < 0\) return true;' 'events with no guarded gesture are swallowed until the next press'
 need   "$G" 'downView != null && !downView\.isShown\(\)' 'view under the finger gone mid-gesture -> cancel'

@@ -49,7 +49,7 @@ public class FilePickerActivity extends Activity {
                 if (ROOT.equals(dir.getAbsolutePath())) finish(); else open(dir.getParentFile());
             }
         }));
-        TextView t = Ui.text(this, "选择文件", 24, true); t.setPadding(dp(10), 0, 0, 0);
+        TextView t = Ui.text(this, L.s("Choose a file", "选择文件"), 24, true); t.setPadding(dp(10), 0, 0, 0);
         hd.addView(t);
         root.addView(hd);
         path = Ui.text(this, "", 14, false); path.setTextColor(Color.DKGRAY);
@@ -69,12 +69,12 @@ public class FilePickerActivity extends Activity {
         open(new File(ROOT));
     }
 
-    /** 方块风格：页头（返回方块 = 上一级 / 退出）、路径条、分页列表（一页整数行）。 */
+    /** Block style: header (back block = up one level / exit), path bar, paged list (whole rows per page). */
     private Blocks.PagedList paged;
     private final java.util.List<File> files = new java.util.ArrayList<File>();
 
     private void buildBlocks(LinearLayout root, View hd, View pathRule) {
-        Blocks.restyleTop(this, root, hd, pathRule, "Files / pick", "选择文件", null);
+        Blocks.restyleTop(this, root, hd, pathRule, "Files / pick", L.s("Choose a file", "选择文件"), null);
         path.setTextColor(Color.BLACK);
         path.setSingleLine(true);
         path.setEllipsize(android.text.TextUtils.TruncateAt.START);
@@ -88,14 +88,14 @@ public class FilePickerActivity extends Activity {
             @Override public View row(int i) {
                 final File f = files.get(i);
                 View r = Blocks.listRow(FilePickerActivity.this, f.isDirectory() ? Icons.Kind.FOLDER : Icons.Kind.IMAGE, f.getName(),
-                    f.isDirectory() ? "文件夹" : (f.length() / 1024) + " KB", f.isDirectory() ? new Icons.IconView(FilePickerActivity.this, Icons.Kind.CHEV_R) : null);
+                    f.isDirectory() ? L.s("Folder", "文件夹") : (f.length() / 1024) + " KB", f.isDirectory() ? new Icons.IconView(FilePickerActivity.this, Icons.Kind.CHEV_R) : null);
                 r.setClickable(true);
                 r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pick(f); } });
                 Blocks.fast(r);
                 return r;
             }
         });
-        paged.setEmpty(Blocks.empty(this, Icons.Kind.FOLDER, "这里没有能选的文件", null, false));
+        paged.setEmpty(Blocks.empty(this, Icons.Kind.FOLDER, L.s("No files to choose here", "这里没有能选的文件"), null, false));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
         lp.topMargin = dp(8);
         root.addView(paged, lp);
@@ -119,8 +119,8 @@ public class FilePickerActivity extends Activity {
     }
 
     /**
-     * 目录项：isDirectory / length 在后台线程里各问一次就记下来。以前 open() 在主线程上 listFiles，排序比较时每次都
-     * isDirectory()（约 2·n·log n 次 stat），每行再 length()：KindleLibrary 是 FUSE，几千本书时主线程卡几秒到几十秒（ANR）。
+     * Directory entries: isDirectory / length are asked once each on a background thread and remembered. open() used to listFiles on the main thread, call isDirectory()
+     * on every sort comparison (about 2·n·log n stats), then length() per row: KindleLibrary is FUSE, so with thousands of books the main thread froze for seconds to tens of seconds (ANR).
      */
     private static final class Entry extends File {
         final boolean dir; final long len;
@@ -130,7 +130,7 @@ public class FilePickerActivity extends Activity {
     }
     private int openGen;
 
-    /** 在后台读目录（每项只 stat 一次），读完回到主线程显示；期间又点了别的目录就丢掉这一次的结果。 */
+    /** Read the directory in the background (one stat per entry), then show it on the main thread; if another directory was tapped meanwhile, drop this result. */
     private void open(final File d) {
         if (d == null) return;
         final int gen = ++openGen;
@@ -184,12 +184,12 @@ public class FilePickerActivity extends Activity {
             r.setPadding(0, dp(9), 0, dp(9));
             TextView n = Ui.text(this, (f.isDirectory() ? "📁 " : "📄 ") + f.getName(), 18, true);
             r.addView(n);
-            TextView s = Ui.text(this, f.isDirectory() ? "文件夹" : (f.length() / 1024) + " KB", 12, false);
+            TextView s = Ui.text(this, f.isDirectory() ? L.s("Folder", "文件夹") : (f.length() / 1024) + " KB", 12, false);
             s.setTextColor(Color.DKGRAY); r.addView(s);
             r.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     if (f.isDirectory()) { open(f); return; }
-                    // 用 Builder 编码路径：文件名里的 # ? % 用 Uri.parse 会被当成片段 / 查询 / 转义，对方打开就找不到文件
+                    // encode the path with Builder: with Uri.parse a # ? % in the file name is taken as fragment / query / escape, and the receiver cannot find the file
                     Uri u = new Uri.Builder().scheme("content").authority(VeraFileProvider.AUTHORITY).path(f.getAbsolutePath()).build();
                     Intent i = new Intent();
                     i.setData(u);

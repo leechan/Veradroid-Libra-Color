@@ -37,7 +37,7 @@ class Seg extends LinearLayout {
     }
 
     void select(int idx) {
-        if (idx == selected) return;     // 没变：不换背景，不触发重画
+        if (idx == selected) return;     // unchanged: no background change, no redraw
         selected = idx;
         Context c = getContext();
         for (int i = 0; i < buttons.length; i++) {

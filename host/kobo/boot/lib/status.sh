@@ -7,13 +7,13 @@ status_write() {
     kobo_is_charging && chg=1 || chg=0
     fl=$(kobo_light_get)
     warm=$(kobo_warmth_get)
-    # 亮度诊断：值变了才记一行，方便查“前光正常但状态里是 0”
+    # Brightness diagnostics: log a line only when the value changes, to track down "front light works but status says 0"
     _lf="$W/status.light"
     [ "$(cat "$_lf" 2>/dev/null)" = "$fl/${KOBO_BL_MAX:-100}" ] || { echo "$fl/${KOBO_BL_MAX:-100}" > "$_lf"; t "status: light=$fl lightmax=${KOBO_BL_MAX:-100}"; }
     wifi=$(kobo_wifi_enabled)
     _wip=$(kobo_wifi_ip)
     _wcur=$(kobo_wifi_current)
-    # 有地址还不够：默认路由必须真的走 wlan0，否则是半连接/旧路由，界面会显示“已连接但没网”
+    # An address is not enough: the default route must really go via wlan0, otherwise it is a half-connection / stale route and the UI shows "connected but no internet"
     _wroute=1
     type wifi_route_ok >/dev/null 2>&1 && { wifi_route_ok || _wroute=0; }
     if [ "$wifi" = 1 ] && [ -n "$_wip" ] && [ -n "$_wcur" ] && [ "$_wroute" = 1 ]; then
@@ -23,7 +23,7 @@ status_write() {
     fi
     slp=$(sed -n 's/^SLEEP_TIMEOUT=//p' "$SYS/settings.conf" 2>/dev/null | tail -n 1)
     case "$slp" in ''|*[!0-9]*) slp=${SLEEP_TIMEOUT:-600} ;; esac
-    # 只有真的关联上、有地址、有默认路由时才把这个地址给“传输”页用；否则旧租约/半连接会显示一个打不开的地址
+    # Only hand this address to the Transfer page when really associated, with an address and a default route; otherwise a stale lease / half-connection shows an address that won't open
     if [ "$wifi" = 1 ] && [ -n "$_wip" ] && [ -n "$_wcur" ] && [ "$_wroute" = 1 ]; then lan=$_wip; else lan=; fi
     sshp=$(kobo_ssh_port)
     inv=$(sed -n 's/^KFB_INVERT=//p' "$X/settings" 2>/dev/null)

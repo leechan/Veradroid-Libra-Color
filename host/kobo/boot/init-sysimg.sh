@@ -56,7 +56,7 @@ fi
 echo "[init-sysimg] mounting $IMG -> $MP ..."
 mount -t ext4 -o loop,rw,noatime "$IMG" "$MP"
 INIT_OK=0
-# 失败时不要留下 rootfs.sha256：否则下次启动会把半成品镜像当成“已安装”，跳过初始化
+# Do not leave rootfs.sha256 behind on failure: otherwise the next boot treats the half-built image as "installed" and skips init
 trap 'if [ "${INIT_OK:-0}" != 1 ]; then rm -f "$MP/rootfs.sha256" 2>/dev/null || true; fi; sync; umount "$MP" 2>/dev/null || umount -l "$MP" 2>/dev/null || true' EXIT
 
 echo "[init-sysimg] extracting $ROOTFS_TAR ..."
@@ -110,7 +110,7 @@ MODEL=$( [ -f "$VD/boot/lib/kobo.sh" ] && { set +u; . "$VD/boot/lib/kobo.sh"; ko
 echo "$MODEL" > "$MP/model"
 [ -f "$VD/VERSION" ] && cp "$VD/VERSION" "$MP/version" 2>/dev/null || true
 
-# 全部步骤成功后才记录 rootfs SHA-256：中途失败（缺文件、权限、脚本错误）下次启动会重新初始化
+# Record the rootfs SHA-256 only after every step succeeded: a failure midway (missing file, permissions, script error) re-runs init on the next boot
 if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$ROOTFS_TAR" | awk '{print $1}' > "$MP/rootfs.sha256" 2>/dev/null || true
 fi

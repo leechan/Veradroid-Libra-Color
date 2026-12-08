@@ -610,10 +610,12 @@ static void *weread_seg_opt_thread(void *unused)
 
     int ticks = 0;
     for (;;) {
-        /* 微信读书在前台时，主线程会同步等 :seg（触摸时 UrlTouch → getAllUrl，翻页时的分词也是）。
-           这时把 :seg 一直压在 nice 19 就是优先级反转：主线程在 binder 里等，:seg 抢不到 CPU
-           （系统一忙，nice 19 几乎分不到时间片），15 秒后就被判 ANR、进程被杀回书架。
-           前台阅读时 :seg 给回 nice 0（仍然低于主进程 -10、排版 -6），切走/回书架后再降回 19。 */
+        /* While WeRead is in the foreground its main thread waits synchronously on :seg (UrlTouch → getAllUrl
+           on touch, and word segmentation on page turns). Keeping :seg pinned at nice 19 then is a priority
+           inversion: the main thread waits in binder while :seg cannot get CPU (when the system is busy,
+           nice 19 gets almost no time slices), so after 15 s it is flagged ANR and killed back to the shelf.
+           While reading in the foreground :seg goes back to nice 0 (still below the main process -10 and
+           typesetting -6); after switching away / back to the shelf it drops to 19 again. */
         char fgb[64];
         int n = read_small_file("/dev/kfb/fg", fgb, sizeof(fgb));
         int level = (n > 0 && str_starts(fgb, "com.tencent.weread.eink")) ? 0 : 19;
@@ -636,7 +638,7 @@ static volatile int font_gamma_level = 0;
 /* Precomputed E-Ink glyph-edge alpha Gamma LUTs: round(255 * (a / 255)^(1 / g)).
    Only affects Skia A8 glyph masks (text), leaving images, covers, and gray UI untouched. */
 static const uint8_t font_gamma_lut[3][256] = {
-    /* level 1: gamma=1.30 (轻度) */
+    /* level 1: gamma=1.30 (light) */
     {
           0,   4,   6,   8,  10,  12,  14,  16,  18,  19,  21,  23,  24,  26,  27,  29,
          30,  32,  33,  35,  36,  37,  39,  40,  41,  43,  44,  45,  47,  48,  49,  50,
@@ -655,7 +657,7 @@ static const uint8_t font_gamma_lut[3][256] = {
         231, 232, 232, 233, 234, 235, 236, 236, 237, 238, 239, 239, 240, 241, 242, 243,
         243, 244, 245, 246, 246, 247, 248, 249, 250, 250, 251, 252, 253, 253, 254, 255,
     },
-    /* level 2: gamma=1.55 (适中) */
+    /* level 2: gamma=1.55 (medium) */
     {
           0,   7,  11,  15,  17,  20,  23,  25,  27,  29,  32,  34,  35,  37,  39,  41,
          43,  44,  46,  48,  49,  51,  52,  54,  56,  57,  58,  60,  61,  63,  64,  65,
@@ -674,7 +676,7 @@ static const uint8_t font_gamma_lut[3][256] = {
         235, 235, 236, 237, 237, 238, 239, 239, 240, 241, 241, 242, 243, 243, 244, 245,
         245, 246, 247, 247, 248, 249, 249, 250, 250, 251, 252, 252, 253, 254, 254, 255,
     },
-    /* level 3: gamma=1.85 (浓郁) */
+    /* level 3: gamma=1.85 (strong) */
     {
           0,  13,  19,  23,  27,  30,  34,  37,  39,  42,  44,  47,  49,  51,  53,  55,
          57,  59,  61,  63,  64,  66,  68,  69,  71,  73,  74,  76,  77,  79,  80,  82,

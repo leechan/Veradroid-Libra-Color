@@ -4,10 +4,12 @@ import java.util.Calendar;
 import java.util.TimeZone;
 
 /**
- * 农历和二十四节气，全部在本机算，不联网。
- * 农历用系统自带的 ICU 中国历法（android.icu.util.ChineseCalendar，Android 7.0 起有），按北京时间当天中午换算；
- * 节气按太阳视黄经每 15° 一个，太阳黄经用低精度公式（Meeus《天文算法》第 25 章，误差约 0.01°，合十几分钟），
- * 只用来判断“节气落在哪一天”，够用。
+ * Chinese lunar calendar and the 24 solar terms, all computed on the device, no network.
+ * The lunar date uses the system ICU Chinese calendar (android.icu.util.ChineseCalendar, available since Android 7.0),
+ * converted at noon Beijing time on the given day.
+ * Solar terms fall every 15° of the Sun's apparent longitude, computed with the low-precision formula (Meeus,
+ * "Astronomical Algorithms", ch. 25; error about 0.01°, i.e. a dozen-odd minutes). It is only used to decide which
+ * day a term falls on, which is good enough.
  */
 final class Lunar {
     private Lunar() { }
@@ -17,7 +19,7 @@ final class Lunar {
     private static final String[] TERMS = { "春分", "清明", "谷雨", "立夏", "小满", "芒种", "夏至", "小暑", "大暑", "立秋", "处暑", "白露",
         "秋分", "寒露", "霜降", "立冬", "小雪", "大雪", "冬至", "小寒", "大寒", "立春", "雨水", "惊蛰" };
 
-    /** 北京时间 y-m-d（m 从 1 起）当天 h 点的毫秒。 */
+    /** Millis of hour h on y-m-d (m from 1), Beijing time. */
     static long at(int y, int m, int d, int h) {
         Calendar c = Calendar.getInstance(CN);
         c.clear();
@@ -25,7 +27,7 @@ final class Lunar {
         return c.getTimeInMillis();
     }
 
-    /** 农历月日，例如 {"十月", "廿四"}；闰月写成“闰四月”。算不出来返回 null。 */
+    /** Lunar month and day, e.g. {"十月", "廿四"}; a leap month is written as "闰四月". Returns null if it cannot be computed. */
     static String[] lunar(int y, int m, int d) {
         try {
             android.icu.util.ChineseCalendar cc = new android.icu.util.ChineseCalendar(android.icu.util.TimeZone.getTimeZone("Asia/Shanghai"),
@@ -47,7 +49,7 @@ final class Lunar {
         return "三十";
     }
 
-    /** 这一天（北京时间）有节气就返回它的名字，没有返回 null。 */
+    /** Name of the solar term falling on this day (Beijing time), or null if none. */
     static String term(int y, int m, int d) {
         double a = sunLongitude(at(y, m, d, 0)), b = sunLongitude(at(y, m, d, 0) + 86400000L);
         int ka = (int) Math.floor(a / 15), kb = (int) Math.floor(b / 15);
@@ -55,7 +57,7 @@ final class Lunar {
         return TERMS[((kb % 24) + 24) % 24];
     }
 
-    /** 太阳视黄经（度，0..360）。 */
+    /** Sun's apparent longitude (degrees, 0..360). */
     static double sunLongitude(long utcMillis) {
         double jd = utcMillis / 86400000.0 + 2440587.5;
         double t = (jd - 2451545.0) / 36525.0;
@@ -68,7 +70,7 @@ final class Lunar {
         return lon < 0 ? lon + 360 : lon;
     }
 
-    /** 日历格子里的小字：节气优先，初一写月份，其余写农历日。 */
+    /** Small label in a calendar cell: the solar term first; on the 1st of a lunar month the month name; otherwise the lunar day. */
     static String cellLabel(int y, int m, int d) {
         String t = term(y, m, d);
         if (t != null) return t;

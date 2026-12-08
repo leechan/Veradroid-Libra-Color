@@ -57,7 +57,7 @@ import java.util.Map;
  * Everything that has to reach the Kobo side goes through {@link HostLink}.
  */
 public class HomeActivity extends Activity {
-    // “恢复默认设置”交给宿主恢复默认的设置项（显示、手势、返回方式）
+    // "Reset to defaults" asks the host to restore these settings (display, gestures, return mode)
     static final String[] RESET_KEYS = { "KFB_SETTLE", "KFB_MODE", "KFB_FLASH", "KFB_CONTRAST", "KFB_DITHER", "KFB_INVERT", "KFB_LIGHTF", "KFB_DARKEN", "KFB_GESTURES",
         "KFB_ECLIPSE", "KFB_DARKCRUSH", "KFB_HEAVY_FLASH", "KFB_GCN", "KFB_NEWWIN", "KFB_SKIA_OPT", "KFB_FONT_GAMMA", "KFB_IMG_DITHER", "KFB_SCROLLDU", "KFB_IMG",
         "KFB_AUTO_ROTATE", "PAGE_KEYS_SWAP", "KEY_NEXT_LONG", "KEY_PREV_LONG", "KEY_LONG_MS", "IDLE_CAP_MS", "FL_TIMEOUT",
@@ -70,12 +70,12 @@ public class HomeActivity extends Activity {
     private final Map<String, Long> installed = new HashMap<String, Long>();
     private final Map<String, String> appLabels = new HashMap<String, String>();
     private final Map<String, Drawable> iconCache = new HashMap<String, Drawable>();
-    // 启动时先用上一次的应用列表把首页画出来（PackageManager 查询在后台跑完再刷新）
+    // At startup, draw the home page from the last app list first (the PackageManager query finishes in the background, then refreshes)
     private boolean appsFromCache;
     private long startedAt;
     private boolean wifiLatched;
     private static final String APP_CACHE = "apps-cache.json";
-    // 应用图标改成后台加载：格子先显示首字母占位，图标好了再补上（启动时不再等几十个图标都画完才出内容）
+    // App icons load in the background: cells first show an initial-letter placeholder, icons fill in when ready (startup no longer waits for dozens of icons)
     private final Map<String, java.util.List<ImageView>> iconWaiters = new HashMap<String, java.util.List<ImageView>>();
     private final java.util.Set<String> iconReadyBatch = new java.util.HashSet<String>();
     private boolean iconFlushQueued;
@@ -103,40 +103,40 @@ public class HomeActivity extends Activity {
     private long appsLoadedAt;
 
     // choices that live in this app
-    private static final String[] SORTS = { "最近使用", "最久未用", "名称拼音", "包名字母", "最近安装" };
-    private static final String[] SIZES = { "小", "中", "大" };
+    private static final String[] SORTS = L.a(new String[] { "Recently used", "Least recently used", "Name (pinyin)", "Package name", "Recently installed" }, new String[] { "最近使用", "最久未用", "名称拼音", "包名字母", "最近安装" });
+    private static final String[] SIZES = L.a(new String[] { "Small", "Medium", "Large" }, new String[] { "小", "中", "大" });
     private static final float[] SIZE_SCALE = { 0.85f, 1.0f, 1.2f };
-    private static final String[] DIM_L = { "20%", "30%", "50%", "70%", "原图" };
-    private static final String[] WALLMODE_L = { "铺满", "完整显示", "原大小" };
-    private static final String[] ICONSTYLE_L = { "原样", "黑白描框" };
+    private static final String[] DIM_L = L.a(new String[] { "20%", "30%", "50%", "70%", "Original" }, new String[] { "20%", "30%", "50%", "70%", "原图" });
+    private static final String[] WALLMODE_L = L.a(new String[] { "Fill", "Fit", "Original size" }, new String[] { "铺满", "完整显示", "原大小" });
+    private static final String[] ICONSTYLE_L = L.a(new String[] { "Original", "B&W outlined" }, new String[] { "原样", "黑白描框" });
 
     // choices the host applies (labels / values)
-    private static final String[] CONTRAST_L = { "1.0 柔和", "1.3 标准", "1.6 较黑", "1.9 很黑", "2.2 最黑" };
+    private static final String[] CONTRAST_L = L.a(new String[] { "1.0 Soft", "1.3 Standard", "1.6 Darker", "1.9 Very dark", "2.2 Darkest" }, new String[] { "1.0 柔和", "1.3 标准", "1.6 较黑", "1.9 很黑", "2.2 最黑" });
     private static final String[] CONTRAST_V = { "1.0", "1.3", "1.6", "1.9", "2.2" };
-    private static final String[] DITHER_L = { "关", "Floyd-Steinberg", "Atkinson", "有序点阵" };
+    private static final String[] DITHER_L = L.a(new String[] { "Off", "Floyd-Steinberg", "Atkinson", "Ordered" }, new String[] { "关", "Floyd-Steinberg", "Atkinson", "有序点阵" });
     private static final String[] DITHER_V = { "0", "1", "2", "3" };
-    private static final String[] MODE_L = { "均衡（残影少、不闪）", "灰度最准（图片最好，稍慢）", "最快（只有黑白，残影多）" };
+    private static final String[] MODE_L = L.a(new String[] { "Balanced (little ghosting, no flashing)", "Most accurate grey (best images, slower)", "Fastest (black and white only, more ghosting)" }, new String[] { "均衡（残影少、不闪）", "灰度最准（图片最好，稍慢）", "最快（只有黑白，残影多）" });
     private static final String[] MODE_V = { "0", "1", "2" };
-    private static final String[] FLASH_L = { "不按页数全刷", "每页（残影最少）", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" };
-    // 宿主默认 KFB_FLASH=8（boot/lib/settings.sh）；选项里没有 8 时设置页会错误地显示成“不按页数全刷”
+    private static final String[] FLASH_L = L.a(new String[] { "Not by page count", "Every page (least ghosting)", "Every 3 pages", "Every 6 pages", "Every 8 pages", "Every 10 pages", "Every 20 pages" }, new String[] { "不按页数全刷", "每页（残影最少）", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" });
+    // Host default is KFB_FLASH=8 (boot/lib/settings.sh); without an 8 option the settings page would wrongly show "Not by page count"
     private static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20" };
-    private static final String[] SETTLE_L = { "关", "快（40 毫秒）", "标准（120 毫秒）", "强（250 毫秒）" };
+    private static final String[] SETTLE_L = L.a(new String[] { "Off", "Fast (40 ms)", "Standard (120 ms)", "Strong (250 ms)" }, new String[] { "关", "快（40 毫秒）", "标准（120 毫秒）", "强（250 毫秒）" });
     private static final String[] SETTLE_V = { "0", "40", "120", "250" };
-    private static final String[] ANIM_L = { "跟随手势", "左滑", "右滑", "上滑", "下滑", "关闭（硬刷新）" };
+    private static final String[] ANIM_L = L.a(new String[] { "Follow gesture", "Slide left", "Slide right", "Slide up", "Slide down", "Off (hard refresh)" }, new String[] { "跟随手势", "左滑", "右滑", "上滑", "下滑", "关闭（硬刷新）" });
     private static final String[] ANIM_V = { "1", "2", "3", "4", "5", "0" };
-    private static final String[] ANIM_STEP_L = { "快（6 步）", "标准（12 步）", "慢（24 步）" };
+    private static final String[] ANIM_STEP_L = L.a(new String[] { "Fast (6 steps)", "Standard (12 steps)", "Slow (24 steps)" }, new String[] { "快（6 步）", "标准（12 步）", "慢（24 步）" });
     private static final String[] ANIM_STEP_V = { "6", "12", "24" };
-    private static final String[] ONOFF_L = { "关", "开" };
+    private static final String[] ONOFF_L = L.a(new String[] { "Off", "On" }, new String[] { "关", "开" });
     private static final String[] ONOFF_V = { "0", "1" };
-    private static final String[] RETURN_L = { "挂起（再打开几秒）", "关闭（省内存）" };
-    private static final String[] DNS_L = { "自动（Wi-Fi 给的）", "阿里 223.5.5.5", "腾讯 119.29.29.29", "Google 8.8.8.8" };
+    private static final String[] RETURN_L = L.a(new String[] { "Suspend (reopens in a few seconds)", "Shut down (saves memory)" }, new String[] { "挂起（再打开几秒）", "关闭（省内存）" });
+    private static final String[] DNS_L = L.a(new String[] { "Automatic (from Wi-Fi)", "Alibaba 223.5.5.5", "Tencent 119.29.29.29", "Google 8.8.8.8" }, new String[] { "自动（Wi-Fi 给的）", "阿里 223.5.5.5", "腾讯 119.29.29.29", "Google 8.8.8.8" });
     private static final String[] DNS_V = { "auto", "aliyun", "tencent", "google" };
     private static final String[] RETURN_V = { "freeze", "off" };
-    private static final String[] ACT_L = { "不做操作", "返回", "回到桌面", "回到主界面", "打开面板", "切换应用", "清除残影", "当前应用的显示设置" };
+    private static final String[] ACT_L = L.a(new String[] { "Do nothing", "Back", "Go to Home", "Go to main screen", "Open panel", "Switch apps", "Clear ghosting", "Current app's display settings" }, new String[] { "不做操作", "返回", "回到桌面", "回到主界面", "打开面板", "切换应用", "清除残影", "当前应用的显示设置" });
     private static final String[] ACT_V = { "none", "back", "home", "kindle", "panel", "switch", "clear", "appopt" };
-    private static final String[] HOLD_MS_L = { "0.3 秒", "0.5 秒", "0.8 秒", "1.2 秒" };
+    private static final String[] HOLD_MS_L = L.a(new String[] { "0.3 s", "0.5 s", "0.8 s", "1.2 s" }, new String[] { "0.3 秒", "0.5 秒", "0.8 秒", "1.2 秒" });
     private static final String[] HOLD_MS_V = { "300", "500", "800", "1200" };
-    // 哪些应用在前台时不做“底边上划返回”（这些应用自己用上划，例如微信读书的阅读工具栏）
+    // Apps in whose foreground "swipe up from bottom edge = back" is disabled (they use the upward swipe themselves, e.g. WeRead's reading toolbar)
 
 
     private final Runnable tick = new Runnable() {
@@ -150,8 +150,8 @@ public class HomeActivity extends Activity {
     };
 
     /**
-     * 后台换了应用图标（传书网页上传 icon-包名.png，或者拷贝进 VeraDroid/icons）：前台每 1.5 秒看一眼主题版本，
-     * 变了就立即清图标缓存并重画首页。以前只在从应用返回（onResume）时才检查，网页上传后桌面一直不更新。
+     * App icons changed in the background (Transfer web page uploaded icon-<package>.png, or copied into VeraDroid/icons): while in the foreground, check the theme version every 1.5 s;
+     * if it changed, clear the icon cache and redraw the home page at once. Previously this was only checked when returning from an app (onResume), so after a web upload the launcher never updated.
      */
     private final Runnable themeCheck = new Runnable() {
         @Override public void run() {
@@ -162,27 +162,27 @@ public class HomeActivity extends Activity {
         }
     };
 
-    /** 回到桌面后补一次重画（不闪）：桌面内容可能没变，系统不会推新帧，墨水屏会停在上一个应用。 */
+    /** Redraw once more (no flash) after returning to the launcher: its content may be unchanged, so the system pushes no new frame and the e-ink screen would stay on the previous app. */
     private final Runnable homeRedraw = new Runnable() {
         @Override public void run() { HostLink.epd("REDRAW"); }
     };
 
-    /** 主题/图标在后台变了：丢掉图标缓存并重新读一遍应用，让后台图标加载线程把新图标补上。
-     *  以前这里直接 renderGrid()，只清缓存却没有启动加载线程：图标会一直空着，直到下一次装/卸应用触发 reload。 */
+    /** Theme/icons changed in the background: drop the icon cache and re-read the apps so the background icon loader fills in the new icons.
+     *  Previously this just called renderGrid(), clearing the cache without starting the loader: icons stayed blank until the next app install/uninstall triggered reload. */
     private void themeChanged() {
         iconCache.clear();
         iconCacheKey = iconKey();
         SwitcherActivity.ICONS.clear();
         appsGen++; appsIconKey = iconCacheKey;
-        gridRenderedAt = 0;                 // 下一次 reload 必须重画，不能因为列表没变而跳过
+        gridRenderedAt = 0;                 // the next reload must redraw, not skip because the list is unchanged
         if (blocks != null) blocks.appsChanged();
         reload();
         changed();
     }
 
     /**
-     * 系统的分钟广播 / 改时间 / 改时区：马上跑一次 tick。tick 自己按 uptime 排下一次，Kobo 真睡下去时 uptime 不走，
-     * 醒来后要再等最多一分钟；TIME_TICK 按开机时间（含休眠）到期，醒来就到（宿主 alarmfix 之后 AlarmManager 才按时发它）。
+     * System minute broadcast / time change / time zone change: run tick at once. tick schedules itself by uptime, which stops while the Kobo is really asleep,
+     * so after waking it could wait up to a minute; TIME_TICK is due by elapsed time (incl. sleep) and arrives on wake (AlarmManager only sends it on time after the host's alarmfix).
      */
     private final BroadcastReceiver timeReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -200,21 +200,21 @@ public class HomeActivity extends Activity {
     };
     private boolean timeReceiverOn;
 
-    /** 这是盖在应用上面的单独设置页（SettingsActivity），不是桌面。 */
+    /** This is the standalone settings page shown over an app (SettingsActivity), not the launcher. */
     boolean standalone;
 
     /**
-     * 显示密度（宿主 appprof.sh：多看在前台时临时换成 320 × 屏宽 / 1080）：桌面自己不跟着重建。以前每换一次密度桌面整个重建一次——
-     * 它就在多看下面，重建中的窗口先交出一帧黑底、再一帧大一号的桌面，显示桥照画（PW6 实测：回桌面时 大号桌面 → 半张 → 整屏黑 → 正确的桌面）。
-     * 现在 manifest 里声明自己处理 density：换过去又换回来什么都不做；回到桌面后密度真的和建界面时不一样（用户改了系统密度之类）才重建。
+     * Display density (host appprof.sh: temporarily 320 × screen width / 1080 while Duokan is in the foreground): the launcher does not rebuild for it. Previously every density change rebuilt the whole launcher -
+     * it sits right under Duokan, and the rebuilding window first handed over a black frame, then a one-size-larger launcher, which the display bridge drew (measured on PW6: on return, large launcher → half page → full black → correct launcher).
+     * Now the manifest declares that it handles density: switching away and back does nothing; only if the density really differs from when the UI was built (user changed system density etc.) after returning, it rebuilds.
      */
     private int builtDpi;
 
     /**
-     * 桌面固定按设备本来的密度（ro.sf.lcd_density）排版，不跟着宿主临时换给多看的密度走（0.98 用户反馈：从多看划回来，桌面图标先大一号）。
-     * 以前桌面在 onResume 时看到密度不一样，1.5 秒后自己重建一次——宿主换回默认往往更晚（诊断：1.7–6.5 秒，有一次 30 秒没换回），
-     * 于是先按 376 重建出一个大一号的桌面，宿主换回来后再重建一次。现在 Activity 的资源一直是默认密度：密度换来换去都不重建、不变样。
-     * 用户真的改了设备密度（memory.sh 的 ro.sf.lcd_density）要重启安卓，那时 DENSITY_DEVICE 跟着变。
+     * The launcher always lays out at the device's native density (ro.sf.lcd_density), not the density the host temporarily sets for Duokan (0.98 user report: swiping back from Duokan, launcher icons were one size larger at first).
+     * Previously, seeing a different density in onResume, the launcher rebuilt itself after 1.5 s - the host often switches back later (diagnostics: 1.7–6.5 s, once not within 30 s),
+     * so it first rebuilt a larger launcher at 376, then rebuilt again when the host switched back. Now the Activity's resources always use the default density: no rebuild, no change, however the density switches.
+     * If the user really changes the device density (ro.sf.lcd_density in memory.sh), Android must restart, and DENSITY_DEVICE changes with it.
      */
     @Override protected void attachBaseContext(Context base) {
         super.attachBaseContext(base);
@@ -222,7 +222,7 @@ public class HomeActivity extends Activity {
         try { dev = android.util.DisplayMetrics.class.getField("DENSITY_DEVICE").getInt(null); } catch (Throwable ignored) { }
         if (dev > 0) {
             android.content.res.Configuration o = new android.content.res.Configuration();
-            o.fontScale = 0;   // new Configuration() 的 fontScale 是 1：不清掉会盖住系统的字体缩放
+            o.fontScale = 0;   // new Configuration() has fontScale 1: if not cleared it overrides the system font scale
             o.densityDpi = dev;
             try { applyOverrideConfiguration(o); } catch (Throwable t) { android.util.Log.w("VeraHome", "pin density: " + t); }
         }
@@ -237,9 +237,9 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 回桌面用的 Intent：MAIN + HOME、只限本包、不写组件名。写了组件名（new Intent(c, HomeActivity.class)）的话，
-     * ActivityManager 不把它当成桌面，在应用的栈里另开一个任务、再建一个 HomeActivity（onCreate + 整页重搭，
-     * 回桌面要多花一倍时间，内存里也多一份主页），之后返回键还会退回到这个副本。这样走的是已经在的那一个（onNewIntent）。
+     * Intent for returning to the launcher: MAIN + HOME, limited to this package, no component name. With a component name (new Intent(c, HomeActivity.class)),
+     * ActivityManager does not treat it as the launcher: it opens another task in the app's stack and builds a second HomeActivity (onCreate + full rebuild,
+     * returning home takes twice as long and memory holds a second home page), and Back later returns to that copy. This way the existing one is used (onNewIntent).
      */
     static Intent meIntent(Context c) {
         Intent i = homeIntent(c);
@@ -258,18 +258,18 @@ public class HomeActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         builtDpi = getResources().getConfiguration().densityDpi;
-        Stats.pruneAsync(this);   // 偏好文件里过期的每日统计和已删书的进度键（一天最多一次，后台）
+        Stats.pruneAsync(this);   // expired daily stats and progress keys of deleted books in the prefs file (at most once a day, in the background)
         standalone = getClass() != HomeActivity.class;
         pm = getPackageManager();
         prefs = Store.prefs(this, "home");
         startedAt = android.os.SystemClock.elapsedRealtime();
-        loadAppCache();          // 先用上次的列表画首页，查询在后台完成后再刷新
-        Store.savedName(this);   // prefs 被写坏时用 name.txt 恢复设备名
-        // 一次性把“后台保留应用”改成 0：退出应用就停掉（之后用户仍可在设置里改回去）
+        loadAppCache();          // draw the home page from the last list first; refresh after the background query finishes
+        Store.savedName(this);   // restore the device name from name.txt if prefs got corrupted
+        // One-time: set "Background apps kept" to 0, so leaving an app stops it (users can still change it back in settings)
         if (!prefs.getBoolean("bg_keep_v2", false)) {
             prefs.edit().putInt(Cleaner.LIMIT_KEY, 0).putBoolean("bg_keep_v2", true).commit();
         }
-        // 快捷开关里去掉已删除的项（反色等），少于 3 个就回默认
+        // Remove deleted items (invert etc.) from the quick toggles; fall back to the default if fewer than 3 remain
         if (!prefs.getBoolean("quick_v2", false)) {
             String q = prefs.getString("quick", null);
             if (q == null) prefs.edit().putBoolean("quick_v2", true).commit();
@@ -289,7 +289,7 @@ public class HomeActivity extends Activity {
                     .putBoolean("quick_v2", true).commit();
             }
         }
-        // 快捷开关顺序：成员和默认一致时按新默认排序（“传输”排在第二位）
+        // Quick toggle order: if the members match the default, use the new default order ("Transfer" second)
         if (!prefs.getBoolean("quick_v3", false)) {
             String q = prefs.getString("quick", "");
             java.util.TreeSet<String> a = new java.util.TreeSet<String>();
@@ -299,9 +299,9 @@ public class HomeActivity extends Activity {
             if (!a.isEmpty() && a.equals(dflt)) prefs.edit().putString("quick", Panel.QUICK_DEFAULT).commit();
             prefs.edit().putBoolean("quick_v3", true).commit();
         }
-        // 默认字号“大”（全新安装没有 font_user 时才设；用户自己调过就不动）
+        // Default font size "Large" (only on a fresh install without font_user; left alone once the user has changed it)
         try { if (!prefs.contains("font_user")) AppFont.setUser(this, 1.15f); } catch (Throwable ignored) { }
-        // 状态栏不再提供开关：默认关闭（用户明确说不用），旧设置也一次性关掉
+        // The status bar no longer has a switch: off by default (the user explicitly does not want it); old settings are turned off once too
         if (!prefs.getBoolean("statusbar_v2", false)) {
             prefs.edit().putBoolean("statusbar", false).putBoolean("statusbar_v2", true).commit();
         }
@@ -333,16 +333,16 @@ public class HomeActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.WHITE);
         setContentView(page);
-        // 书库的索引和扫目录不在开机这一刻做：主页上已经没有书了，第一次打开书库（或主页闲下来预先搭书库）时才读
+        // Library index and directory scan are not done at boot: the home page has no books any more; they are read when the library is first opened (or prebuilt while home is idle)
         Perf.coldStart(page);
         themeVer = Theme.version();
-        // 开机这一刻不压住第一帧：开机画面盖着屏幕，而 WindowManager 要等主页画出来才算开机完成（压住会拖慢开机）
+        // Do not hold the first frame at boot: the boot screen covers the display, and WindowManager only finishes booting once home has drawn (holding would slow boot)
         if (standalone || getIntent().getBooleanExtra("settings", false) || getIntent().getBooleanExtra("me", false)) openSettingsEntry(); else showHome();
     }
 
     /**
-     * 主页的网格重搭以后（改了列数 / 大小）：按真实高度排好那一页之前不让窗口画（最多等 ms 毫秒），
-     * 不先画一版再改一版（墨水屏上是两次刷新）。到时间还没好也放行（再安排一次重画，免得没人触发）。
+     * After the home grid is rebuilt (column count / size changed): keep the window from drawing until the page is laid out at its real height (wait at most ms milliseconds),
+     * instead of drawing one version and then another (two refreshes on e-ink). If not ready in time, let it through anyway (and schedule a redraw so something triggers it).
      */
     private long holdUntil;
     private void holdFirstFrame(long ms) {
@@ -360,9 +360,9 @@ public class HomeActivity extends Activity {
         } });
     }
 
-    /** 书库的数据：第一次要用时才读索引、开始监听、后台扫目录。 */
+    /** Library data: the index is read, listening starts and the directory scan runs only when first needed. */
     private boolean libReady;
-    /** 设置 → 外观 → “书库”（默认开）。关掉后不显示书库标签和搜索框，也不读索引、不扫目录。 */
+    /** Settings → Appearance → "Library" (on by default). When off, the library tab and search box are hidden, and no index is read or directory scanned. */
     boolean libOn() { return prefs.getBoolean("library", true); }
 
     void ensureLib() {
@@ -385,7 +385,7 @@ public class HomeActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
-        if (standalone) return;   // 设置页开了个子页面（Wi-Fi、统计……）：回来时还在原来那一页
+        if (standalone) return;   // the settings page opened a sub-page (Wi-Fi, statistics…): stay on the same page when coming back
         BlocksCards.stopListening(this);
         // coming back (back gesture out of an app) should show the app grid, not whatever page we were on last
         if (inSettings) { tab = -1; showHome(); }
@@ -410,7 +410,7 @@ public class HomeActivity extends Activity {
         else if (i.getBooleanExtra("library", false) && libOn()) showMain(TAB_LIB);
         else if (inSettings) showHome();
         else if (resumed && blocks != null && Blocks.on(this)) { if (blocks.current() != BlocksHome.HOME) { blocks.show(BlocksHome.HOME); changed(); } }
-        else if (resumed && mainTab != TAB_HOME) showMain(TAB_HOME);   // 已经在桌面上再按一次主页：回“主页”标签
+        else if (resumed && mainTab != TAB_HOME) showMain(TAB_HOME);   // Home pressed again while already on the launcher: go to the "Home" tab
     }
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
@@ -420,19 +420,19 @@ public class HomeActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        // 方块风格的“继续阅读”：刚离开的第三方应用最后的画面，趁主页还没画先从显示缓冲里取一张缩略图
+        // "Continue reading" in block style: grab a thumbnail of the third-party app just left from the display buffer, before the home page draws
         if (Blocks.on(this) && leftForApp && !standalone) { leftForApp = false; try { BlocksCards.captureLastApp(this); } catch (Throwable t) { android.util.Log.w("VeraHome", "lastapp: " + t); } }
         resumed = true;
-        // 桌面到了前台：马上告诉宿主（换回默认密度、桌面的显示参数），不等任务栈通知——那个通知有时晚好几秒，偶尔整个漏掉
+        // Launcher came to the foreground: tell the host right away (restore default density, launcher display settings) instead of waiting for the task-stack notice - that sometimes comes seconds late, occasionally never
         if (!standalone && AppProf.host()) HostService.foregroundHome();
-        // 离开时密度被换过（多看），回来时宿主马上会换回默认（fg home）：等一会儿还不一样才重建（densityCheck）
+        // Density was changed while away (Duokan); the host switches back to the default right away on return (fg home): rebuild only if it still differs after a while (densityCheck)
         handler.removeCallbacks(densityCheck);
         if (getResources().getConfiguration().densityDpi != builtDpi) handler.postDelayed(densityCheck, 1500);
-        // 收起输入法是一次跨进程调用：从应用回来时系统正忙，单核机型上主线程要在这里等一秒多（模拟器实测 1.2 s）才开始画主页。
-        // 放到后台线程去发（窗口本来就是 SOFT_INPUT_STATE_ALWAYS_HIDDEN，这只是保险）
+        // Hiding the IME is a cross-process call: when returning from an app the system is busy, and on single-core models the main thread waits here over a second (1.2 s measured on the emulator) before drawing home.
+        // Send it from a background thread (the window is SOFT_INPUT_STATE_ALWAYS_HIDDEN anyway; this is only a safeguard)
         final InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         final android.os.IBinder tok = getWindow().getDecorView().getWindowToken();
-        // 晚一秒再发：不和主页这一帧的排版 / 画完通知（同样要进 system_server 的窗口锁）挤在一起
+        // Send it a second later: not at the same time as this home frame's layout / draw-done notice (which also takes the system_server window lock)
         if (imm != null && tok != null) handler.postDelayed(new Runnable() { @Override public void run() {
             new Thread(new Runnable() { @Override public void run() {
                 try { imm.hideSoftInputFromWindow(tok, 0); } catch (Throwable ignored) { }
@@ -442,26 +442,26 @@ public class HomeActivity extends Activity {
         StatusBarService.refresh(this);
         HostLink.cmd("status");
         long tv = Theme.version();
-        if (tv != themeVer) { themeVer = tv; wallApplied = ""; }   // 在传书网页换了壁纸 / 图标
+        if (tv != themeVer) { themeVer = tv; wallApplied = ""; }   // wallpaper / icons changed on the Transfer web page
         handler.removeCallbacks(themeCheck);
-        handler.postDelayed(themeCheck, 1500);                      // 前台时也盯着：网页上传后立即生效
+        handler.postDelayed(themeCheck, 1500);                      // keep watching while in the foreground: web uploads take effect at once
         handler.removeCallbacks(homeRedraw);
-        handler.postDelayed(homeRedraw, 300);                       // 回桌面补一次重画，避免屏幕停在上一个应用
+        handler.postDelayed(homeRedraw, 300);                       // redraw once on return so the screen does not stay on the previous app
         if (!standalone && shownStyle != null && !shownStyle.equals(Blocks.style(this))) applyStyle(Blocks.style(this));
         if (standalone) { if (appsLoadedAt == 0) reload(); refreshStatus(); }
         else if (!inSettings) {
             // Returning from an app does not change the launcher list; keep the existing e-ink grid.
             if (appsLoadedAt == 0) { if (blocks != null) reloadAfterFirstDraw(); else reload(); }
-            else if (!iconKey().equals(iconCacheKey)) showHome();   // 主题变了：同步重画这一页
-            // 从阅读器 / 应用回来：进度、时间在窗口重新画出来之前就同步改好，不留到之后再补一次
+            else if (!iconKey().equals(iconCacheKey)) showHome();   // theme changed: redraw this page synchronously
+            // Back from a reader / app: update progress and time synchronously before the window redraws, not as a second update later
             if (libReady && Lib.refreshProgress(this) && libPage != null) { if (mainTab == TAB_LIB) libPage.refresh(); else libPage.refreshSoon(); }
             refreshStatus();
             if (blocks != null && Blocks.on(this)) {
                 blocks.dataChanged(); blocksWall(blocks.current());
-                // 时钟卡片的签名只到“日期”（perf/home-1core 只重搭数据变了的卡片），离开期间过的分钟要在这里补上，不然要等下一次整分钟
+                // The clock card's signature only covers the "date" (perf/home-1core only rebuilds cards whose data changed); minutes passed while away must be updated here, or it waits for the next full minute
                 if (!inSettings) blocks.tickClock();
             }
-            // 自动更新选了“只提醒”而宿主发现了新版本：列出更新内容让用户选。上面刚让宿主重写状态（status），等它写完再看
+            // Auto update set to "notify only" and the host found a new version: list the changes for the user to choose. We just asked the host to rewrite status above; check after it is done
         }
         if (libReady) Lib.scan(this, 20000);
         handler.removeCallbacks(tick);
@@ -491,10 +491,10 @@ public class HomeActivity extends Activity {
     private CtlWatch.Listener statusWatch;
 
 
-    /** 这次离开主页是去开别的应用（不是自己的阅读器 / 设置页），回来时才取它的画面。 */
+    /** This time home was left to open another app (not our own reader / settings page); only then is its screen captured on return. */
     private boolean leftForApp, ownStart;
 
-    /** 所有 startActivity 都走这里：记下打开的是不是 VeraHome 自己的页面（阅读器、统计、商店……）。 */
+    /** Every startActivity goes through here: note whether it opens one of VeraHome's own pages (reader, statistics, store…). */
     @Override public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
         try { android.content.ComponentName cn = intent.getComponent(); ownStart = cn != null && getPackageName().equals(cn.getPackageName()); } catch (Throwable ignored) { }
         super.startActivityForResult(intent, requestCode, options);
@@ -510,14 +510,14 @@ public class HomeActivity extends Activity {
         handler.removeCallbacks(homeRedraw);
         if (statusWatch != null) { CtlWatch.remove(statusWatch); statusWatch = null; }
         if (timeReceiverOn) { try { unregisterReceiver(timeReceiver); } catch (Throwable ignored) { } timeReceiverOn = false; }
-        if (!ReaderActivity.opening) {   // 打开自带阅读器时由阅读器在第一页画出来时放出状态栏
+        if (!ReaderActivity.opening) {   // when opening the built-in reader, the reader releases the status bar once its first page is drawn
             StatusBarService.setSuppressed(false);
             StatusBarService.refresh(this);
         }
     }
 
     @Override public void onBackPressed() {
-        // 单独的设置页：在根页（“我的”）按返回就关掉，回到原来的应用
+        // Standalone settings page: Back on the root page ("Me") closes it and returns to the original app
         if (standalone && !inSettings && blocks != null && Blocks.on(this) && blocks.current() == BlocksHome.ME) { finish(); return; }
         if (inSettings) settingsBack();
         else if (blocks != null && Blocks.on(this)) blocks.back();
@@ -525,18 +525,18 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 手指正按在桌面上：这时不换整页（BlocksHome.dataChanged 等到抬手）。从阅读器 / 应用回来后书库进度、封面、统计会在后台陆续更新，
-     * 首页整页重搭——按下落在旧的那一页上、抬手时它已经被换掉，这一下点按就丢了（用户：“继续阅读”“最近阅读”要点两次）。
+     * A finger is down on the launcher: do not swap the whole page now (BlocksHome.dataChanged waits for lift). After returning from a reader / app, library progress, covers and stats update in the background,
+     * rebuilding the whole home page - the press lands on the old page, which has been replaced by lift time, so the tap is lost (user: "Continue reading" / "Recently read" needed two taps).
      */
     private final List<Runnable> afterTouch = new ArrayList<Runnable>();
-    /** 触摸入口：只交一根手指给系统、手势中间页面换了就取消、系统分发出错不崩（见 TouchGuard）。 */
+    /** Touch entry: hand only one finger to the system, cancel if the page changes mid-gesture, do not crash on system dispatch errors (see TouchGuard). */
     private final TouchGuard touchGuard = new TouchGuard(new TouchGuard.Target() {
         @Override public boolean superDispatch(android.view.MotionEvent e) { return HomeActivity.super.dispatchTouchEvent(e); }
         @Override public void gestureEnded() {
             if (afterTouch.isEmpty()) return;
             final List<Runnable> l = new ArrayList<Runnable>(afterTouch);
             afterTouch.clear();
-            // 抬手的点按（performClick）是 post 出去的：排在它后面再重搭，点到的还是原来那一页
+            // The tap on lift (performClick) is posted: queue the rebuild after it so the tap still hits the original page
             handler.post(new Runnable() { @Override public void run() { for (Runnable x : l) x.run(); } });
         }
     });
@@ -580,11 +580,11 @@ public class HomeActivity extends Activity {
     /** Pages change in one step; ask for a flashing full refresh right after, so no ghost of the old page stays. */
     void changed() { if (prefs.getBoolean("flashui", false)) HostLink.flashSoon(handler); }
 
-    // ------------------------------------------------------------------ 方块风格（BlocksHome）用到的入口
+    // ------------------------------------------------------------------ entry points used by the block style (BlocksHome)
 
-    /** 方块风格的控件树；经典风格时是 null。 */
+    /** Block-style view tree; null in classic style. */
     private BlocksHome blocks;
-    /** 从方块风格的设置页进了经典设置的某一类：返回时回到这一页（-1 = 不是从方块风格进来的）。 */
+    /** Opened a classic settings category from the block-style settings page: return to this page on Back (-1 = not entered from block style). */
     private int blocksReturn = -1;
     static final int REQ_WIDGET_CONFIG = 41;
     int pendingWidget;
@@ -594,30 +594,30 @@ public class HomeActivity extends Activity {
     Handler handler() { return handler; }
     List<ResolveInfo> appList() { return apps; }
     boolean appsReady() { return appsLoadedAt > 0 || appsFromCache; }
-    /** 应用列表的版本：只在列表、顺序、名字或图标设置真变了时加一（见 reload）。 */
+    /** App list version: incremented only when the list, order, names or icon settings really changed (see reload). */
     long appsVersion() { return appsGen; }
     private long appsGen;
     private String appsIconKey = "";
     ResolveInfo findApp(String pkg) { for (ResolveInfo ri : apps) if (ri.activityInfo.packageName.equals(pkg)) return ri; return null; }
     void refreshStatusNow() { refreshStatus(); }
-    /** 方块风格“应用”页的排序按钮：和设置里的“应用排序”是同一个偏好。 */
+    /** Sort button on the block-style "Apps" page: the same pref as "App sorting" in settings. */
     void setAppSort(int mode) { prefs.edit().putInt("sort", mode).apply(); reload(); }
-    void confirmRestart() { confirm("重启系统？", "正在运行的应用会被关闭。", new Runnable() { @Override public void run() { HostLink.cmd("restart"); } }); }
+    void confirmRestart() { confirm(L.s("Restart the system?", "重启系统？"), L.s("Running apps will be closed.", "正在运行的应用会被关闭。"), new Runnable() { @Override public void run() { HostLink.cmd("restart"); } }); }
 
-    /** 换界面风格（经典 / 方块）：存下来，马上按新风格显示主页（一次刷新）。 */
+    /** Change UI style (classic / blocks): save it and show home in the new style right away (one refresh). */
     void setStyle(String style) {
         prefs.edit().putString(Blocks.STYLE_KEY, style).commit();
         applyStyle(style);
     }
 
     /**
-     * 现在显示的是哪种风格（showMain 记下）。在别处换了风格（盖在应用上面的设置页 SettingsActivity，或者传书网页）时，
-     * 这个桌面还是老样子，要等进程重启才换（测试机实测：从面板“全部设置”换成方块，回到桌面还是经典）。回到前台时对一下，不一样就按新风格重搭。
+     * Which style is shown now (recorded by showMain). When the style is changed elsewhere (the SettingsActivity page over an app, or the Transfer web page),
+     * this launcher stays as it was until the process restarts (measured on a test device: changed to blocks from the panel's "All settings", launcher was still classic on return). Compare on return to foreground and rebuild in the new style if different.
      */
     private String shownStyle;
 
     private void applyStyle(String style) {
-        settingsViews[0] = null;   // 设置页上的“界面风格”要跟着变
+        settingsViews[0] = null;   // "UI style" on the settings page must follow
         java.util.Arrays.fill(settingsSigs, null);
         if (!("blocks".equals(style) || "color".equals(style)) && blocks != null) {
             if (blocks.root().getParent() != null) ((ViewGroup) blocks.root().getParent()).removeView(blocks.root());
@@ -630,7 +630,7 @@ public class HomeActivity extends Activity {
         changed();
     }
 
-    /** 界面字重之类会改变每一个字的设置：方块的整棵控件树（含顶上一行和底部标签）丢掉重搭，停在 key 那一页（一次刷新）。 */
+    /** Settings that change every glyph, such as UI font weight: drop and rebuild the whole block-style view tree (incl. top row and bottom tabs), staying on page key (one refresh). */
     void reloadBlocks(int key) {
         if (blocks != null) {
             if (blocks.root().getParent() != null) ((ViewGroup) blocks.root().getParent()).removeView(blocks.root());
@@ -640,7 +640,7 @@ public class HomeActivity extends Activity {
         changed();
     }
 
-    /** 方块风格的设置页里点“更多…”：打开经典设置的某一类（-1 = 分类列表），返回时回到 back 那一页。 */
+    /** "More…" tapped on a block-style settings page: open a classic settings category (-1 = category list); Back returns to page back. */
     void openClassicSettings(int t, int back) {
         if (blocks != null && Blocks.on(this)) { blocks.openCat(t); return; }
         blocksReturn = back;
@@ -649,15 +649,15 @@ public class HomeActivity extends Activity {
         changed();
     }
 
-    /** 经典设置的分类名（方块风格的设置页标题用）。 */
-    static String catName(int t) { return t < 0 ? "全部设置" : t == 0 && !BluetoothActivity.supported() ? "Wi-Fi" : t == 5 && HostLink.isKobo() ? "设备与管理" : CATS[Math.min(CATS.length - 1, t)]; }
+    /** Classic settings category name (used as the block-style settings page title). */
+    static String catName(int t) { return t < 0 ? L.s("All settings", "全部设置") : t == 0 && !BluetoothActivity.supported() ? "Wi-Fi" : t == 5 && HostLink.isKobo() ? L.s("Device & management", "设备与管理") : CATS[Math.min(CATS.length - 1, t)]; }
     static final int CAT_COUNT = 7, CAT_XFER_ = 4, CAT_ABOUT_ = 6;
 
-    /** 方块风格：这时正在搭方块样子的设置内容（下面的 section / row / action… 都按方块画），bGroup 是当前的分组框。 */
+    /** Block style: currently building block-style settings content (section / row / action… below are drawn as blocks); bGroup is the current group box. */
     private boolean bs;
     private LinearLayout bGroup;
 
-    /** 方块风格的“经典设置某一类”：同一份设置项（同样的偏好键和宿主命令），按方块的样子画。 */
+    /** Block-style "classic settings category": the same settings items (same pref keys and host commands), drawn as blocks. */
     View blocksCategory(int t) {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -680,7 +680,7 @@ public class HomeActivity extends Activity {
         return g;
     }
 
-    /** 放进当前分组（没有就开一个不带标题的），两行之间一条细线。 */
+    /** Add to the current group (opens an untitled one if there is none), with a thin line between rows. */
     private void bAdd(LinearLayout list, View v) {
         if (bGroup == null) bGroup = bNewGroup(list, null);
         if (bGroup.getChildCount() > 0 && !(bGroup.getChildCount() == 1 && bGroup.getChildAt(0).getTag() == HEADER_TAG)) bGroup.addView(Blocks.hair(this));
@@ -688,7 +688,7 @@ public class HomeActivity extends Activity {
     }
     private static final Object HEADER_TAG = new Object();
 
-    /** 方块的设置行：左边粗体名称和一两行说明，右边放控件（调用方往 tag 上加）。 */
+    /** Block-style settings row: bold name and one or two lines of description on the left, control on the right (callers add it to the tag). */
     private LinearLayout bRow(LinearLayout list, String title, String desc) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
@@ -712,7 +712,7 @@ public class HomeActivity extends Activity {
         return r;
     }
 
-    /** 步进器的值格按最长的选项定宽（括号里的说明不进值格）。 */
+    /** The stepper's value cell is sized to the longest option (the explanation in parentheses is left out of the value cell). */
     private Blocks.Stepper bStepper(String[] labels, int idx, Blocks.Stepper.Listener l) {
         String[] shortL = new String[labels.length];
         android.graphics.Paint p = new android.graphics.Paint();
@@ -721,7 +721,7 @@ public class HomeActivity extends Activity {
         float w = 0;
         for (int i = 0; i < labels.length; i++) {
             String x = labels[i];
-            int k = x.indexOf('（');
+            int k = x.indexOf('（'); if (k < 0) k = x.indexOf(" (");
             shortL[i] = k > 0 ? x.substring(0, k) : x;
             w = Math.max(w, p.measureText(shortL[i]));
         }
@@ -731,7 +731,7 @@ public class HomeActivity extends Activity {
         return st;
     }
 
-    /** 和 warm() 一样，但挂到 parent 下面（方块风格的页面挂在它自己的 FrameLayout 里）。 */
+    /** Same as warm(), but attached under parent (block-style pages hang in their own FrameLayout). */
     void warmIn(View v, ViewGroup parent) {
         if (page.getWidth() == 0 || parent.getWidth() == 0) return;
         v.measure(View.MeasureSpec.makeMeasureSpec(parent.getWidth(), View.MeasureSpec.EXACTLY),
@@ -741,8 +741,8 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 预先画一遍用的那张不显示的位图：整个预搭过程共用一张，搭完就放掉（{@link #dropWarm}）。以前每预搭一页就新建一张整屏大小的位图再回收，
-     * 开机后五六秒里每 0.3 秒扔掉 2–5 MB，单核的老机型上后台 GC 一直在跑（用户诊断：开机后的 GC 每次都释放几 MB 的大对象）。
+     * The hidden bitmap used for pre-drawing: shared by the whole prebuild and released when done ({@link #dropWarm}). Previously every prebuilt page created and recycled a full-screen bitmap,
+     * throwing away 2–5 MB every 0.3 s for five or six seconds after boot, keeping background GC busy on old single-core models (user diagnostics: every GC after boot freed several MB of large objects).
      */
     private Bitmap warmBmp;
     private android.graphics.Canvas warmCv;
@@ -759,7 +759,7 @@ public class HomeActivity extends Activity {
         warmBmp = null; warmCv = null;
     }
 
-    /** 面板 / 宿主里的“设置”：方块风格打开“我的”（方块的设置），经典风格打开经典设置。 */
+    /** "Settings" from the panel / host: block style opens "Me" (the block-style settings), classic style opens classic settings. */
     private void openSettingsEntry() {
         if (Blocks.on(this)) { tab = -1; blocksReturn = -1; showBlocks(BlocksHome.ME); changed(); }
         else showSettings();
@@ -770,7 +770,7 @@ public class HomeActivity extends Activity {
         inSettings = false;
         if (blocks == null) { blocks = new BlocksHome(this); if (!standalone) BlocksCards.startListening(this); }
         refreshStatus();
-        if (appsLoadedAt == 0) reload();   // 立即开始读应用列表（以前要等第一帧画完才开始）
+        if (appsLoadedAt == 0) reload();   // start reading the app list right away (previously waited until the first frame was drawn)
         else if (prefs.getInt("sort", 0) != loadedSort) reload();
         blocks.show(key < 0 ? blocks.current() : key);
         showOnly(blocks.root());
@@ -792,7 +792,7 @@ public class HomeActivity extends Activity {
         if (blocks != null) BlocksCards.startListening(this);
     }
 
-    // ------------------------------------------------------------------ home (主页 / 书库)
+    // ------------------------------------------------------------------ home (home / library)
 
     static final int TAB_HOME = 0, TAB_LIB = 1;
     private int mainTab = TAB_HOME;
@@ -800,16 +800,16 @@ public class HomeActivity extends Activity {
     private final TextView[] clockViews = new TextView[2], stateViews = new TextView[2];
     private long themeVer;
 
-    /** 主题壁纸：只在主页显示，书库和设置页保持白底。 */
+    /** Theme wallpaper: shown only on the home page; library and settings stay white. */
     private String wallApplied = "";
     private void applyWallpaper(boolean home) {
-        // 状态没变就不碰：主题版本只在回到前台 / 应用里改了主题时更新，换页面时不查文件
+        // Leave it alone if nothing changed: the theme version only updates on return to foreground / theme change in the app, so no file check on page switch
         final String key = home + "|" + themeVer + "|" + prefs.getInt("wallpaperdim", 2) + "|" + prefs.getInt("wallmode", 0);
         if (key.equals(wallApplied)) return;
         wallApplied = key;
         int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels;
-        // 只拿已经处理好的那张，主线程不等后台的处理、也不自己解码（Theme.wallpaperIfReady）。还没好就先白底，
-        // 后台做好后再贴一次（只重试一次：图打不开时不会来回转）。
+        // Only take the already-processed image; the main thread neither waits for background processing nor decodes itself (Theme.wallpaperIfReady). If not ready, use white first,
+        // and apply it once more when the background is done (retry only once: no loop when the image cannot be opened).
         wallHome = home;
         Drawable w = home ? Theme.wallpaperIfReady(this, sw, sh) : null;
         if (w != null) page.setBackground(w); else page.setBackgroundColor(Color.WHITE);
@@ -817,7 +817,7 @@ public class HomeActivity extends Activity {
             wallPending = true;
             Theme.prepareAsync(this, new Runnable() { @Override public void run() {
                 wallPending = false;
-                if (isFinishing() || !wallHome || !key.equals(wallApplied)) return;   // 已经换了页面 / 设置
+                if (isFinishing() || !wallHome || !key.equals(wallApplied)) return;   // page / setting already changed
                 Drawable d = Theme.wallpaperIfReady(HomeActivity.this, getResources().getDisplayMetrics().widthPixels,
                                                     getResources().getDisplayMetrics().heightPixels);
                 if (d != null) page.setBackground(d);
@@ -827,9 +827,9 @@ public class HomeActivity extends Activity {
     private boolean wallPending, wallHome;
 
     /**
-     * 方块风格：壁纸只铺在“首页”标签下面（和经典风格只在主页显示一样），卡片按“卡片遮盖”画成实心白 / 半透明白。
-     * 方块的根控件本身不涂底色，底下就是 page 的背景（白纸或壁纸）。BlocksHome.show 每次换页都会叫这里；
-     * 壁纸只取已经在后台处理好的那张（Theme.wallpaperIfReady），主线程不解码。
+     * Block style: the wallpaper is only under the "Home" tab (like classic style shows it only on home); cards are drawn solid white / translucent white according to "Card cover".
+     * The block root view itself has no background, so the page background (white or wallpaper) shows through. BlocksHome.show calls this on every page change;
+     * only the wallpaper already processed in the background is used (Theme.wallpaperIfReady); no decoding on the main thread.
      */
     void blocksWall(int key) {
         boolean on = key == BlocksHome.HOME && !standalone && Theme.hasWallpaper();
@@ -840,21 +840,21 @@ public class HomeActivity extends Activity {
     private void showHome() { if (standalone) { finish(); return; } showMain(mainTab); }
 
     /**
-     * 主页和书库是两棵各自完整的控件树（各有一份顶栏和底栏）：点底栏只是换一棵树，标签高亮、顶栏、内容在同一帧里一起变。
-     * 以前书库是另一个 Activity：先起窗口、再后台扫目录、再一格一格补封面，墨水屏上要刷四五次。
+     * Home and library are two complete view trees (each with its own top and bottom bar): tapping the bottom bar just swaps trees, so tab highlight, top bar and content change in the same frame.
+     * The library used to be a separate Activity: window first, then a background directory scan, then covers filled in one by one - four or five refreshes on e-ink.
      */
     private void showMain(int which) {
-        if (standalone) { openSettingsEntry(); return; }   // 单独的设置页里换了界面风格：按新风格再开设置
+        if (standalone) { openSettingsEntry(); return; }   // UI style changed in the standalone settings page: reopen settings in the new style
         shownStyle = Blocks.style(this);
         if (Blocks.on(this)) { showBlocks(-1); return; }
         if (which == TAB_LIB && !libOn()) which = TAB_HOME;
         Perf.measure(page, which == TAB_LIB ? "library" : "home");
         inSettings = false;
         mainTab = which;
-        // 图标缓存只在图标大小、样式或主题变了时才丢：以前每回一次主页就把所有图标重新解码一遍
+        // The icon cache is only dropped when icon size, style or theme changed: previously every return to home re-decoded all icons
         String ik = iconKey();
         if (!ik.equals(iconCacheKey)) { iconCache.clear(); iconCacheKey = ik; gridRenderedAt = 0; }
-        // 主页的控件树搭一次留着：从设置回来只是换回这棵树。影响排版的设置（列数、大小、时钟格式）变了才重搭。
+        // The home view tree is built once and kept: returning from settings just swaps it back. Rebuilt only when layout settings change (columns, size, clock format).
         String sig = homeSig();
         if (homeRoot == null || !sig.equals(homeSigBuilt)) {
             if (libPage != null && libPage.root().getParent() != null) ((ViewGroup) libPage.root().getParent()).removeView(libPage.root());
@@ -865,7 +865,7 @@ public class HomeActivity extends Activity {
             gridRenderedAt = 0;
             buildHome();
             homeGrid = gridHolder; homePager = pager; homeLabel = pageLabel;
-            // 新搭的网格要等第一次排版才知道一页放几个：排好那一页之前不画，免得先画一版再改
+            // A newly built grid only knows how many fit on a page after its first layout: don't draw before that page is laid out, to avoid drawing one version and then another
             if (page.isAttachedToWindow()) holdFirstFrame(600);
         } else {
             gridHolder = homeGrid; pager = homePager; pageLabel = homeLabel;
@@ -876,13 +876,13 @@ public class HomeActivity extends Activity {
             ensureLib();
             if (libPage == null) libPage = new LibraryPage(this);
             else libPage.refresh();
-            Lib.scan(this, 20000);   // 后台看看有没有新书；没变化就什么都不动
+            Lib.scan(this, 20000);   // check for new books in the background; nothing happens if nothing changed
             showOnly(libPage.root());
         } else {
             if (libPage != null && libPage.searching()) libPage.endSearch();
             showOnly(homeRoot);
         }
-        // 列表已经有了、排序方式也没变：直接用它画（应用装卸由 pkgReceiver 触发 reload），不再每回主页都重新查一遍
+        // List already loaded and sort unchanged: draw from it (app installs/removals trigger reload via pkgReceiver), no re-query on every return home
         if (appsLoadedAt == 0 || prefs.getInt("sort", 0) != loadedSort) reload();
         else if (gridRenderedAt < appsLoadedAt) renderGrid();
         prebuildSettingsSoon();
@@ -899,8 +899,8 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 顶栏（主页和书库各一份，长得一样）。照 Kobo 主页：最上面一行小字是时间和电量，下面是圆角搜索框，
-     * 右边是快捷设置（打开下拉面板）和菜单；最左边多一个“回到 Kobo”，因为我们是跑在 Kobo 里面的另一个系统。
+     * Top bar (one each for home and library, identical). Like the Kobo home: a small line with time and battery on top, a rounded search box below,
+     * quick settings (opens the pull-down panel) and the menu on the right; an extra "Back to Kobo" on the far left, since we are another system running inside Kobo.
      */
     View topChrome(final int which) {
         LinearLayout box = new LinearLayout(this);
@@ -921,7 +921,7 @@ public class HomeActivity extends Activity {
         bar.addView(Icons.bar(this, Icons.Kind.EXIT, 28, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("exit"); }
         }));
-        // 搜索框在这里只是个按钮（不是输入框，没有焦点和光标）；点了才换成真正的输入框
+        // The search box is only a button here (not an input field, no focus or cursor); tapping it swaps in the real input field
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
@@ -932,12 +932,12 @@ public class HomeActivity extends Activity {
         pill.setBackground(pbg);
         pill.setPadding(dp(14), dp(9), dp(14), dp(9));
         pill.addView(new Icons.IconView(this, Icons.Kind.SEARCH), new LinearLayout.LayoutParams(dp(22), dp(22)));
-        TextView hint = Ui.text(this, "搜索书名、作者、应用", 17, false);
+        TextView hint = Ui.text(this, L.s("Search titles, authors, apps", "搜索书名、作者、应用"), 17, false);
         hint.setPadding(dp(10), 0, 0, 0);
         hint.setSingleLine(true);
         pill.addView(hint);
         pill.setClickable(true);
-        if (!libOn()) pill.setVisibility(View.GONE);   // 搜索在书库页里做：书库关了就不显示
+        if (!libOn()) pill.setVisibility(View.GONE);   // search happens on the library page: hidden when the library is off
         pill.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (!libOn()) return;
@@ -962,16 +962,16 @@ public class HomeActivity extends Activity {
         return box;
     }
 
-    /** 底栏：主页 / 书库，和 Kobo 的 Home / Library 一样固定在最下面。当前的那个加粗、上面压一条粗线。 */
+    /** Bottom bar: Home / Library, fixed at the bottom like Kobo's Home / Library. The current one is bold with a thick line on top. */
     View bottomNav(int which) {
-        if (!libOn()) { View none = new View(this); none.setVisibility(View.GONE); return none; }   // 只剩“主页”一个标签：整条底栏不要
+        if (!libOn()) { View none = new View(this); none.setVisibility(View.GONE); return none; }   // only the "Home" tab left: no bottom bar at all
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackgroundColor(Color.WHITE);
         box.addView(Ui.rule(this, 2, Color.BLACK));
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        final String[] names = { "主页", "书库" };
+        final String[] names = L.a(new String[] { "Home", "Library" }, new String[] { "主页", "书库" });
         final Icons.Kind[] kinds = { Icons.Kind.HOME, Icons.Kind.BOOK };
         for (int i = 0; i < 2; i++) {
             final int idx = i;
@@ -1005,10 +1005,10 @@ public class HomeActivity extends Activity {
         return box;
     }
 
-    /** 顶栏右边的菜单（Kobo 主页右上角的三点菜单）。 */
+    /** Menu at the right of the top bar (the three-dot menu at the top right of the Kobo home). */
     void mainMenu() {
         new VeraDialog.Builder(this)
-            .items(new String[] { "传书", "使用统计", "全部设置", "整屏刷新一次", "回到 Kobo", "关机…" }, new VeraDialog.OnPick() {
+            .items(L.a(new String[] { "Transfer", "Usage statistics", "All settings", "Full refresh now", "Back to Kobo", "Power off…" }, new String[] { "传书", "使用统计", "全部设置", "整屏刷新一次", "回到 Kobo", "关机…" }), new VeraDialog.OnPick() {
                 @Override public void onPick(int which) {
                     switch (which) {
                     case 0: startActivity(new Intent(HomeActivity.this, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
@@ -1023,12 +1023,12 @@ public class HomeActivity extends Activity {
     }
 
     private void buildHome() {
-        View oneHand = OneHand.topSpacer(this);   // 单手模式：上面空出一块（放“下拉面板”），顶栏和网格挪到下半屏
+        View oneHand = OneHand.topSpacer(this);   // one-hand mode: leave a space at the top (for the pull-down panel), top bar and grid move to the lower half
         if (oneHand != null) homeRoot.addView(oneHand);
         homeRoot.addView(topChrome(TAB_HOME));
         homeRoot.addView(Ui.rule(this, 2, Color.BLACK));
 
-        // 主页就是应用网格（原来上面的“继续阅读”去掉了：书都在“书库”里，点书直接接着读）
+        // The home page is just the app grid (the "Continue reading" above it was removed: books are all in "Library", tap a book to continue reading)
         PagedBox grid = new PagedBox(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setPadding(dp(8), dp(10), dp(8), dp(4));
@@ -1073,25 +1073,25 @@ public class HomeActivity extends Activity {
         }
     };
 
-    /** 长按一本书：和 Kobo 长按封面出来的那张菜单一个思路，只放我们真有的操作。 */
+    /** Long press on a book: same idea as the menu from a long press on a Kobo cover, with only the actions we really have. */
     void bookMenu(final Lib.Book b) {
         final List<String> items = new ArrayList<String>();
         final List<Runnable> acts = new ArrayList<Runnable>();
-        if (b.builtin()) { items.add("打开"); acts.add(new Runnable() { @Override public void run() { Lib.openBuiltin(HomeActivity.this, b); } }); }
-        items.add("用 KOReader 打开"); acts.add(new Runnable() { @Override public void run() { Lib.openKoreader(HomeActivity.this, b); } });
-        items.add(b.percent >= 100 ? "标为未读完" : "标为已读"); acts.add(new Runnable() { @Override public void run() { Lib.markDone(HomeActivity.this, b, b.percent < 100); } });
-        items.add("书籍信息"); acts.add(new Runnable() { @Override public void run() {
+        if (b.builtin()) { items.add(L.s("Open", "打开")); acts.add(new Runnable() { @Override public void run() { Lib.openBuiltin(HomeActivity.this, b); } }); }
+        items.add(L.s("Open with KOReader", "用 KOReader 打开")); acts.add(new Runnable() { @Override public void run() { Lib.openKoreader(HomeActivity.this, b); } });
+        items.add(b.percent >= 100 ? L.s("Mark as unfinished", "标为未读完") : L.s("Mark as read", "标为已读")); acts.add(new Runnable() { @Override public void run() { Lib.markDone(HomeActivity.this, b, b.percent < 100); } });
+        items.add(L.s("Book info", "书籍信息")); acts.add(new Runnable() { @Override public void run() {
             new VeraDialog.Builder(HomeActivity.this).title(b.title)
-                .message((b.author != null && b.author.length() > 0 ? "作者：" + b.author + "\n" : "") + "格式：" + b.ext()
-                    + "\n大小：" + (b.size >= 1048576 ? (b.size * 10 / 1048576) / 10.0 + " MB" : Math.max(1, b.size / 1024) + " KB")
-                    + "\n进度：" + (b.percent >= 100 ? "已读完" : b.lastRead > 0 ? b.percent + "%" : "未读")
-                    + "\n位置：" + b.path)
-                .positive("知道了", null).show();
+                .message((b.author != null && b.author.length() > 0 ? L.s("Author: ", "作者：") + b.author + "\n" : "") + L.s("Format: ", "格式：") + b.ext()
+                    + "\n" + L.s("Size: ", "大小：") + (b.size >= 1048576 ? (b.size * 10 / 1048576) / 10.0 + " MB" : Math.max(1, b.size / 1024) + " KB")
+                    + "\n" + L.s("Progress: ", "进度：") + (b.percent >= 100 ? L.s("Finished", "已读完") : b.lastRead > 0 ? b.percent + "%" : L.s("Unread", "未读"))
+                    + "\n" + L.s("Location: ", "位置：") + b.path)
+                .positive(L.s("OK", "知道了"), null).show();
         } });
-        items.add("默认阅读器…"); acts.add(new Runnable() { @Override public void run() { readerDefaultDialog(); } });
-        items.add("删除…"); acts.add(new Runnable() { @Override public void run() {
-            confirm("删除《" + b.title + "》？", "文件会从设备上删掉，不能恢复。", new Runnable() {
-                @Override public void run() { if (!Lib.delete(HomeActivity.this, b)) VeraToast.show(HomeActivity.this, "删不掉（权限或只读）"); }
+        items.add(L.s("Default reader…", "默认阅读器…")); acts.add(new Runnable() { @Override public void run() { readerDefaultDialog(); } });
+        items.add(L.s("Delete…", "删除…")); acts.add(new Runnable() { @Override public void run() {
+            confirm(L.s("Delete \"", "删除《") + b.title + L.s("\"?", "》？"), L.s("The file will be removed from the device and cannot be recovered.", "文件会从设备上删掉，不能恢复。"), new Runnable() {
+                @Override public void run() { if (!Lib.delete(HomeActivity.this, b)) VeraToast.show(HomeActivity.this, L.s("Can't delete (permission or read-only)", "删不掉（权限或只读）")); }
             });
         } });
         new VeraDialog.Builder(this).title(b.title).items(items.toArray(new String[0]), new VeraDialog.OnPick() {
@@ -1101,15 +1101,15 @@ public class HomeActivity extends Activity {
 
     private void readerDefaultDialog() {
         String cur = prefs.getString("reader_default", "builtin");
-        new VeraDialog.Builder(this).title("默认阅读器")
-            .items(new String[] { "VeraDroid 阅读器（直接打开）", "KOReader", "每次询问" }, new VeraDialog.OnPick() {
+        new VeraDialog.Builder(this).title(L.s("Default reader", "默认阅读器"))
+            .items(L.a(new String[] { "VeraDroid reader (opens directly)", "KOReader", "Ask every time" }, new String[] { "VeraDroid 阅读器（直接打开）", "KOReader", "每次询问" }), new VeraDialog.OnPick() {
                 @Override public void onPick(int which) {
                     prefs.edit().putString("reader_default", which == 0 ? "builtin" : which == 1 ? "koreader" : "ask").apply();
                 }
-            }).selected("koreader".equals(cur) ? 1 : "ask".equals(cur) ? 2 : 0).negative("取消", null).show();
+            }).selected("koreader".equals(cur) ? 1 : "ask".equals(cur) ? 2 : 0).negative(L.s("Cancel", "取消"), null).show();
     }
 
-    /** 搜索用：名字里有这段字的应用。 */
+    /** For search: apps whose name contains this text. */
     List<ResolveInfo> appsMatching(String q) {
         List<ResolveInfo> out = new ArrayList<ResolveInfo>();
         String s = q.toLowerCase(Locale.US);
@@ -1117,7 +1117,7 @@ public class HomeActivity extends Activity {
         return out;
     }
 
-    /** 显示用的名字：用户改过的名字（长按 → 重命名）优先。 */
+    /** Display name: a name set by the user (long press → Rename) takes precedence. */
     String labelFor(ResolveInfo ri) {
         String pkg = ri.activityInfo.packageName;
         String own = prefs.getString("label_" + pkg, null);
@@ -1139,7 +1139,7 @@ public class HomeActivity extends Activity {
         gridDirty = false;
         gridRenderedAt = System.currentTimeMillis();
         gridHolder.removeAllViews();
-        // 主页只放已安装的应用；图书馆在底部导航里单独打开。
+        // The home page only holds installed apps; the library opens separately from the bottom navigation.
         java.util.List<ResolveInfo> items = new java.util.ArrayList<ResolveInfo>(apps);
         int total = items.size();
         int pages = Math.max(1, (total + perPage - 1) / perPage);
@@ -1156,7 +1156,7 @@ public class HomeActivity extends Activity {
         }
         if (row != null) for (int k = (to - from) % c; k != 0 && k < c; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         if (apps.isEmpty() && gridPage == 0) {
-            TextView empty = text("还没有安装其他应用。\n\n点右上角菜单里的“传书”，或把 APK 放进 veradroid/apps。", 16, false);
+            TextView empty = text(L.s("No other apps installed yet.\n\nTap \"Transfer\" in the menu at the top right, or put APKs in veradroid/apps.", "还没有安装其他应用。\n\n点右上角菜单里的“传书”，或把 APK 放进 veradroid/apps。"), 16, false);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(32), dp(24), dp(32), 0);
             gridHolder.addView(empty);
@@ -1173,7 +1173,7 @@ public class HomeActivity extends Activity {
         c.setPadding(dp(4), dp(10), dp(4), dp(8));
         Icons.IconView icon = new Icons.IconView(this, Icons.Kind.CHART);
         c.addView(icon, new LinearLayout.LayoutParams(iconPx(), iconPx()));
-        TextView t = text("统计", 17, true);
+        TextView t = text(L.s("Statistics", "统计"), 17, true);
         t.setGravity(Gravity.CENTER);
         t.setPadding(0, dp(6), 0, 0);
         c.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1203,20 +1203,20 @@ public class HomeActivity extends Activity {
         return c;
     }
 
-    /** 图标样式：0 原样，1 黑白描框（灰度、缩进一圈、外面一个圆角黑框）。 */
+    /** Icon style: 0 original, 1 B&W outlined (greyscale, inset by a margin, with a rounded black frame around it). */
     private int iconStyle() { return prefs.getInt("iconstyle", 0) == 1 ? 1 : 0; }
     private String iconCacheKey = "";
-    /** 图标缓存的有效条件：图标大小、样式、主题（自定义图标）都没变。 */
+    /** The icon cache is valid while icon size, style and theme (custom icons) are unchanged. */
     private String iconKey() { return iconPx() + "|" + iconStyle() + "|" + themeVer; }
 
-    /** 网格里的图标：一张正好 iconPx 见方的位图，解一次、缩一次就留着用（画的时候不再缩放）。 */
-    /** 图标还没到就空着；后台补好以后由 iconFlush 换上去（首页启动不用等所有图标）。 */
+    /** Grid icon: a bitmap exactly iconPx square, decoded and scaled once, then kept (no scaling when drawing). */
+    /** Left blank until the icon arrives; iconFlush puts it in once the background has it (home startup does not wait for all icons). */
     void bindAppIcon(ResolveInfo ri, ImageView iv) {
         String pkg = ri.activityInfo.packageName;
         iv.setTag(pkg);
         Drawable d = iconCache.get(pkg);
         if (d != null) { iv.setImageDrawable(d); return; }
-        iv.setImageDrawable(null);   // 图标没到就空着，等后台补上（不要首字母占位）
+        iv.setImageDrawable(null);   // blank until the icon arrives from the background (no initial-letter placeholder)
         java.util.List<ImageView> l = iconWaiters.get(pkg);
         if (l == null) { l = new java.util.ArrayList<ImageView>(); iconWaiters.put(pkg, l); }
         l.add(iv);
@@ -1232,8 +1232,8 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 不碰缓存，后台线程也能调。自定义图标（主题目录 / VeraDroid/icons / 老的 Icons 目录）优先，只解到需要的大小；
-     * 画到一张 size 见方的位图上，原图马上回收。
+     * Does not touch the cache, so it can be called from background threads. Custom icons (theme folder / VeraDroid/icons / old Icons folder) come first, decoded only to the needed size;
+     * drawn onto a size-square bitmap, and the source is recycled right away.
      */
     private Drawable loadIcon(ResolveInfo ri, int size, int style) {
         String pkg = ri.activityInfo.packageName;
@@ -1271,12 +1271,12 @@ public class HomeActivity extends Activity {
     private boolean reloadQueued, firstDrawn;
 
     /**
-     * 方块风格开机第一次读应用列表：等主页第一帧画出来再开始。以前 onCreate 和 onResume 各起一个读取线程，
-     * 而且图标从磁盘缓存读得快时，结果会赶在第一帧之前回来，首页还没画就要再换一次卡片；读取时对系统服务的一串跨进程调用
-     * 也和窗口的第一次排版抢 system_server（单核机型上第一帧要多等几百毫秒）。经典风格的网格要等应用列表（holdFirstFrame），照旧马上读。
+     * Block style, first app-list read at boot: start only after home has drawn its first frame. Previously onCreate and onResume each started a reader thread,
+     * and when icons came quickly from the disk cache the result arrived before the first frame, so the cards had to be swapped before home was even drawn; the chain of cross-process calls to system services
+     * also competed with the window's first layout for system_server (first frame several hundred ms later on single-core models). The classic grid waits for the app list (holdFirstFrame) and still reads at once.
      */
     private void reloadAfterFirstDraw() {
-        if (reloadGen > 0) return;   // 第一次读取已经开始了（还没回来）
+        if (reloadGen > 0) return;   // the first read has already started (not back yet)
         if (firstDrawn) { reload(); return; }
         if (reloadQueued) return;
         reloadQueued = true;
@@ -1299,8 +1299,8 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 后台读应用列表时用：做好的图标（已经按大小、样式画好的那张）存在缓存目录里，下次进程起来直接解这张小 PNG，
-     * 不再每次开机都从每个 APK 里读资源、缩放、重画（单核机型上一个应用几十毫秒）。应用更新、图标设置或主题变了，文件名就变了。
+     * Used when reading the app list in the background: the finished icon (already drawn at the right size and style) is stored in the cache folder, and the next process start just decodes this small PNG
+     * instead of reading resources from every APK, scaling and redrawing at every boot (tens of ms per app on single-core models). App updates, icon settings or theme changes change the file name.
      */
     private Drawable cachedIcon(ResolveInfo ri, int size, int style, long upd, String ik) {
         String pkg = ri.activityInfo.packageName;
@@ -1331,8 +1331,8 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 重新读已装应用：查询、取名称 / 安装时间、排序、解码图标都在后台线程做，完了回主线程一次换掉列表再画网格。
-     * 以前全在主线程：装了几十个应用时，回到主页 / 装卸应用都要卡一下。连着来几次时只用最后一次的结果。
+     * Re-read installed apps: query, names / install times, sorting and icon decoding all run on a background thread; then the main thread swaps in the list at once and draws the grid.
+     * Previously all of this ran on the main thread: with dozens of apps installed, returning home / installing or removing apps stalled. When several run back to back, only the last result is used.
      */
     private void loadAppCache() {
         try {
@@ -1445,18 +1445,18 @@ public class HomeActivity extends Activity {
                 handler.post(new Runnable() {
                     @Override public void run() {
                         if (gen != reloadGen || isDestroyed()) return;
-                        // 和屏幕上的一样（同样的应用、顺序、名字，图标也是同一套设置做的）就不重画：没有平白多出的一次刷新
+                        // Same as on screen (same apps, order, names, icons made with the same settings): don't redraw, so no needless extra refresh
                         boolean sameList = sameApps(list, labels) && ik.equals(appsIconKey);
                         boolean same = gridRenderedAt > 0 && ik.equals(iconCacheKey) && sameList;
-                        // 方块风格的页面按 appsVersion 认“应用变了没有”：只有列表 / 顺序 / 名字 / 图标设置真变了才算新版本，
-                        // 不然每读一次（开机、回到前台、装卸别的应用）首页和应用页都要整页重搭一次
+                        // Block-style pages use appsVersion to tell "did the apps change": only a real change of list / order / names / icon settings counts as a new version,
+                        // otherwise every read (boot, return to foreground, installing/removing other apps) would rebuild the whole home and apps pages
                         if (!sameList) appsGen++;
                         appsIconKey = ik;
                         apps.clear(); apps.addAll(list);
                         installed.clear(); installed.putAll(inst);
                         appLabels.clear(); appLabels.putAll(labels);
                         if (ik.equals(iconKey())) {
-                            if (!ik.equals(iconCacheKey)) iconCache.clear();   // 图标设置变了才清，平时沿用上一轮已经画好的
+                            if (!ik.equals(iconCacheKey)) iconCache.clear();   // clear only when icon settings changed; otherwise reuse the icons already drawn last round
                             iconCacheKey = ik;
                         }
                         appsLoadedAt = System.currentTimeMillis();
@@ -1465,7 +1465,7 @@ public class HomeActivity extends Activity {
                         if (same) gridRenderedAt = appsLoadedAt; else renderGrid();
                         if (blocks != null) blocks.appsChanged();
 
-                        // 相位 B：图标在后台一个一个补，攒一小批再刷一次，避免每个图标都闪一下
+                        // Phase B: icons fill in one by one in the background, flushed in small batches so not every icon flashes on its own
                         new Thread(new Runnable() { @Override public void run() {
                             Ui.lowPriority();
                             for (final ResolveInfo ri : list) {
@@ -1501,8 +1501,8 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 顶栏那一行小字：时间在左，Wi-Fi 和电量在右。只在换页面时和整分钟时更新——以前回到主页 0.8 秒后还要改一次
-     *（里面有“可用内存”，每次都不一样），墨水屏上就是页面画完一秒多以后角上又刷一小块。
+     * The small line in the top bar: time on the left, Wi-Fi and battery on the right. Updated only on page change and on the minute - previously it changed again 0.8 s after returning home
+     * (it contained "free memory", different every time), so on e-ink a corner refreshed again a second after the page was drawn.
      */
     private void refreshStatus() {
         String name = prefs.getString("name", "Colorful You");
@@ -1514,8 +1514,8 @@ public class HomeActivity extends Activity {
         boolean chg = live != null ? (live[1] == 1) : "1".equals(st.get("charging"));
         String lanip = st.get("lanip");
         boolean wifiConnected = "1".equals(st.get("wifi")) && lanip != null && lanip.trim().length() > 0;
-        // 刚进 Android 时 wifi_resume 会把接口 down/up 一次，状态会在 0/1 之间跳：
-        // 启动 12 秒内只要连上过就一直显示，不从“有”闪回“没有”。
+        // Right after entering Android, wifi_resume takes the interface down/up once, so the state jumps between 0/1:
+        // within 12 s of start, once connected it stays shown, never flashing back from "on" to "off".
         long up = android.os.SystemClock.elapsedRealtime() - startedAt;
         if (up < 12000) {
             if (wifiConnected) wifiLatched = true;
@@ -1523,11 +1523,11 @@ public class HomeActivity extends Activity {
         }
         StringBuilder batSb = new StringBuilder();
         if (batStr != null) {
-            if (chg) batSb.append("充电中 ");
+            if (chg) batSb.append(L.s("Charging ", "充电中 "));
             batSb.append(batStr).append("%");
         }
         String batOnly = batSb.toString();
-        String state = (!wifiConnected ? "Wi-Fi 关   " : "") + batOnly;
+        String state = (!wifiConnected ? L.s("Wi-Fi off   ", "Wi-Fi 关   ") : "") + batOnly;
         if (blocks != null) blocks.refreshStatus(Ui.clock(this), batOnly, wifiConnected);
         for (int i = 0; i < 2; i++) {
             if (clockViews[i] != null && !clock.equals(String.valueOf(clockViews[i].getText()))) clockViews[i].setText(clock);
@@ -1539,14 +1539,14 @@ public class HomeActivity extends Activity {
 
     void launch(ResolveInfo ri) {
         String pkg = ri.activityInfo.packageName;
-        prefs.edit().putLong("t_" + pkg, System.currentTimeMillis()).apply();   // 不在点图标的那一下同步写盘
+        prefs.edit().putLong("t_" + pkg, System.currentTimeMillis()).apply();   // no synchronous disk write on the tap
         Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         i.setClassName(pkg, ri.activityInfo.name);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         try {
             HostLink.cmd("appdirs " + pkg);
             if (AppProf.host()) {
-                // 每个应用的显示设置（宿主 appprof.sh：用户的 / 内置推荐）在应用画第一帧之前换好；显示桥挡住纯色的启动窗口
+                // Per-app display settings (host appprof.sh: user's / built-in recommended) are switched before the app draws its first frame; the display bridge hides the solid-colour starting window
                 HostService.launchedPkg = pkg;
                 AppProf.launching(pkg);
             } else {
@@ -1554,12 +1554,12 @@ public class HomeActivity extends Activity {
                 if (spec == null) spec = "";
                 if (spec.length() > 0) HostLink.cmd("appdisp " + pkg + "|" + spec);
             }
-            AppFont.forForeground(this, pkg, null);   // 启动前就换好字号，免得应用画完一遍再重排一遍
+            AppFont.forForeground(this, pkg, null);   // set the font size before launch so the app doesn't draw once and then re-layout
             startActivity(i);
             // JNI/native apps can take a while to paint; ask the host for one
             // full GC16 after the launch so e-ink does not stay on the old screen.
             handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("clear"); } }, 1500);
-        } catch (Exception e) { say("启动失败：" + e.getMessage()); }
+        } catch (Exception e) { say(L.s("Launch failed: ", "启动失败：") + e.getMessage()); }
     }
 
     // ------------------------------------------------------------------ app menu (long press)
@@ -1569,11 +1569,11 @@ public class HomeActivity extends Activity {
         final String name = labelFor(ri);
         final List<String> items = new ArrayList<String>();
         final List<Runnable> acts = new ArrayList<Runnable>();
-        items.add("打开"); acts.add(new Runnable() { @Override public void run() { launch(ri); } });
-        items.add("更换图标…"); acts.add(new Runnable() { @Override public void run() {
-            pickImage("给“" + name + "”选一张图标", new PickFile() {
+        items.add(L.s("Open", "打开")); acts.add(new Runnable() { @Override public void run() { launch(ri); } });
+        items.add(L.s("Change icon…", "更换图标…")); acts.add(new Runnable() { @Override public void run() {
+            pickImage(L.s("Choose an icon for \"", "给“") + name + L.s("\"", "”选一张图标"), new PickFile() {
                 @Override public void picked(final File f) {
-                    // 解码用户的图（可能很大、可能在 FUSE 上）+ 压 PNG 放到后台：以前在主线程上做，点完要卡 0.5–2 秒
+                    // Decoding the user's image (may be large, may be on FUSE) + PNG compression run in the background: previously on the main thread, freezing 0.5–2 s after the tap
                     new Thread(new Runnable() { @Override public void run() {
                         final String err = Theme.setIcon(pkg, f);
                         runOnUiThread(new Runnable() { @Override public void run() {
@@ -1585,30 +1585,30 @@ public class HomeActivity extends Activity {
                 }
             });
         } });
-        if (Theme.hasOwnIcon(pkg)) { items.add("恢复默认图标"); acts.add(new Runnable() { @Override public void run() { Theme.clearIcon(pkg); iconChanged(pkg); } }); }
-        items.add("重命名…"); acts.add(new Runnable() { @Override public void run() { renameDialog(ri); } });
-        items.add("应用优化"); acts.add(new Runnable() { @Override public void run() {
+        if (Theme.hasOwnIcon(pkg)) { items.add(L.s("Restore default icon", "恢复默认图标")); acts.add(new Runnable() { @Override public void run() { Theme.clearIcon(pkg); iconChanged(pkg); } }); }
+        items.add(L.s("Rename…", "重命名…")); acts.add(new Runnable() { @Override public void run() { renameDialog(ri); } });
+        items.add(L.s("App optimization", "应用优化")); acts.add(new Runnable() { @Override public void run() {
             Intent i = new Intent(HomeActivity.this, AppDisplayActivity.class); i.putExtra("pkg", pkg); i.putExtra("label", name); startActivity(i);
         } });
         if (Cleaner.userApp(this, pkg)) {
             final boolean kept = Cleaner.keepAlive(this, pkg);
-            items.add(kept ? "保持后台：开（点一下关掉）" : "保持后台：关（点一下打开）"); acts.add(new Runnable() { @Override public void run() {
+            items.add(kept ? L.s("Keep in background: on (tap to turn off)", "保持后台：开（点一下关掉）") : L.s("Keep in background: off (tap to turn on)", "保持后台：关（点一下打开）")); acts.add(new Runnable() { @Override public void run() {
                 Cleaner.setKeepAlive(HomeActivity.this, pkg, !kept);
-                say(!kept ? "“" + name + "”会一直留在后台，不会被自动清理" : "“" + name + "”恢复按“后台保留应用”清理");
+                say(!kept ? L.s("\"", "“") + name + L.s("\" will stay in the background and won't be cleaned up automatically", "”会一直留在后台，不会被自动清理") : L.s("\"", "“") + name + L.s("\" is cleaned up per \"Background apps kept\" again", "”恢复按“后台保留应用”清理"));
             } });
         }
-        items.add("强制停止"); acts.add(new Runnable() { @Override public void run() { forceStop(pkg); say("已停止 " + name); } });
-        items.add("清除缓存"); acts.add(new Runnable() { @Override public void run() { clearCache(pkg); say("已清除缓存"); } });
-        items.add("清除数据…"); acts.add(new Runnable() { @Override public void run() {
-            confirm("清除“" + name + "”的数据？", "登录状态、设置和下载的内容都会被清掉，等于重新安装。", new Runnable() {
-                @Override public void run() { clearData(pkg); say("已清除数据"); }
+        items.add(L.s("Force stop", "强制停止")); acts.add(new Runnable() { @Override public void run() { forceStop(pkg); say(L.s("Stopped ", "已停止 ") + name); } });
+        items.add(L.s("Clear cache", "清除缓存")); acts.add(new Runnable() { @Override public void run() { clearCache(pkg); say(L.s("Cache cleared", "已清除缓存")); } });
+        items.add(L.s("Clear data…", "清除数据…")); acts.add(new Runnable() { @Override public void run() {
+            confirm(L.s("Clear data of \"", "清除“") + name + L.s("\"?", "”的数据？"), L.s("Login state, settings and downloaded content will all be erased, like a fresh install.", "登录状态、设置和下载的内容都会被清掉，等于重新安装。"), new Runnable() {
+                @Override public void run() { clearData(pkg); say(L.s("Data cleared", "已清除数据")); }
             });
         } });
-        items.add("卸载…"); acts.add(new Runnable() { @Override public void run() {
-            confirm("卸载“" + name + "”？", "应用和它的数据都会被删除。", new Runnable() {
+        items.add(L.s("Uninstall…", "卸载…")); acts.add(new Runnable() { @Override public void run() {
+            confirm(L.s("Uninstall \"", "卸载“") + name + L.s("\"?", "”？"), L.s("The app and its data will be deleted.", "应用和它的数据都会被删除。"), new Runnable() {
                 @Override public void run() {
-                    uninstall(pkg); say("正在卸载…");
-                    handler.postDelayed(new Runnable() { @Override public void run() { reload(); say("已卸载"); } }, 2500);
+                    uninstall(pkg); say(L.s("Uninstalling…", "正在卸载…"));
+                    handler.postDelayed(new Runnable() { @Override public void run() { reload(); say(L.s("Uninstalled", "已卸载")); } }, 2500);
                 }
             });
         } });
@@ -1617,20 +1617,20 @@ public class HomeActivity extends Activity {
         }).show();
     }
 
-    /** 一个应用的图标换了：只丢它这一个的缓存，同步重画当前这一页（一次刷新）。 */
+    /** One app's icon changed: drop only its cache entry and synchronously redraw the current page (one refresh). */
     private void iconChanged(String pkg) {
         themeVer = Theme.version();
-        iconCacheKey = iconKey();       // 别的应用的图标还能用
+        iconCacheKey = iconKey();       // the other apps' icons are still valid
         iconCache.remove(pkg);
         SwitcherActivity.ICONS.remove(pkg);
         appsGen++; appsIconKey = iconCacheKey;
         gridRenderedAt = 0;
         if (blocks != null) blocks.appsChanged();
-        reload();                       // 重新走一次图标加载线程，补上刚换的那张
+        reload();                       // run the icon loader once more to fill in the one just changed
         changed();
     }
 
-    /** 改应用在桌面上显示的名字；留空就恢复原名。存在偏好 label_<包名>。 */
+    /** Change the name an app shows on the launcher; empty restores the original. Stored in pref label_<package>. */
     private void renameDialog(final ResolveInfo ri) {
         final String pkg = ri.activityInfo.packageName;
         final EditText input = new EditText(this);
@@ -1641,9 +1641,9 @@ public class HomeActivity extends Activity {
         input.setBackground(Ui.frame(this, false));
         input.setPadding(dp(12), dp(10), dp(12), dp(10));
         String orig = appLabels.get(pkg);
-        new VeraDialog.Builder(this).title("重命名").message("最多 16 个字；留空恢复原来的名字" + (orig != null ? "（" + orig + "）" : "") + "。")
-            .view(input).negative("取消", null)
-            .positive("保存", new Runnable() {
+        new VeraDialog.Builder(this).title(L.s("Rename", "重命名")).message(L.s("Up to 16 characters; leave empty to restore the original name", "最多 16 个字；留空恢复原来的名字") + (orig != null ? L.s(" (", "（") + orig + L.s(")", "）") : "") + L.s(".", "。"))
+            .view(input).negative(L.s("Cancel", "取消"), null)
+            .positive(L.s("Save", "保存"), new Runnable() {
                 @Override public void run() {
                     String t = input.getText().toString().trim();
                     if (t.length() > 16) t = t.substring(0, 16);
@@ -1660,8 +1660,8 @@ public class HomeActivity extends Activity {
     interface PickFile { void picked(File f); }
 
     /**
-     * 选一张图片：在后台把常放图片的几个文件夹（VeraDroid/wallpaper、Pictures、Download、DCIM、Books、Kobo 的 documents……）
-     * 找一遍，再弹一张列表（新的在前）。没有缩略图：几十张图片一张张解码太慢，墨水屏上也看不出多少。
+     * Pick an image: search the usual image folders (VeraDroid/wallpaper, Pictures, Download, DCIM, Books, Kobo's documents…) in the background,
+     * then show a list (newest first). No thumbnails: decoding dozens of images one by one is too slow, and e-ink shows little anyway.
      */
     private void pickImage(final String title, final PickFile cb) {
         new Thread(new Runnable() {
@@ -1672,8 +1672,8 @@ public class HomeActivity extends Activity {
                         if (isFinishing()) return;
                         if (imgs.isEmpty()) {
                             new VeraDialog.Builder(HomeActivity.this).title(title)
-                                .message("没有找到图片。\n\n用传书网页的“主题”页上传，或者把 jpg / png 放进内部存储的 VeraDroid/wallpaper 文件夹、Kobo 的 documents 文件夹，再来选。")
-                                .positive("知道了", null).show();
+                                .message(L.s("No images found.\n\nUpload one on the \"Theme\" page of the Transfer web page, or put jpg / png files in the VeraDroid/wallpaper folder in internal storage or Kobo's documents folder, then try again.", "没有找到图片。\n\n用传书网页的“主题”页上传，或者把 jpg / png 放进内部存储的 VeraDroid/wallpaper 文件夹、Kobo 的 documents 文件夹，再来选。"))
+                                .positive(L.s("OK", "知道了"), null).show();
                             return;
                         }
                         String[] names = new String[imgs.size()];
@@ -1683,7 +1683,7 @@ public class HomeActivity extends Activity {
                         }
                         new VeraDialog.Builder(HomeActivity.this).title(title).items(names, new VeraDialog.OnPick() {
                             @Override public void onPick(int which) { cb.picked(imgs.get(which)); }
-                        }).negative("取消", null).show();
+                        }).negative(L.s("Cancel", "取消"), null).show();
                     }
                 });
             }
@@ -1691,10 +1691,10 @@ public class HomeActivity extends Activity {
     }
 
     private void pickWallpaper() {
-        pickImage("选择壁纸", new PickFile() {
+        pickImage(L.s("Choose wallpaper", "选择壁纸"), new PickFile() {
             @Override public void picked(File f) {
-                say("正在处理壁纸…");
-                // 复制、解码、缩放、转灰度都在后台；做完才重画设置页（多出“铺法 / 深浅 / 不用壁纸”几行）
+                say(L.s("Processing wallpaper…", "正在处理壁纸…"));
+                // Copy, decode, scale and greyscale all happen in the background; the settings page is redrawn only when done (adding the "Layout / Shade / No wallpaper" rows)
                 Theme.setWallpaper(HomeActivity.this, f, new Theme.Done() {
                     @Override public void done(String error) {
                         if (error != null) say(error);
@@ -1706,7 +1706,7 @@ public class HomeActivity extends Activity {
         });
     }
 
-    /** VeraDroid 自己的白色对话框：不用 Android 的 Holo/原生关机提示。 */
+    /** VeraDroid's own white dialog: not Android's Holo/native power-off prompt. */
     private void box(String title, String msg, String[] labels, final Runnable[] actions) {
         final Dialog d = new Dialog(this);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -1747,7 +1747,7 @@ public class HomeActivity extends Activity {
     }
 
     private void confirm(String title, String msg, final Runnable yes) {
-        box(title, msg, new String[] { "取消", "确定" }, new Runnable[] { null, yes });
+        box(title, msg, L.a(new String[] { "Cancel", "OK" }, new String[] { "取消", "确定" }), new Runnable[] { null, yes });
     }
 
     void fontDialog() {
@@ -1760,49 +1760,49 @@ public class HomeActivity extends Activity {
             if ((fonts.get(i).path == null && current == null) || (fonts.get(i).path != null && fonts.get(i).path.equals(current))) selected = i;
         }
         new VeraDialog.Builder(this)
-            .title("系统字体")
+            .title(L.s("System font", "系统字体"))
             .items(names, new VeraDialog.OnPick() {
                 @Override public void onPick(int which) {
                     Books.Font f = fonts.get(which);
                     prefs.edit().putString("system_font_path", f.path).putString("system_font_name", f.name)
                         .putString("reader_font_path", f.path).putString("reader_font_name", f.name)
                         .putBoolean("font_choice_made", true).commit();
-                    say("系统字体已设为 " + f.name);
+                    say(L.s("System font set to ", "系统字体已设为 ") + f.name);
                     showSettings();
                     if (prefs.getBoolean("system_font_all", true)) systemFontAll(f.path);
                 }
             })
             .selected(selected)
-            .negative("取消", null)
+            .negative(L.s("Cancel", "取消"), null)
             .show();
     }
 
     /**
-     * 系统字体也给其他应用用（宿主的 SYSTEM_FONT：开机前把改过的 fonts.xml 和字体文件绑进系统，见 host 的 container.sh）。
-     * path = null：其他应用回到原样字体。zygote 开机时预载字体，要重启 Android 才生效：和宿主现在用着的不一样就问一下。
+     * The system font is also used by other apps (host SYSTEM_FONT: the modified fonts.xml and font files are bind-mounted into the system before boot, see host container.sh).
+     * path = null: other apps go back to the original font. zygote preloads fonts at boot, so Android must restart for it to apply: ask if it differs from what the host is using now.
      */
     void systemFontAll(String path) {
         HostLink.settings("SYSTEM_FONT=" + (path == null ? "default" : path) + "\n");
         String live = HostLink.kv(HostLink.KFB + "settings").get("SYSTEM_FONT_LIVE");
         if ((path == null ? "" : path).equals(live == null ? "" : live)) return;
-        box("重启 Android", "需要重启 Android 才能让其他应用生效（约 15 秒）。", new String[] { "稍后", "现在重启" },
+        box(L.s("Restart Android", "重启 Android"), L.s("Android must restart for other apps to use it (about 15 s).", "需要重启 Android 才能让其他应用生效（约 15 秒）。"), L.a(new String[] { "Later", "Restart now" }, new String[] { "稍后", "现在重启" }),
             new Runnable[] { null, new Runnable() { @Override public void run() { HostLink.cmd("restart"); } } });
     }
 
     /** One Wi-Fi switch instead of separate "open" and "close" actions. */
     private void wifiSwitch(LinearLayout list) {
         final int[] on = { HostLink.num(HostLink.kv(HostLink.CTL + "status"), "wifi", 1) };
-        LinearLayout r = row(list, "Wi-Fi", "VeraDroid 通过宿主 Wi-Fi 联网；关闭后传书网页和 SSH 都会断开。");
+        LinearLayout r = row(list, "Wi-Fi", L.s("VeraDroid connects through the host's Wi-Fi; turning it off disconnects the Transfer web page and SSH.", "VeraDroid 通过宿主 Wi-Fi 联网；关闭后传书网页和 SSH 都会断开。"));
         Icons.Toggle.Listener wl = new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean value) {
                 on[0] = value ? 1 : 0;
                 HostLink.cmd("wifi " + on[0]);
                 HostLink.cmd("status");
-                say(value ? "Wi-Fi 已打开" : "Wi-Fi 已关闭");
+                say(value ? L.s("Wi-Fi on", "Wi-Fi 已打开") : L.s("Wi-Fi off", "Wi-Fi 已关闭"));
             }
         };
         ((LinearLayout) r.getTag()).addView(bs ? new Blocks.Switch(this, on[0] == 1, wl) : new Icons.Toggle(this, on[0] == 1, wl));
-        action(list, "Wi-Fi 网络", "列出在 Kobo 上保存过的 Wi-Fi，点一个就切换过去；“附近的网络”可以输入密码连接新网络。下拉面板里长按 Wi-Fi 磁贴也能打开。", "选择", new View.OnClickListener() {
+        action(list, L.s("Wi-Fi networks", "Wi-Fi 网络"), L.s("Lists the Wi-Fi networks saved on Kobo; tap one to switch to it. \"Nearby networks\" lets you enter a password to join a new network. Also opens with a long press on the Wi-Fi tile in the pull-down panel.", "列出在 Kobo 上保存过的 Wi-Fi，点一个就切换过去；“附近的网络”可以输入密码连接新网络。下拉面板里长按 Wi-Fi 磁贴也能打开。"), L.s("Choose", "选择"), new View.OnClickListener() {
             @Override public void onClick(View v) { WifiActivity.open(HomeActivity.this); }
         });
     }
@@ -1815,8 +1815,8 @@ public class HomeActivity extends Activity {
         input.setTypeface(Fonts.typeface(this));
         input.setBackground(Ui.frame(this, false));
         input.setPadding(dp(12), dp(10), dp(12), dp(10));
-        new VeraDialog.Builder(this).title(title).message(hint).view(input).negative("取消", null)
-            .positive("保存", new Runnable() {
+        new VeraDialog.Builder(this).title(title).message(hint).view(input).negative(L.s("Cancel", "取消"), null)
+            .positive(L.s("Save", "保存"), new Runnable() {
                 @Override public void run() {
                     String t = input.getText().toString().trim();
                     if (t.length() > max) t = t.substring(0, max);
@@ -1833,7 +1833,7 @@ public class HomeActivity extends Activity {
             }).show();
     }
 
-    /** 面板快捷按钮：点一下加入（按点的先后排序），再点一下拿掉；3 到 6 个。 */
+    /** Panel quick buttons: tap to add (ordered by tap order), tap again to remove; 3 to 6 of them. */
     void quickDialog() {
         final java.util.List<String> chosen = new java.util.ArrayList<String>();
         for (String s : prefs.getString("quick", Panel.QUICK_DEFAULT).split(",")) if (s.trim().length() > 0) chosen.add(s.trim());
@@ -1863,7 +1863,7 @@ public class HomeActivity extends Activity {
         int seen = 0;
         for (int i = 0; i < rows.length; i++) {
             final String id = Panel.QUICK_ID[i];
-            if ("bt".equals(id) && !hasBt) continue;   // 这台机器没有蓝牙栈：别列出来让人以为能加
+            if ("bt".equals(id) && !hasBt) continue;   // this device has no Bluetooth stack: don't list it as if it could be added
             TextView r = text("", 17, false);
             r.setPadding(dp(6), dp(8), dp(6), dp(8));
             r.setSingleLine(true);
@@ -1872,7 +1872,7 @@ public class HomeActivity extends Activity {
                 @Override public void onClick(View v) {
                     if (chosen.contains(id)) chosen.remove(id);
                     else if (chosen.size() < MAX) chosen.add(id);
-                    else say("最多 " + MAX + " 个：先点掉一个");
+                    else say(String.format(L.s("At most %d: remove one first", "最多 %d 个：先点掉一个"), MAX));
                     paint.run();
                 }
             });
@@ -1880,24 +1880,24 @@ public class HomeActivity extends Activity {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             if (seen++ < half) col1.addView(r, lp); else col2.addView(r, lp);
         }
-        // 对话框内容是 wrap_content：带 weight 的两列会被量成 0 宽（文字全看不见），这里给固定列宽
+        // Dialog content is wrap_content: two weighted columns would be measured at 0 width (all text invisible), so give them a fixed column width
         int colW = Math.max(dp(120), getResources().getDisplayMetrics().widthPixels / 2 - dp(56));
         grid.addView(col1, new LinearLayout.LayoutParams(colW, ViewGroup.LayoutParams.WRAP_CONTENT));
         grid.addView(col2, new LinearLayout.LayoutParams(colW, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(grid);
-        TextView reset = text("恢复默认", 15, false);
+        TextView reset = text(L.s("Restore defaults", "恢复默认"), 15, false);
         reset.setPadding(dp(6), dp(12), dp(6), dp(4));
         reset.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { prefs.edit().remove("quick").apply(); showSettings(); }
         });
         box.addView(reset);
         paint.run();
-        new VeraDialog.Builder(this).title("面板快捷按钮").message("点一下加入（数字是顺序），再点一下拿掉；最多 " + MAX + " 个。").view(box)
-            .negative("关闭", null)
-            .positive("保存", new Runnable() {
+        new VeraDialog.Builder(this).title(L.s("Panel quick buttons", "面板快捷按钮")).message(String.format(L.s("Tap to add (the number is the order), tap again to remove; at most %d.", "点一下加入（数字是顺序），再点一下拿掉；最多 %d 个。"), MAX)).view(box)
+            .negative(L.s("Close", "关闭"), null)
+            .positive(L.s("Save", "保存"), new Runnable() {
                 @Override public void run() {
-                    if (chosen.size() < 3) { say("至少选 3 个"); return; }
+                    if (chosen.size() < 3) { say(L.s("Choose at least 3", "至少选 3 个")); return; }
                     StringBuilder sb = new StringBuilder();
                     for (String s : chosen) { if (sb.length() > 0) sb.append(","); sb.append(s); }
                     prefs.edit().putString("quick", sb.toString()).apply();
@@ -1912,18 +1912,18 @@ public class HomeActivity extends Activity {
         if (cur.length() == 0) cur = "Colorful You";
         input.setText(cur);
         input.setSelection(cur.length());
-        input.setHint("默认 LibraColour");
+        input.setHint(L.s("Default: LibraColour", "默认 LibraColour"));
         input.setSingleLine(true);
         input.setTextSize(20);
         input.setTypeface(Fonts.typeface(this));
         input.setBackground(Ui.frame(this, false));
         input.setPadding(dp(12), dp(10), dp(12), dp(10));
         new VeraDialog.Builder(this)
-            .title("阅读器名称")
-            .message("显示在桌面左上角，替换默认的 LibraColour。最多 24 个字；留空恢复默认 LibraColour。")
+            .title(L.s("Reader name", "阅读器名称"))
+            .message(L.s("Shown at the top left of the launcher instead of the default LibraColour. Up to 24 characters; leave empty to restore the default LibraColour.", "显示在桌面左上角，替换默认的 LibraColour。最多 24 个字；留空恢复默认 LibraColour。"))
             .view(input)
-            .negative("取消", null)
-            .positive("保存", new Runnable() {
+            .negative(L.s("Cancel", "取消"), null)
+            .positive(L.s("Save", "保存"), new Runnable() {
                 @Override public void run() {
                     String t = input.getText().toString().trim();
                     if (t.length() > 24) t = t.substring(0, 24);
@@ -1948,18 +1948,18 @@ public class HomeActivity extends Activity {
     }
 
 
-    /** 电源菜单：立即休眠 / 返回 Kobo / 关机，替代 Android 原生关机提示。 */
+    /** Power menu: Sleep now / Back to Kobo / Power off, replacing Android's native power-off prompt. */
     void powerMenu() {
         if (HostLink.isKobo()) {
-            box("电源", "立即休眠：熄灭前光、显示屏保并进入深度休眠（按电源键唤醒）。\n返回 Kobo：完全退出 Android 并卸载镜像回到 Kobo 系统（USB 传书可用）。",
-                new String[] { "取消", "立即休眠", "返回 Kobo" },
+            box(L.s("Power", "电源"), L.s("Sleep now: turns off the front light, shows the screensaver and enters deep sleep (press the power button to wake).\nBack to Kobo: fully exits Android and unmounts the image to return to the Kobo system (USB transfer available).", "立即休眠：熄灭前光、显示屏保并进入深度休眠（按电源键唤醒）。\n返回 Kobo：完全退出 Android 并卸载镜像回到 Kobo 系统（USB 传书可用）。"),
+                L.a(new String[] { "Cancel", "Sleep now", "Back to Kobo" }, new String[] { "取消", "立即休眠", "返回 Kobo" }),
                 new Runnable[] { null,
                     new Runnable() { @Override public void run() { HostLink.cmd("sleep"); } },
                     new Runnable() { @Override public void run() { HostLink.cmd("exit"); } } });
             return;
         }
-        box("电源", "返回 Kobo：冻结在后台，再打开几秒。\n关机：完全退出，下次打开约 15 秒。",
-            new String[] { "取消", "返回 Kobo", "关机" },
+        box(L.s("Power", "电源"), L.s("Back to Kobo: frozen in the background, reopens in a few seconds.\nPower off: fully exits; next start takes about 15 s.", "返回 Kobo：冻结在后台，再打开几秒。\n关机：完全退出，下次打开约 15 秒。"),
+            L.a(new String[] { "Cancel", "Back to Kobo", "Power off" }, new String[] { "取消", "返回 Kobo", "关机" }),
             new Runnable[] { null,
                 new Runnable() { @Override public void run() { HostLink.cmd("exit"); } },
                 new Runnable() { @Override public void run() { HostLink.cmd("stop"); } } });
@@ -1970,14 +1970,14 @@ public class HomeActivity extends Activity {
         try {
             ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
             ActivityManager.class.getMethod("forceStopPackage", String.class).invoke(am, pkg);
-        } catch (Throwable t) { say("失败：" + t); }
+        } catch (Throwable t) { say(L.s("Failed: ", "失败：") + t); }
     }
 
     private void clearCache(String pkg) {
         try {
             Class<?> obs = Class.forName("android.content.pm.IPackageDataObserver");
             PackageManager.class.getMethod("deleteApplicationCacheFiles", String.class, obs).invoke(pm, pkg, null);
-        } catch (Throwable t) { say("失败：" + t); }
+        } catch (Throwable t) { say(L.s("Failed: ", "失败：") + t); }
     }
 
     private void clearData(String pkg) {
@@ -1985,22 +1985,22 @@ public class HomeActivity extends Activity {
             Class<?> obs = Class.forName("android.content.pm.IPackageDataObserver");
             ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
             ActivityManager.class.getMethod("clearApplicationUserData", String.class, obs).invoke(am, pkg, null);
-        } catch (Throwable t) { say("失败：" + t); }
+        } catch (Throwable t) { say(L.s("Failed: ", "失败：") + t); }
     }
 
     private void uninstall(final String pkg) {
         // deletePackage() needs a privileged observer and silently fails with
         // null. The host runs pm uninstall as root instead.
-        say("正在卸载…");
+        say(L.s("Uninstalling…", "正在卸载…"));
         HostLink.cmd("uninstallapp " + pkg);
     }
 
-    // ------------------------------------------------------------------ settings (Kobo 式：一页分类，每类一个子页面)
+    // ------------------------------------------------------------------ settings (Kobo style: one page of categories, one sub-page per category)
 
-    /** 分类。tab = -1 是分类列表，0..N-1 是各个子页面。 */
-    private static final String[] CATS = { "Wi-Fi 与蓝牙", "显示与刷新", "手势", "应用与桌面", "传书", "设备与更新", "关于" };
-    private static final String[] CAT_HINT = { "联网、已保存的网络、蓝牙设备、DNS", "字体、刷新方式、翻页动画、残影、对比度", "导航方式、边缘滑动、双指手势、四角长按、翻页键",
-        "应用网格、壁纸、图标、面板、状态栏、输入法", "传书、应用、壁纸和字体", "屏保、存储空间、系统日志、重启、恢复默认", "版本、内存、致谢" };
+    /** Categories. tab = -1 is the category list, 0..N-1 are the sub-pages. */
+    private static final String[] CATS = L.a(new String[] { "Wi-Fi & Bluetooth", "Display & refresh", "Gestures", "Apps & launcher", "Transfer", "Device & updates", "About" }, new String[] { "Wi-Fi 与蓝牙", "显示与刷新", "手势", "应用与桌面", "传书", "设备与更新", "关于" });
+    private static final String[] CAT_HINT = L.a(new String[] { "Internet, saved networks, Bluetooth devices, DNS", "Fonts, refresh mode, page animation, ghosting, contrast", "Navigation, edge swipes, two-finger gestures, corner long press, page keys",
+        "App grid, wallpaper, icons, panel, status bar, input method", "Books, apps, wallpapers and fonts", "Screensaver, storage, system logs, restart, reset to defaults", "Version, memory, credits" }, new String[] { "联网、已保存的网络、蓝牙设备、DNS", "字体、刷新方式、翻页动画、残影、对比度", "导航方式、边缘滑动、双指手势、四角长按、翻页键", "应用网格、壁纸、图标、面板、状态栏、输入法", "传书、应用、壁纸和字体", "屏保、存储空间、系统日志、重启、恢复默认", "版本、内存、致谢" });
     private static final Icons.Kind[] CAT_ICON = { Icons.Kind.WIFI, Icons.Kind.EYE, Icons.Kind.SWIPE, Icons.Kind.GRID, Icons.Kind.UPLOAD, Icons.Kind.SLIDERS, Icons.Kind.INFO };
     private static final int CAT_XFER = 4, CAT_ABOUT = 6;
 
@@ -2014,7 +2014,7 @@ public class HomeActivity extends Activity {
 
     private void showSettings() {
         if (tab >= CATS.length || tab < -1) tab = -1;
-        // 方块风格：经典设置的各类都是方块的设置页（BlocksHome 里的 S_CATS 一组）。这里的“重画设置页”就是重画当前那一页。
+        // Block style: every classic settings category is a block-style settings page (the S_CATS group in BlocksHome). "Redraw the settings page" here means redraw the current page.
         if (blocks != null && Blocks.on(this)) {
             int cur = blocks.current();
             if (cur >= 10) { blocks.invalidate(cur); showBlocks(cur); }
@@ -2032,8 +2032,8 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 主页、书库和设置各页的控件树都挂在 page 下面，只切换哪个可见：不拆下再挂上（那样每次都要重新挂到窗口、
-     * 整棵树重新量一遍）。重搭过的旧树从 page 上拿掉。
+     * The view trees of home, library and every settings page all hang under page, and only the visible one is switched: no detaching and reattaching (which would re-attach to the window
+     * and re-measure the whole tree every time). Old trees that were rebuilt are removed from page.
      */
     private void showOnly(View v) {
         if (v.getParent() != page) {
@@ -2051,9 +2051,9 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * 设置每一页的控件树缓存起来（下标 = tab + 1）：内容取决于宿主设置 / 状态文件和本应用的偏好，这些没变就直接换上去，
-     * 变了（或者是“关于”页：显示可用内存）才重搭。主页闲下来时会把分类列表和各子页面先搭好（prebuild），
-     * 所以点进任何一页都只是“换一棵树 + 画一次”。
+     * Each settings page's view tree is cached (index = tab + 1): content depends on host settings / status files and this app's prefs; if those are unchanged it is swapped in directly,
+     * otherwise (or for the "About" page, which shows free memory) it is rebuilt. When home is idle, the category list and all sub-pages are prebuilt (prebuild),
+     * so opening any page is just "swap a tree + draw once".
      */
     private final View[] settingsViews = new View[CATS.length + 1];
     private final String[] settingsSigs = new String[CATS.length + 1];
@@ -2074,12 +2074,12 @@ public class HomeActivity extends Activity {
 
     String settingsSig() {
         StringBuilder sb = new StringBuilder();
-        // 状态文件里设置页只用到 Wi-Fi 开关（电量之类每次都在变，算进来缓存就永远用不上）
+        // The settings pages only use the Wi-Fi switch from the status file (battery etc. change every time; including them would make the cache useless)
         sb.append(new java.util.TreeMap<String, String>(HostLink.kv(HostLink.KFB + "settings"))).append('|')
           .append(HostLink.kv(HostLink.CTL + "status").get("wifi")).append('|').append('|');
         for (Map.Entry<String, ?> e : new java.util.TreeMap<String, Object>(prefs.getAll()).entrySet()) {
             String k = e.getKey();
-            // 和设置页显示无关、又经常变的键：应用最近打开时间、检查更新的时间、每应用显示 / 字号、收件箱同步、书库的排序筛选
+            // Keys unrelated to the settings display that change often: app last-open times, update check times, per-app display / font size, inbox sync, library sort/filter
             if (k.startsWith("t_") || k.startsWith("update_") || k.startsWith("appdisp_") || k.startsWith("appfont_")
                 || k.startsWith("font_") || k.startsWith("inbox") || k.startsWith("lib_") || k.startsWith("label_") || k.equals("reader_default")) continue;
             sb.append(e.getKey()).append('=').append(e.getValue()).append(';');
@@ -2088,19 +2088,19 @@ public class HomeActivity extends Activity {
         return sb.toString();
     }
 
-    /** 主页显示出来、闲下来以后，把设置各页和书库先搭好并排好版（不可见）。一次搭一页，不长时间占着主线程。 */
+    /** Once home is shown and idle, prebuild and lay out the settings pages and the library (invisible). One page at a time, so the main thread is never held for long. */
     private int prebuildNext = -1;
     private final Runnable prebuild = new Runnable() {
         @Override public void run() {
             if (inSettings || isFinishing()) { dropWarm(); return; }
-            if (page.getWidth() == 0) { prebuildSettingsSoon(); return; }   // 开机时主页还没排版：等一会儿再搭
-            // 预搭一页要在主线程上占几百毫秒（单核机型上更久）：手指按着或刚点过就先不搭，免得点按要排在它后面等
+            if (page.getWidth() == 0) { prebuildSettingsSoon(); return; }   // home not laid out yet at boot: wait a bit before building
+            // Prebuilding a page holds the main thread for several hundred ms (longer on single-core models): skip while a finger is down or just after a tap, so taps don't queue behind it
             if (touching() || android.os.SystemClock.uptimeMillis() - Perf.start < 2000) { handler.postDelayed(this, 1000); return; }
             if (blocks != null && Blocks.on(HomeActivity.this)) {
                 if (!blocks.prebuilt()) { blocks.prebuild(page); handler.postDelayed(this, 300); } else dropWarm();
-                return;   // 方块风格：经典的书库 / 设置页不预先搭（进经典设置时当场搭）
+                return;   // block style: the classic library / settings pages are not prebuilt (built on the spot when entering classic settings)
             }
-            // 书库页先搭好（第一页的封面这时同步解码）：第一次点“书库”和以后每次一样，只是换一棵树
+            // Build the library page first (first-page covers decoded synchronously now): the first tap on "Library" is like every later one, just a tree swap
             if (libOn()) {
                 if (libPage == null) { ensureLib(); libPage = new LibraryPage(HomeActivity.this); }
                 if (libPage.root().getParent() == null) { warm(libPage.root()); handler.postDelayed(this, 300); return; }
@@ -2120,23 +2120,23 @@ public class HomeActivity extends Activity {
         }
     };
 
-    /** 把一棵还没显示过的控件树挂到 page 上（不可见），量好、排好，再往一张不显示的位图上画一遍。 */
+    /** Attach a never-shown view tree to page (invisible), measure and lay it out, then draw it once onto a hidden bitmap. */
     private void warm(View v) {
         if (v.getParent() != null) return;
-        // 先挂到 page 上但不可见（GONE 不参与量 / 画），再手工量一遍、排一遍：真正切过去时尺寸没变，不用再算
+        // Attach to page first but invisible (GONE takes no part in measure / draw), then measure and lay out by hand: when actually switched to, the size is unchanged and needs no recomputing
         v.setVisibility(View.GONE);
         page.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         v.measure(View.MeasureSpec.makeMeasureSpec(page.getWidth(), View.MeasureSpec.EXACTLY),
                   View.MeasureSpec.makeMeasureSpec(page.getHeight(), View.MeasureSpec.EXACTLY));
         v.layout(0, 0, page.getWidth(), page.getHeight());
-        // 再往一张不显示的位图上画一遍：第一次画一页中文要现栅格化每个字形，这一步占了第一次打开的大半时间；
-        // 画过一次字形就在进程的缓存里了。位图用完就回收。
+        // Then draw it once onto a hidden bitmap: the first draw of a Chinese page has to rasterize every glyph, which takes most of the first-open time;
+        // once drawn, the glyphs are in the process cache. The bitmap is recycled afterwards.
         try { v.draw(warmCanvas(page.getWidth(), page.getHeight())); } catch (Throwable ignored) { }
     }
 
     private void prebuildSettingsSoon() { if (standalone) return; handler.removeCallbacks(prebuild); handler.postDelayed(prebuild, 1500); }
 
-    /** 设置里的“返回”：子页面回分类列表，分类列表回主页。 */
+    /** "Back" in settings: a sub-page goes to the category list, the category list goes home. */
     private void settingsBack() {
         if (blocksReturn >= 0 && blocks != null && Blocks.on(this)) {
             int back = blocksReturn;
@@ -2155,14 +2155,14 @@ public class HomeActivity extends Activity {
         bar.addView(Icons.bar(this, Icons.Kind.BACK, 30, new View.OnClickListener() {
             @Override public void onClick(View v) { settingsBack(); }
         }));
-        TextView t = text(tab < 0 ? "设置" : CATS[tab], 24, true);
+        TextView t = text(tab < 0 ? L.s("Settings", "设置") : CATS[tab], 24, true);
         t.setPadding(dp(8), 0, 0, 0);
         bar.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         if (tab < 0) bar.addView(Icons.bar(this, Icons.Kind.MORE, 28, new View.OnClickListener() {
             @Override public void onClick(View v) { settingsMenu(); }
         }));
         if (standalone) bar.addView(Icons.bar(this, Icons.Kind.CLOSE, 28, new View.OnClickListener() {
-            @Override public void onClick(View v) { finish(); }   // 关掉设置，回到原来的应用
+            @Override public void onClick(View v) { finish(); }   // close settings and return to the original app
         }));
         sroot.addView(bar);
         sroot.addView(Ui.rule(this, 2, Color.BLACK));
@@ -2173,7 +2173,7 @@ public class HomeActivity extends Activity {
         list.setPadding(dp(16), dp(2), dp(16), dp(24));
         sv.addView(list);
         sroot.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        // 一页一页翻：在列表上划一下，或点下面的箭头
+        // Page by page: swipe on the list, or tap the arrows below
         final LinearLayout pg = new LinearLayout(this);
         pg.setOrientation(LinearLayout.HORIZONTAL);
         pg.setGravity(Gravity.CENTER);
@@ -2204,32 +2204,33 @@ public class HomeActivity extends Activity {
         fillSettings(list, HostLink.kv(HostLink.KFB + "settings"));
     }
 
-    /** 某一类设置的内容（经典和方块共用同一份：每一项的偏好键、宿主命令都一样，只是 section / row / 控件按风格画）。 */
+    /** Content of one settings category (shared by classic and block style: same pref keys and host commands for every item; only section / row / controls are drawn per style). */
     private void fillSettings(LinearLayout list, Map<String, String> host) {
         switch (tab) {
         case -1:
+            langRow(list);
             for (int i = 0; i < CATS.length; i++) {
                 if (i == 0) {
                     boolean bt0 = BluetoothActivity.supported();
-                    category(list, i, bt0 ? CATS[i] : "Wi-Fi", bt0 ? CAT_HINT[i] : "联网、已保存的网络、DNS");
+                    category(list, i, bt0 ? CATS[i] : "Wi-Fi", bt0 ? CAT_HINT[i] : L.s("Internet, saved networks, DNS", "联网、已保存的网络、DNS"));
                 } else category(list, i, CATS[i], CAT_HINT[i]);
             }
             break;
         case 0:
             wifiSwitch(list);
-            // 蓝牙芯片归 Kobo（Android 里没有蓝牙服务）：宿主说这台机器有 Kobo 的蓝牙栈才显示，配对、连接都经宿主做
-            if (BluetoothActivity.supported()) action(list, "蓝牙翻页器", "扫描、配对、连接蓝牙翻页器，选翻页键发成什么键。", "打开", new View.OnClickListener() {
+            // The Bluetooth chip belongs to Kobo (Android has no Bluetooth service): shown only if the host says this device has Kobo's Bluetooth stack; pairing and connecting go through the host
+            if (BluetoothActivity.supported()) action(list, L.s("Bluetooth page turner", "蓝牙翻页器"), L.s("Scan, pair and connect a Bluetooth page turner, and choose which keys its buttons send.", "扫描、配对、连接蓝牙翻页器，选翻页键发成什么键。"), L.s("Open", "打开"), new View.OnClickListener() {
                 @Override public void onClick(View v) { BluetoothActivity.open(HomeActivity.this); }
             });
-            hostChoice(list, host, "DNS", "自动用 Wi-Fi 给的 DNS；也可以固定成阿里/腾讯/Google。改完立即生效，下次开机沿用。", "DNS_MODE", DNS_L, DNS_V, "auto");
+            hostChoice(list, host, "DNS", L.s("Automatic uses the DNS given by Wi-Fi; it can also be fixed to Alibaba/Tencent/Google. Takes effect at once and persists across reboots.", "自动用 Wi-Fi 给的 DNS；也可以固定成阿里/腾讯/Google。改完立即生效，下次开机沿用。"), "DNS_MODE", DNS_L, DNS_V, "auto");
             break;
         case 1:
-            section(list, "字体");
-            action(list, "系统字体", "当前：" + prefs.getString("system_font_name", "系统默认") + "。桌面、设置、阅读器一起换。", "选择", new View.OnClickListener() {
+            section(list, L.s("Font", "字体"));
+            action(list, L.s("System font", "系统字体"), L.s("Current: ", "当前：") + prefs.getString("system_font_name", L.s("System default", "系统默认")) + L.s(". Changes the launcher, settings and reader together.", "。桌面、设置、阅读器一起换。"), L.s("Choose", "选择"), new View.OnClickListener() {
                 @Override public void onClick(View v) { fontDialog(); }
             });
             {
-                LinearLayout r = row(list, "应用到所有应用", "其他应用（微信读书的“系统默认字体”、设置、浏览器）也用这个字体。重启 Android 生效。");
+                LinearLayout r = row(list, L.s("Apply to all apps", "应用到所有应用"), L.s("Other apps (WeRead's \"System default font\", Settings, browser) use this font too. Takes effect after restarting Android.", "其他应用（微信读书的“系统默认字体”、设置、浏览器）也用这个字体。重启 Android 生效。"));
                 Icons.Toggle.Listener tl = new Icons.Toggle.Listener() {
                     @Override public void onToggle(boolean on) {
                         prefs.edit().putBoolean("system_font_all", on).commit();
@@ -2239,129 +2240,129 @@ public class HomeActivity extends Activity {
                 boolean all = prefs.getBoolean("system_font_all", true);
                 ((LinearLayout) r.getTag()).addView(bs ? new Blocks.Switch(this, all, tl) : new Icons.Toggle(this, all, tl));
             }
-            action(list, "导入字体", "在传输网页上传 .ttf/.otf，会自动进入字体库；再回这里选择。", "打开传输", new View.OnClickListener() {
+            action(list, L.s("Import fonts", "导入字体"), L.s("Upload .ttf/.otf on the Transfer web page; they go into the font library automatically. Then come back here to choose.", "在传输网页上传 .ttf/.otf，会自动进入字体库；再回这里选择。"), L.s("Open Transfer", "打开传输"), new View.OnClickListener() {
                 @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, TransferActivity.class)); }
             });
-            localChoice(list, "文字与图标大小", "桌面和设置页的大小，不影响其他应用。", "size", SIZES, 0, 1);
-            action(list, "显示与刷新", "显示档位（流畅 / 均衡 / 画质），局部刷新、整页刷新、夜间与残影。", "打开", new View.OnClickListener() {
+            localChoice(list, L.s("Text and icon size", "文字与图标大小"), L.s("Size of the launcher and settings pages; does not affect other apps.", "桌面和设置页的大小，不影响其他应用。"), "size", SIZES, 0, 1);
+            action(list, L.s("Display & refresh", "显示与刷新"), L.s("Display profile (smooth / balanced / quality), partial refresh, full-page refresh, night mode and ghosting.", "显示档位（流畅 / 均衡 / 画质），局部刷新、整页刷新、夜间与残影。"), L.s("Open", "打开"), new View.OnClickListener() {
                 @Override public void onClick(View v) { HostSettingsActivity.open(HomeActivity.this, "display"); }
             });
-            section(list, "刷新");
-            hostChoice(list, host, "刷新方式", "屏幕上只有一小块变化时（点按钮、翻列表）用的刷新方式。均衡：反应快，残影少；灰度最准：颜色最准，稍慢；最快：只有黑白，最灵敏，残影多。",
+            section(list, L.s("Refresh", "刷新"));
+            hostChoice(list, host, L.s("Refresh mode", "刷新方式"), L.s("Refresh mode used when only a small part of the screen changes (tapping buttons, scrolling lists). Balanced: fast response, little ghosting; Most accurate grey: most accurate colours, slightly slower; Fastest: black and white only, most responsive, more ghosting.", "屏幕上只有一小块变化时（点按钮、翻列表）用的刷新方式。均衡：反应快，残影少；灰度最准：颜色最准，稍慢；最快：只有黑白，最灵敏，残影多。"),
                 "KFB_MODE", MODE_L, MODE_V, "0");
-            hostChoice(list, host, "滑动刷新合并", "滑动、翻页动画时只画停下来的那一帧，不画中间帧：残影少、更省电。关掉则每一帧都刷。", "KFB_SETTLE", SETTLE_L, SETTLE_V, "40");
-            hostChoice(list, host, "整屏刷新", "每翻这么多页（大面积变化），整个屏幕闪一下彻底刷新，清掉累积的残影。和老款 Kobo 的“页面刷新”一样。", "KFB_FLASH", FLASH_L, FLASH_V, "8");
-            localSwitch(list, "换页后整屏刷新", "桌面翻页、进出设置、切换分类后闪一下整屏，清掉上一页的残影。默认关：整页变化改走墨水屏硬件滑动动画。", "flashui", false);
-            action(list, "立即整屏刷新", "马上闪一下整个屏幕。屏幕上有残影时用。", "刷新", new View.OnClickListener() {
+            hostChoice(list, host, L.s("Coalesce scroll refresh", "滑动刷新合并"), L.s("During scrolling and page animations, draw only the frame where it stops, not the frames in between: less ghosting, saves power. When off, every frame is refreshed.", "滑动、翻页动画时只画停下来的那一帧，不画中间帧：残影少、更省电。关掉则每一帧都刷。"), "KFB_SETTLE", SETTLE_L, SETTLE_V, "40");
+            hostChoice(list, host, L.s("Full refresh", "整屏刷新"), L.s("After this many page turns (large changes), the whole screen flashes once for a full refresh, clearing accumulated ghosting. Same as \"Page refresh\" on older Kobos.", "每翻这么多页（大面积变化），整个屏幕闪一下彻底刷新，清掉累积的残影。和老款 Kobo 的“页面刷新”一样。"), "KFB_FLASH", FLASH_L, FLASH_V, "8");
+            localSwitch(list, L.s("Full refresh after page change", "换页后整屏刷新"), L.s("Flash the whole screen after turning launcher pages, entering/leaving settings or switching categories, clearing the previous page's ghosting. Off by default: full-page changes use the e-ink hardware slide animation instead.", "桌面翻页、进出设置、切换分类后闪一下整屏，清掉上一页的残影。默认关：整页变化改走墨水屏硬件滑动动画。"), "flashui", false);
+            action(list, L.s("Full refresh now", "立即整屏刷新"), L.s("Flash the whole screen right away. Use it when there is ghosting on screen.", "马上闪一下整个屏幕。屏幕上有残影时用。"), L.s("Refresh", "刷新"), new View.OnClickListener() {
                 @Override public void onClick(View v) { HostLink.cmd("clear"); }
             });
-            section(list, "动画");
-            hostChoice(list, host, "翻页动画", "仅限阅读页翻页生效（桌面、书架、设置、弹窗与切应用等界面过渡均不触发）。跟随手势：按滑动、点按或翻页键方向；也可固定方向或关闭。",
+            section(list, L.s("Animation", "动画"));
+            hostChoice(list, host, L.s("Page turn animation", "翻页动画"), L.s("Only applies to page turns in reading pages (launcher, bookshelf, settings, dialogs, app switching and other transitions never trigger it). Follow gesture: in the direction of the swipe, tap or page key; or a fixed direction, or off.", "仅限阅读页翻页生效（桌面、书架、设置、弹窗与切应用等界面过渡均不触发）。跟随手势：按滑动、点按或翻页键方向；也可固定方向或关闭。"),
                 "KFB_ANIM_MODE", ANIM_L, ANIM_V, "1");
-            hostChoice(list, host, "动画速度", "步数越多越慢越细腻；觉得不跟手就选快。", "KFB_ANIM_STEPS", ANIM_STEP_L, ANIM_STEP_V, "12");
-            section(list, "画面");
-            hostChoice(list, host, "对比度", "数值越大文字越黑越清楚，图片里的灰色会变深。", "KFB_CONTRAST", CONTRAST_L, CONTRAST_V, "1.3");
-            hostChoice(list, host, "灰度抖动", "墨水屏灰度有限，用细密的小点模拟更多层次，封面和插图的过渡更自然。", "KFB_DITHER", DITHER_L, DITHER_V, "3");
-            hostChoice(list, host, "屏幕反色", "白字黑底，夜间阅读用。", "KFB_INVERT", ONOFF_L, ONOFF_V, "0");
-            hostChoice(list, host, "浅色过滤", Panel.LIGHTF_DESC, "KFB_LIGHTF", Panel.LIGHTF_L, Panel.LIGHTF_V, "0");
-            hostChoice(list, host, "深色加深", Panel.DARKEN_DESC, "KFB_DARKEN", ONOFF_L, ONOFF_V, "0");
+            hostChoice(list, host, L.s("Animation speed", "动画速度"), L.s("More steps is slower and smoother; choose Fast if it feels laggy.", "步数越多越慢越细腻；觉得不跟手就选快。"), "KFB_ANIM_STEPS", ANIM_STEP_L, ANIM_STEP_V, "12");
+            section(list, L.s("Image", "画面"));
+            hostChoice(list, host, L.s("Contrast", "对比度"), L.s("Higher values make text blacker and sharper; greys in images get darker.", "数值越大文字越黑越清楚，图片里的灰色会变深。"), "KFB_CONTRAST", CONTRAST_L, CONTRAST_V, "1.3");
+            hostChoice(list, host, L.s("Grey dithering", "灰度抖动"), L.s("E-ink has limited grey levels; fine dots simulate more shades, so covers and illustrations have smoother gradients.", "墨水屏灰度有限，用细密的小点模拟更多层次，封面和插图的过渡更自然。"), "KFB_DITHER", DITHER_L, DITHER_V, "3");
+            hostChoice(list, host, L.s("Invert screen", "屏幕反色"), L.s("White text on black, for reading at night.", "白字黑底，夜间阅读用。"), "KFB_INVERT", ONOFF_L, ONOFF_V, "0");
+            hostChoice(list, host, L.s("Light filter", "浅色过滤"), Panel.LIGHTF_DESC, "KFB_LIGHTF", Panel.LIGHTF_L, Panel.LIGHTF_V, "0");
+            hostChoice(list, host, L.s("Darken dark tones", "深色加深"), Panel.DARKEN_DESC, "KFB_DARKEN", ONOFF_L, ONOFF_V, "0");
             break;
         case 2:
-            section(list, "导航");
+            section(list, L.s("Navigation", "导航"));
             navModeChoice(list);
-            hostChoice(list, host, "手势提示", "识别到手势时在屏幕边上闪一下提示；应用卡住、2 秒没反应时提示怎么回到 Kobo。", "GESTURE_HINT",
-                new String[] { "全部", "只在没响应时", "关" }, new String[] { "all", "stuck", "off" }, "all");
-            hostChoice(list, host, "启用手势", "下面所有手势的总开关。关掉后它们都不起作用，单指点按的反应也会快一点；底边上滑回桌面始终生效。", "KFB_GESTURES", ONOFF_L, ONOFF_V, "1");
+            hostChoice(list, host, L.s("Gesture hints", "手势提示"), L.s("Briefly show a hint at the screen edge when a gesture is recognized; when an app is stuck and unresponsive for 2 s, show how to get back to Kobo.", "识别到手势时在屏幕边上闪一下提示；应用卡住、2 秒没反应时提示怎么回到 Kobo。"), "GESTURE_HINT",
+                L.a(new String[] { "All", "Only when unresponsive", "Off" }, new String[] { "全部", "只在没响应时", "关" }), new String[] { "all", "stuck", "off" }, "all");
+            hostChoice(list, host, L.s("Enable gestures", "启用手势"), L.s("Master switch for all gestures below. When off, none of them work and single-finger taps respond a little faster; swiping up from the bottom edge to go home always works.", "下面所有手势的总开关。关掉后它们都不起作用，单指点按的反应也会快一点；底边上滑回桌面始终生效。"), "KFB_GESTURES", ONOFF_L, ONOFF_V, "1");
             if (HostLink.isKobo() && !bs) {
-                section(list, "实体翻页键与方向");
-                hostChoice(list, host, "屏幕方向", "0° / 180° 立即生效；90° / 270° 横屏需自动重启 Android。", "KFB_ROTATE", BlocksSettings.ROTATE_L, BlocksSettings.ROTATE_V, "0");
-                hostChoice(list, host, "重力感应自动旋转", "倒拿设备自动在 0° / 180° 间实时旋转，触摸与物理翻页键自动随动。", "KFB_AUTO_ROTATE", ONOFF_L, ONOFF_V, "0");
-                hostChoice(list, host, "翻页键功能互换", "对调上下两个实体翻页键的上一页 / 下一页功能，立即生效且随屏幕旋转同步调整。", "PAGE_KEYS_SWAP", ONOFF_L, ONOFF_V, "0");
-                hostChoice(list, host, "下一页键长按", "长按实体下一页键触发快捷功能。", "KEY_NEXT_LONG", BlocksSettings.KEYLONG_L, BlocksSettings.KEYLONG_V, "clear");
-                hostChoice(list, host, "上一页键长按", "长按实体上一页键触发快捷功能。", "KEY_PREV_LONG", BlocksSettings.KEYLONG_L, BlocksSettings.KEYLONG_V, "back");
-                hostChoice(list, host, "翻页键长按时长", "按住翻页键超过此时长即触发长按功能。", "KEY_LONG_MS", BlocksSettings.KEYLONG_MS_L, BlocksSettings.KEYLONG_MS_V, "500");
+                section(list, L.s("Page keys and orientation", "实体翻页键与方向"));
+                hostChoice(list, host, L.s("Screen orientation", "屏幕方向"), L.s("0° / 180° take effect at once; 90° / 270° landscape restarts Android automatically.", "0° / 180° 立即生效；90° / 270° 横屏需自动重启 Android。"), "KFB_ROTATE", BlocksSettings.ROTATE_L, BlocksSettings.ROTATE_V, "0");
+                hostChoice(list, host, L.s("Auto-rotate (gravity sensor)", "重力感应自动旋转"), L.s("Rotates between 0° / 180° in real time when the device is held upside down; touch and page keys follow automatically.", "倒拿设备自动在 0° / 180° 间实时旋转，触摸与物理翻页键自动随动。"), "KFB_AUTO_ROTATE", ONOFF_L, ONOFF_V, "0");
+                hostChoice(list, host, L.s("Swap page keys", "翻页键功能互换"), L.s("Swap the previous / next page functions of the two page keys; takes effect at once and follows screen rotation.", "对调上下两个实体翻页键的上一页 / 下一页功能，立即生效且随屏幕旋转同步调整。"), "PAGE_KEYS_SWAP", ONOFF_L, ONOFF_V, "0");
+                hostChoice(list, host, L.s("Next page key long press", "下一页键长按"), L.s("Long press the next page key to trigger a shortcut.", "长按实体下一页键触发快捷功能。"), "KEY_NEXT_LONG", BlocksSettings.KEYLONG_L, BlocksSettings.KEYLONG_V, "clear");
+                hostChoice(list, host, L.s("Previous page key long press", "上一页键长按"), L.s("Long press the previous page key to trigger a shortcut.", "长按实体上一页键触发快捷功能。"), "KEY_PREV_LONG", BlocksSettings.KEYLONG_L, BlocksSettings.KEYLONG_V, "back");
+                hostChoice(list, host, L.s("Page key long press duration", "翻页键长按时长"), L.s("Holding a page key longer than this triggers the long-press function.", "按住翻页键超过此时长即触发长按功能。"), "KEY_LONG_MS", BlocksSettings.KEYLONG_MS_L, BlocksSettings.KEYLONG_MS_V, "500");
             }
-            section(list, "单个手势（每个都能单独关，立即生效）");
-            // 下边上滑现在是固定“回桌面”（vinput 里写死，走 ctl/act.home），不再提供开关 / 动作选择。
-            hostChoice(list, host, "底边分三段", "开：从最下边的左、中、右三分之一往上划分别做下面三项，往上划后停住不动做“上划停住”。关：整条底边上划都是回桌面。",
+            section(list, L.s("Individual gestures (each can be turned off separately, takes effect at once)", "单个手势（每个都能单独关，立即生效）"));
+            // Swipe up from the bottom is now fixed to "go home" (hard-coded in vinput, via ctl/act.home); no switch / action choice any more.
+            hostChoice(list, host, L.s("Split bottom edge in three", "底边分三段"), L.s("On: swiping up from the left, middle or right third of the bottom edge does the three items below; swiping up and holding still does \"Swipe up and hold\". Off: swiping up anywhere on the bottom edge goes home.", "开：从最下边的左、中、右三分之一往上划分别做下面三项，往上划后停住不动做“上划停住”。关：整条底边上划都是回桌面。"),
                 "G_EDGE_THIRDS", ONOFF_L, ONOFF_V, "1");
-            hostChoice(list, host, "　左段上划", "默认：当前应用的显示设置（应用优化；在桌面上打开面板）。", "G_EB_L", ACT_L, ACT_V, "appopt");
-            hostChoice(list, host, "　中段上划", "默认：回到桌面。", "G_EB_M", ACT_L, ACT_V, "home");
-            hostChoice(list, host, "　右段上划", "默认：返回。", "G_EB_R", ACT_L, ACT_V, "back");
-            hostChoice(list, host, "　上划后停住", "往上划，手指停住不动一会儿再松开。默认：切换应用（最近任务）。选“不做操作”时三段一划到就生效，不用等松手。", "G_EB_HOLD", ACT_L, ACT_V, "switch");
-            hostChoice(list, host, "　停住多久", "停住不动这么久算“上划停住”。", "G_EB_HOLD_MS", HOLD_MS_L, HOLD_MS_V, "500");
-            hostChoice(list, host, "从最上边往下划：打开面板", "亮度、色温、通知、关机。", "G_EDGE_PANEL", ONOFF_L, ONOFF_V, "1");
+            hostChoice(list, host, L.s("　Swipe up on left third", "　左段上划"), L.s("Default: current app's display settings (app optimization; opens the panel on the launcher).", "默认：当前应用的显示设置（应用优化；在桌面上打开面板）。"), "G_EB_L", ACT_L, ACT_V, "appopt");
+            hostChoice(list, host, L.s("　Swipe up on middle third", "　中段上划"), L.s("Default: go to Home.", "默认：回到桌面。"), "G_EB_M", ACT_L, ACT_V, "home");
+            hostChoice(list, host, L.s("　Swipe up on right third", "　右段上划"), L.s("Default: Back.", "默认：返回。"), "G_EB_R", ACT_L, ACT_V, "back");
+            hostChoice(list, host, L.s("　Swipe up and hold", "　上划后停住"), L.s("Swipe up, keep the finger still for a moment, then release. Default: switch apps (recent tasks). With \"Do nothing\", the three thirds act as soon as the swipe reaches them, without waiting for release.", "往上划，手指停住不动一会儿再松开。默认：切换应用（最近任务）。选“不做操作”时三段一划到就生效，不用等松手。"), "G_EB_HOLD", ACT_L, ACT_V, "switch");
+            hostChoice(list, host, L.s("　Hold duration", "　停住多久"), L.s("Holding still this long counts as \"Swipe up and hold\".", "停住不动这么久算“上划停住”。"), "G_EB_HOLD_MS", HOLD_MS_L, HOLD_MS_V, "500");
+            hostChoice(list, host, L.s("Swipe down from the top: open panel", "从最上边往下划：打开面板"), L.s("Brightness, colour temperature, notifications, power off.", "亮度、色温、通知、关机。"), "G_EDGE_PANEL", ONOFF_L, ONOFF_V, "1");
             if (!bs) {
-                hostChoice(list, host, "左右边缘上下滑：亮度 / 色温", "靠近实体翻页键一侧调亮度，另一侧调色温（旋转后上下方向自动随动，轻点边缘仍可正常翻页）。", "G_EDGE_LIGHT", ONOFF_L, ONOFF_V, "1");
-                hostChoice(list, host, "　边缘调光 / 色温互换", "关闭：按键侧调亮度、另一侧调色温；开启：按键侧调色温、另一侧调亮度。", "G_EDGE_LIGHT_SWAP", ONOFF_L, ONOFF_V, "0");
+                hostChoice(list, host, L.s("Slide on left/right edge: brightness / colour temperature", "左右边缘上下滑：亮度 / 色温"), L.s("The side near the page keys adjusts brightness, the other side colour temperature (up/down follows rotation; tapping the edge still turns pages).", "靠近实体翻页键一侧调亮度，另一侧调色温（旋转后上下方向自动随动，轻点边缘仍可正常翻页）。"), "G_EDGE_LIGHT", ONOFF_L, ONOFF_V, "1");
+                hostChoice(list, host, L.s("　Swap edge brightness / colour temperature", "　边缘调光 / 色温互换"), L.s("Off: key side adjusts brightness, other side colour temperature; On: key side adjusts colour temperature, other side brightness.", "关闭：按键侧调亮度、另一侧调色温；开启：按键侧调色温、另一侧调亮度。"), "G_EDGE_LIGHT_SWAP", ONOFF_L, ONOFF_V, "0");
             }
-            hostChoice(list, host, "两根手指轻点：清除残影", "整屏刷新一次。", "G_TWO_TAP", ONOFF_L, ONOFF_V, "1");
-            hostChoice(list, host, "两根手指左右滑：返回", "相当于返回键。", "G_TWO_BACK", ONOFF_L, ONOFF_V, "1");
-            hostChoice(list, host, "边缘滑动灵敏度", "从屏幕底边上划（回桌面）、顶边下划（开面板）。高：靠近边缘一点、滑一小段就算；低：必须贴着边、滑得更长，不容易误触。", "G_EDGE_SENS",
-                new String[] { "低", "标准", "高" }, new String[] { "0", "1", "2" }, "1");
-            hostChoice(list, host, "两根手指上下滑：亮度 / 色温", "左半屏调亮度，右半屏调色温。", "G_TWO_SLIDE", ONOFF_L, ONOFF_V, "1");
-            section(list, "四角长按");
-            hostChoice(list, host, "左上角长按", "在屏幕左上角按住约 2 秒。", "G_TL", ACT_L, ACT_V, "none");
-            hostChoice(list, host, "右上角长按", "在屏幕右上角按住约 2 秒。", "G_TR", ACT_L, ACT_V, "none");
-            hostChoice(list, host, "左下角长按", "在屏幕左下角按住约 2 秒。", "G_BL", ACT_L, ACT_V, "kindle");
-            hostChoice(list, host, "右下角长按", "在屏幕右下角按住约 2 秒。", "G_BR", ACT_L, ACT_V, "none");
+            hostChoice(list, host, L.s("Two-finger tap: clear ghosting", "两根手指轻点：清除残影"), L.s("One full-screen refresh.", "整屏刷新一次。"), "G_TWO_TAP", ONOFF_L, ONOFF_V, "1");
+            hostChoice(list, host, L.s("Two-finger swipe left/right: back", "两根手指左右滑：返回"), L.s("Same as the Back key.", "相当于返回键。"), "G_TWO_BACK", ONOFF_L, ONOFF_V, "1");
+            hostChoice(list, host, L.s("Edge swipe sensitivity", "边缘滑动灵敏度"), L.s("Swipe up from the bottom edge (home), down from the top edge (panel). High: starting near the edge and a short swipe count; Low: must start right at the edge and swipe further, fewer accidental triggers.", "从屏幕底边上划（回桌面）、顶边下划（开面板）。高：靠近边缘一点、滑一小段就算；低：必须贴着边、滑得更长，不容易误触。"), "G_EDGE_SENS",
+                L.a(new String[] { "Low", "Standard", "High" }, new String[] { "低", "标准", "高" }), new String[] { "0", "1", "2" }, "1");
+            hostChoice(list, host, L.s("Two-finger slide up/down: brightness / colour temperature", "两根手指上下滑：亮度 / 色温"), L.s("Left half adjusts brightness, right half colour temperature.", "左半屏调亮度，右半屏调色温。"), "G_TWO_SLIDE", ONOFF_L, ONOFF_V, "1");
+            section(list, L.s("Corner long press", "四角长按"));
+            hostChoice(list, host, L.s("Top-left long press", "左上角长按"), L.s("Hold the top-left corner of the screen for about 2 s.", "在屏幕左上角按住约 2 秒。"), "G_TL", ACT_L, ACT_V, "none");
+            hostChoice(list, host, L.s("Top-right long press", "右上角长按"), L.s("Hold the top-right corner of the screen for about 2 s.", "在屏幕右上角按住约 2 秒。"), "G_TR", ACT_L, ACT_V, "none");
+            hostChoice(list, host, L.s("Bottom-left long press", "左下角长按"), L.s("Hold the bottom-left corner of the screen for about 2 s.", "在屏幕左下角按住约 2 秒。"), "G_BL", ACT_L, ACT_V, "kindle");
+            hostChoice(list, host, L.s("Bottom-right long press", "右下角长按"), L.s("Hold the bottom-right corner of the screen for about 2 s.", "在屏幕右下角按住约 2 秒。"), "G_BR", ACT_L, ACT_V, "none");
             break;
         case 3:
-            section(list, "应用网格");
-            localChoice(list, "每行应用数", "列越多图标越小。", "cols", new String[] { "2 个", "3 个", "4 个", "5 个" }, 2, 3);
-            localChoice(list, "应用排序", "最近使用：刚用过的在前；最久未用：很久没打开的在前；名称拼音；包名字母；最近安装：新装的在前。", "sort", SORTS, 0, 0);
-            section(list, "壁纸与图标");
+            section(list, L.s("App grid", "应用网格"));
+            localChoice(list, L.s("Apps per row", "每行应用数"), L.s("More columns means smaller icons.", "列越多图标越小。"), "cols", L.a(new String[] { "2", "3", "4", "5" }, new String[] { "2 个", "3 个", "4 个", "5 个" }), 2, 3);
+            localChoice(list, L.s("App sorting", "应用排序"), L.s("Recently used: just-used first; Least recently used: long-unopened first; Name (pinyin); Package name; Recently installed: newest first.", "最近使用：刚用过的在前；最久未用：很久没打开的在前；名称拼音；包名字母；最近安装：新装的在前。"), "sort", SORTS, 0, 0);
+            section(list, L.s("Wallpaper and icons", "壁纸与图标"));
             final boolean hasWall = Theme.hasWallpaper();
-            action(list, "桌面壁纸", (hasWall ? "当前：已设置。" : "当前：没有壁纸（白底）。")
-                + "从内部存储的 VeraDroid/wallpaper、Pictures、Download 或 Kobo 的 documents 里选一张图；传书网页的“主题”页也能上传。转成灰度，只在主页（方块风格是“首页”标签）显示。",
-                "选择", new View.OnClickListener() {
+            action(list, L.s("Launcher wallpaper", "桌面壁纸"), (hasWall ? L.s("Current: set. ", "当前：已设置。") : L.s("Current: no wallpaper (white). ", "当前：没有壁纸（白底）。"))
+                + L.s("Choose an image from VeraDroid/wallpaper, Pictures, Download in internal storage or Kobo's documents; it can also be uploaded on the \"Theme\" page of the Transfer web page. Converted to greyscale and shown only on Home (the \"Home\" tab in block style).", "从内部存储的 VeraDroid/wallpaper、Pictures、Download 或 Kobo 的 documents 里选一张图；传书网页的“主题”页也能上传。转成灰度，只在主页（方块风格是“首页”标签）显示。"),
+                L.s("Choose", "选择"), new View.OnClickListener() {
                 @Override public void onClick(View v) { pickWallpaper(); }
             });
             if (hasWall) {
-                localChoice(list, "壁纸铺法", "铺满：放大到盖满屏幕，多出来的裁掉；完整显示：整张图都看得到，空出来的地方留白；原大小：不缩放，放在正中间。", "wallmode", WALLMODE_L, 0, 0);
-                localChoice(list, "壁纸深浅", "20% 最淡，文字最清楚；原图最深。", "wallpaperdim", DIM_L, 0, 2);
-                localChoice(list, "卡片遮盖（方块风格）", "方块风格的首页上，卡片怎么盖住壁纸。实心白卡片：卡片里是白纸，文字最清楚，壁纸只在卡片之间露出来；半透明、通透：卡片里也透出一点壁纸。", Blocks.WALLCARD_KEY, Blocks.WALLCARD_L, 0, 0);
-                action(list, "不用壁纸", "回到白底。图片文件不会被删掉。", "去掉", new View.OnClickListener() {
-                    // 先问一句：这个按钮在设置页中间，翻页 / 点下一行时一下误触就把壁纸去掉了（测试机实测）
-                    @Override public void onClick(View v) { confirm("不用壁纸？", "主页回到白底。图片文件不会被删掉，之后可以在“桌面壁纸”里重新选。", new Runnable() {
+                localChoice(list, L.s("Wallpaper layout", "壁纸铺法"), L.s("Fill: enlarged to cover the screen, excess cropped; Fit: the whole image is visible, empty space left white; Original size: not scaled, centred.", "铺满：放大到盖满屏幕，多出来的裁掉；完整显示：整张图都看得到，空出来的地方留白；原大小：不缩放，放在正中间。"), "wallmode", WALLMODE_L, 0, 0);
+                localChoice(list, L.s("Wallpaper shade", "壁纸深浅"), L.s("20% is lightest with the clearest text; Original is darkest.", "20% 最淡，文字最清楚；原图最深。"), "wallpaperdim", DIM_L, 0, 2);
+                localChoice(list, L.s("Card cover (block style)", "卡片遮盖（方块风格）"), L.s("How cards cover the wallpaper on the block-style home page. Solid white cards: white paper inside cards, clearest text, wallpaper shows only between cards; Translucent, Clear: a little wallpaper shows through the cards too.", "方块风格的首页上，卡片怎么盖住壁纸。实心白卡片：卡片里是白纸，文字最清楚，壁纸只在卡片之间露出来；半透明、通透：卡片里也透出一点壁纸。"), Blocks.WALLCARD_KEY, Blocks.WALLCARD_L, 0, 0);
+                action(list, L.s("No wallpaper", "不用壁纸"), L.s("Back to white. The image file is not deleted.", "回到白底。图片文件不会被删掉。"), L.s("Remove", "去掉"), new View.OnClickListener() {
+                    // Ask first: this button is in the middle of the settings page, and one accidental tap while paging / tapping the next row removed the wallpaper (measured on a test device)
+                    @Override public void onClick(View v) { confirm(L.s("Remove wallpaper?", "不用壁纸？"), L.s("Home goes back to white. The image file is not deleted; you can choose it again under \"Launcher wallpaper\".", "主页回到白底。图片文件不会被删掉，之后可以在“桌面壁纸”里重新选。"), new Runnable() {
                         @Override public void run() { Theme.clearWallpaper(); themeVer = Theme.version(); wallApplied = ""; showSettings(); } }); }
                 });
             }
-            localChoice(list, "图标样式", "原样：应用自己的图标；黑白描框：转成灰度，外面加一圈黑色圆角框，桌面更整齐。单个应用的图标可以长按它换。", "iconstyle", ICONSTYLE_L, 0, 0);
-            section(list, "外观");
+            localChoice(list, L.s("Icon style", "图标样式"), L.s("Original: the app's own icon; B&W outlined: converted to greyscale with a black rounded frame, for a tidier launcher. Long press an app to change its icon.", "原样：应用自己的图标；黑白描框：转成灰度，外面加一圈黑色圆角框，桌面更整齐。单个应用的图标可以长按它换。"), "iconstyle", ICONSTYLE_L, 0, 0);
+            section(list, L.s("Appearance", "外观"));
             if (!bs) {
                 String devName = prefs.getString("name", "Colorful You");
                 if (devName.length() == 0) devName = "Colorful You";
-                action(list, "阅读器名称", "显示在桌面左上角，替换默认的 VeraDroid。当前：" + devName + "。", "修改", new View.OnClickListener() {
+                action(list, L.s("Reader name", "阅读器名称"), L.s("Shown at the top left of the launcher instead of the default VeraDroid. Current: ", "显示在桌面左上角，替换默认的 VeraDroid。当前：") + devName + L.s(".", "。"), L.s("Change", "修改"), new View.OnClickListener() {
                     @Override public void onClick(View v) { titleDialog(); }
                 });
-                localSwitch(list, "英文小字", "方块风格里每个中文标题上面那行小号英文（CONTINUE、THIS WEEK…）。", Blocks.CAPS_KEY, true);
+                localSwitch(list, L.s("Small English captions", "英文小字"), L.s("The small English line above each Chinese heading in block style (CONTINUE, THIS WEEK…).", "方块风格里每个中文标题上面那行小号英文（CONTINUE、THIS WEEK…）。"), Blocks.CAPS_KEY, true);
             }
-            localSwitch(list, "书库", "主页底部的“书库”标签和顶上的搜索框。只用来开应用的话可以关掉：书库页不再显示，也不再读书的索引、不扫描书的文件夹。", "library", true);
-            if (!bs) localSwitch(list, "12 小时制", "时间显示成 上午 / 下午 几点。默认 24 小时制。", "clock12", false);
-            if (!bs) localSwitch(list, "单手模式", "主页的顶栏和应用挪到下半屏，上面多一个大的“下拉面板”按钮。", OneHand.KEY, false);
-            localSwitch(list, "状态栏", "在别的应用顶部显示时间和电量，点它打开下拉面板。桌面自己已经有顶栏，所以桌面不重复显示。", "statusbar", true);
+            localSwitch(list, L.s("Library", "书库"), L.s("The \"Library\" tab at the bottom of Home and the search box at the top. Turn it off if you only open apps: the library page is no longer shown, the book index is not read and book folders are not scanned.", "主页底部的“书库”标签和顶上的搜索框。只用来开应用的话可以关掉：书库页不再显示，也不再读书的索引、不扫描书的文件夹。"), "library", true);
+            if (!bs) localSwitch(list, L.s("12-hour clock", "12 小时制"), L.s("Show the time as AM / PM. Default is 24-hour.", "时间显示成 上午 / 下午 几点。默认 24 小时制。"), "clock12", false);
+            if (!bs) localSwitch(list, L.s("One-hand mode", "单手模式"), L.s("Moves Home's top bar and apps to the lower half of the screen, with a large \"Pull-down panel\" button above.", "主页的顶栏和应用挪到下半屏，上面多一个大的“下拉面板”按钮。"), OneHand.KEY, false);
+            localSwitch(list, L.s("Status bar", "状态栏"), L.s("Shows time and battery at the top of other apps; tap it to open the pull-down panel. The launcher has its own top bar, so it is not shown there.", "在别的应用顶部显示时间和电量，点它打开下拉面板。桌面自己已经有顶栏，所以桌面不重复显示。"), "statusbar", true);
             if (!bs) {
-                section(list, "下拉面板");
-                action(list, "面板名称", "下拉面板顶部显示的名字，比如“某某的 Kobo”。当前：" + (prefs.getString("panelname", "").length() == 0 ? "（不显示）" : prefs.getString("panelname", "")) + "。", "修改", new View.OnClickListener() {
-                    @Override public void onClick(View v) { textDialog("面板名称", "最多 16 个字；留空就不显示。", "panelname", "", 16); }
+                section(list, L.s("Pull-down panel", "下拉面板"));
+                action(list, L.s("Panel name", "面板名称"), L.s("Name shown at the top of the pull-down panel, e.g. \"Alex's Kobo\". Current: ", "下拉面板顶部显示的名字，比如“某某的 Kobo”。当前：") + (prefs.getString("panelname", "").length() == 0 ? L.s("(not shown)", "（不显示）") : prefs.getString("panelname", "")) + L.s(".", "。"), L.s("Change", "修改"), new View.OnClickListener() {
+                    @Override public void onClick(View v) { textDialog(L.s("Panel name", "面板名称"), L.s("Up to 16 characters; leave empty to hide it.", "最多 16 个字；留空就不显示。"), "panelname", "", 16); }
                 });
-                action(list, "面板快捷按钮", "下拉面板最上面一排圆形开关放哪几个、什么顺序。当前 " + prefs.getString("quick", Panel.QUICK_DEFAULT).split(",").length + " 个。", "选择", new View.OnClickListener() {
+                action(list, L.s("Panel quick buttons", "面板快捷按钮"), L.s("Which round toggles appear in the top row of the pull-down panel, and in what order. Currently ", "下拉面板最上面一排圆形开关放哪几个、什么顺序。当前 ") + prefs.getString("quick", Panel.QUICK_DEFAULT).split(",").length + L.s(".", " 个。"), L.s("Choose", "选择"), new View.OnClickListener() {
                     @Override public void onClick(View v) { quickDialog(); }
                 });
             }
-            section(list, "输入");
-            action(list, "输入法", "启用并切换到 Vera 输入法：中文拼音、英文、候选词。安装好输入法后点这里一次即可；以后点输入框会自动弹出。", "启用", new View.OnClickListener() {
+            section(list, L.s("Input", "输入"));
+            action(list, L.s("Input method", "输入法"), L.s("Enable and switch to the Vera keyboard: Chinese pinyin, English, word suggestions. Tap here once after installing it; afterwards it pops up automatically when you tap an input field.", "启用并切换到 Vera 输入法：中文拼音、英文、候选词。安装好输入法后点这里一次即可；以后点输入框会自动弹出。"), L.s("Enable", "启用"), new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     try { pm.getPackageInfo("com.veradroid.ime", 0); }
-                    catch (Exception e) { say("还没安装 Vera 输入法（VeraIME.apk）"); return; }
+                    catch (Exception e) { say(L.s("Vera keyboard (VeraIME.apk) is not installed yet", "还没安装 Vera 输入法（VeraIME.apk）")); return; }
                     Settings.Secure.putString(getContentResolver(), Settings.Secure.ENABLED_INPUT_METHODS,
                         "com.veradroid.ime/.VeraImeService");
                     Settings.Secure.putString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD,
                         "com.veradroid.ime/.VeraImeService");
                     InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                     if (im != null) im.showInputMethodPicker();
-                    say("已启用 Vera 输入法；点输入框试试");
+                    say(L.s("Vera keyboard enabled; try tapping an input field", "已启用 Vera 输入法；点输入框试试"));
                 }
             });
             break;
@@ -2371,59 +2372,59 @@ public class HomeActivity extends Activity {
         case 5: {
             boolean kobo = HostLink.isKobo();
             if (!kobo) {
-                section(list, "备份");
-                action(list, "更新前备份", BackupActivity.desc(), "选择", new View.OnClickListener() {
+                section(list, L.s("Backup", "备份"));
+                action(list, L.s("Backup before update", "更新前备份"), BackupActivity.desc(), L.s("Choose", "选择"), new View.OnClickListener() {
                     @Override public void onClick(View v) { BackupActivity.choose(HomeActivity.this, new Runnable() { @Override public void run() { showSettings(); } }); }
                 });
-                action(list, "已备份的数据", "更新前的备份放在 Kobo 上，占多少地方、哪天做的；不要的可以删掉。", "查看", new View.OnClickListener() {
+                action(list, L.s("Backed-up data", "已备份的数据"), L.s("Pre-update backups are kept on the Kobo: how much space they take and when they were made; delete the ones you don't need.", "更新前的备份放在 Kobo 上，占多少地方、哪天做的；不要的可以删掉。"), L.s("View", "查看"), new View.OnClickListener() {
                     @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, BackupActivity.class)); }
                 });
             }
             if (!bs) {
-                section(list, "设备");
-                localChoice(list, "后台保留应用", "前台以外最多留几个自己装的应用在后台，多出来的（最久没用的）在换应用 3 秒后停掉，省内存。应用长按 → 保持后台 的不算。",
+                section(list, L.s("Device", "设备"));
+                localChoice(list, L.s("Background apps kept", "后台保留应用"), L.s("At most this many of your own apps stay in the background besides the foreground one; extra ones (least recently used) are stopped 3 s after switching apps, to save memory. Apps set to Long press → Keep in background don't count.", "前台以外最多留几个自己装的应用在后台，多出来的（最久没用的）在换应用 3 秒后停掉，省内存。应用长按 → 保持后台 的不算。"),
                     Cleaner.LIMIT_KEY, Cleaner.LIMIT_L, 0, Cleaner.defaultLimit());
                 if (kobo) {
-                    hostChoice(list, host, "无操作自动息灯", "独立于整机休眠的前光超时：长时间未操作先熄灭前光省电，触摸或按翻页键瞬间自动恢复原亮度。", "FL_TIMEOUT", BlocksSettings.FLTO_L, BlocksSettings.FLTO_V, "0");
-                    hostChoice(list, host, "阅读静止期 CPU 限频", "无输入超过设定时间后自动将 CPU 最高频柔和限制在 792 MHz，触屏或按翻页键瞬间恢复满频。", "IDLE_CAP_MS", BlocksSettings.IDLECAP_L, BlocksSettings.IDLECAP_V, "10000");
+                    hostChoice(list, host, L.s("Front light auto-off when idle", "无操作自动息灯"), L.s("A front light timeout separate from device sleep: after a long time without input the front light turns off to save power, and comes back at the previous brightness instantly on touch or a page key.", "独立于整机休眠的前光超时：长时间未操作先熄灭前光省电，触摸或按翻页键瞬间自动恢复原亮度。"), "FL_TIMEOUT", BlocksSettings.FLTO_L, BlocksSettings.FLTO_V, "0");
+                    hostChoice(list, host, L.s("CPU cap while reading idle", "阅读静止期 CPU 限频"), L.s("After no input for the set time, the CPU maximum frequency is gently capped at 792 MHz; full speed returns instantly on touch or a page key.", "无输入超过设定时间后自动将 CPU 最高频柔和限制在 792 MHz，触屏或按翻页键瞬间恢复满频。"), "IDLE_CAP_MS", BlocksSettings.IDLECAP_L, BlocksSettings.IDLECAP_V, "10000");
                 }
                 if (!kobo) {
-                    hostChoice(list, host, "插上 USB 线时询问", "Android 在前台时插上数据线：问要不要切到 USB 传输（退回 Kobo，电脑上就能看到 Kobo 盘）。"
-                        + "只用充电器充电、不想被问就选“不询问”。", "USB_ASK", new String[] { "询问", "不询问" }, new String[] { "1", "0" }, "1");
-                    hostChoice(list, host, "回到 Kobo 的方式", "挂起：系统暂停在后台，再打开几秒就回到现在的界面，但 Kobo 可用内存会少一些。关闭：系统完全退出，内存全部还给 Kobo。", "RETURN_MODE", RETURN_L, RETURN_V, "freeze");
+                    hostChoice(list, host, L.s("Ask when USB is plugged in", "插上 USB 线时询问"), L.s("When a data cable is plugged in while Android is in the foreground: ask whether to switch to USB transfer (return to Kobo so the computer sees the Kobo drive). ", "Android 在前台时插上数据线：问要不要切到 USB 传输（退回 Kobo，电脑上就能看到 Kobo 盘）。")
+                        + L.s("If you only charge with a charger and don't want to be asked, choose \"Don't ask\".", "只用充电器充电、不想被问就选“不询问”。"), "USB_ASK", L.a(new String[] { "Ask", "Don't ask" }, new String[] { "询问", "不询问" }), new String[] { "1", "0" }, "1");
+                    hostChoice(list, host, L.s("How to return to Kobo", "回到 Kobo 的方式"), L.s("Suspend: the system pauses in the background and comes back to the current screen in a few seconds, but Kobo has a bit less free memory. Shut down: the system exits completely and all memory goes back to Kobo.", "挂起：系统暂停在后台，再打开几秒就回到现在的界面，但 Kobo 可用内存会少一些。关闭：系统完全退出，内存全部还给 Kobo。"), "RETURN_MODE", RETURN_L, RETURN_V, "freeze");
                 }
-                action(list, "系统与性能", kobo
-                        ? "小内存模式、应用预编译（进度和“全部优化”）。"
-                        : "Wi-Fi 省电、小内存模式、Kobo 界面怎么处置、应用预编译（进度和“全部优化”）。", "打开", new View.OnClickListener() {
+                action(list, L.s("System & performance", "系统与性能"), kobo
+                        ? L.s("Low-memory mode, app precompilation (progress and \"Optimize all\").", "小内存模式、应用预编译（进度和“全部优化”）。")
+                        : L.s("Wi-Fi power saving, low-memory mode, what to do with the Kobo UI, app precompilation (progress and \"Optimize all\").", "Wi-Fi 省电、小内存模式、Kobo 界面怎么处置、应用预编译（进度和“全部优化”）。"), L.s("Open", "打开"), new View.OnClickListener() {
                     @Override public void onClick(View v) { HostSettingsActivity.open(HomeActivity.this, "system"); }
                 });
-                action(list, "屏保", "休眠时显示哪张图：随机轮换，或固定其中一张。", "选择", new View.OnClickListener() {
+                action(list, L.s("Screensaver", "屏保"), L.s("Which image to show during sleep: rotate randomly, or always one of them.", "休眠时显示哪张图：随机轮换，或固定其中一张。"), L.s("Choose", "选择"), new View.OnClickListener() {
                     @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, ScreensaverActivity.class)); }
                 });
-                action(list, "存储空间", "Android 用的空间有多大、用了多少；可以调大调小，快满时自动扩大。", "查看", new View.OnClickListener() {
+                action(list, L.s("Storage", "存储空间"), L.s("How big Android's space is and how much is used; it can be resized and grows automatically when nearly full.", "Android 用的空间有多大、用了多少；可以调大调小，快满时自动扩大。"), L.s("View", "查看"), new View.OnClickListener() {
                     @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, StorageActivity.class)); }
                 });
-                action(list, "使用统计", "本机记录电量和阅读时长，不上传。", "查看", new View.OnClickListener() {
+                action(list, L.s("Usage statistics", "使用统计"), L.s("Battery and reading time are recorded on this device and never uploaded.", "本机记录电量和阅读时长，不上传。"), L.s("View", "查看"), new View.OnClickListener() {
                     @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, StatsActivity.class)); }
                 });
-                action(list, "重启系统", "只重启系统，大约 20 秒后回到桌面，Kobo 界面不会出来。应用卡住、反应异常时可以试试。", "重启", new View.OnClickListener() {
+                action(list, L.s("Restart system", "重启系统"), L.s("Restarts only the system; back to the launcher in about 20 s, without the Kobo UI appearing. Try it when apps are stuck or behaving oddly.", "只重启系统，大约 20 秒后回到桌面，Kobo 界面不会出来。应用卡住、反应异常时可以试试。"), L.s("Restart", "重启"), new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                        confirm("重启系统？", "正在运行的应用会被关闭。", new Runnable() { @Override public void run() { HostLink.cmd("restart"); } });
+                        confirm(L.s("Restart the system?", "重启系统？"), L.s("Running apps will be closed.", "正在运行的应用会被关闭。"), new Runnable() { @Override public void run() { HostLink.cmd("restart"); } });
                     }
                 });
             }
-            section(list, "日志");
-            action(list, "保存完整系统日志", "保存 Kobo dmesg、Android 全部 logcat buffer、所有 dumpsys、getprop、settings、网络、进程和挂载信息到 Diagnostics。日志里可能有打开过的网址和书名。", "保存", new View.OnClickListener() {
-                @Override public void onClick(View v) { HostLink.cmd("diag"); ((TextView) v).setText("已保存"); }
+            section(list, L.s("Logs", "日志"));
+            action(list, L.s("Save full system log", "保存完整系统日志"), L.s("Saves Kobo dmesg, all Android logcat buffers, all dumpsys, getprop, settings, network, process and mount info to Diagnostics. The logs may contain URLs and book titles you have opened.", "保存 Kobo dmesg、Android 全部 logcat buffer、所有 dumpsys、getprop、settings、网络、进程和挂载信息到 Diagnostics。日志里可能有打开过的网址和书名。"), L.s("Save", "保存"), new View.OnClickListener() {
+                @Override public void onClick(View v) { HostLink.cmd("diag"); ((TextView) v).setText(L.s("Saved", "已保存")); }
             });
-            section(list, "恢复与卸载");
-            action(list, "恢复默认设置", "显示、手势、系统和桌面设置回到默认值。已安装的应用和数据不受影响。", "恢复", new View.OnClickListener() {
+            section(list, L.s("Reset and uninstall", "恢复与卸载"));
+            action(list, L.s("Reset to defaults", "恢复默认设置"), L.s("Display, gesture, system and launcher settings return to their defaults. Installed apps and data are not affected.", "显示、手势、系统和桌面设置回到默认值。已安装的应用和数据不受影响。"), L.s("Reset", "恢复"), new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    confirm("恢复默认设置？", "显示、手势、系统和桌面设置都会回到默认值。", new Runnable() { @Override public void run() {
+                    confirm(L.s("Reset to defaults?", "恢复默认设置？"), L.s("Display, gesture, system and launcher settings will all return to their defaults.", "显示、手势、系统和桌面设置都会回到默认值。"), new Runnable() { @Override public void run() {
                         prefs.edit().remove("cols").remove("sort").remove("size").remove("flashui").remove("iconstyle").remove("wallmode").remove("navmode").commit();
-                        NavBarService.apply(HomeActivity.this);   // 导航方式回到“手势”：下面又把手势打开了，按键条不能还留着
-                        // 不写死数值：KEY=default 让宿主删掉用户改过的值，回到宿主的默认（含机型默认，比如 PW5 的抖动关、REAGL 50%）。
-                        // 以前这里写 KFB_DITHER=3 等固定值，把 PW5 的机型默认又盖回去了。
+                        NavBarService.apply(HomeActivity.this);   // navigation goes back to "Gestures": gestures are turned back on below, so the key bar must not stay
+                        // No hard-coded values: KEY=default makes the host delete the user's value and fall back to the host default (incl. model defaults, e.g. dithering off and REAGL 50% on PW5).
+                        // Previously fixed values like KFB_DITHER=3 were written here, overriding the PW5 model defaults again.
                         StringBuilder r = new StringBuilder();
                         for (String k : RESET_KEYS) r.append(k).append("=default\n");
                         HostLink.settings(r.toString());
@@ -2432,10 +2433,10 @@ public class HomeActivity extends Activity {
                 }
             });
             if (!kobo) {
-                action(list, "卸载 VeraDroid", "退出 Android，删除 VeraDroid 系统和 Android 数据；Books、书和绑定 token 保留。需要重新安装才能使用。", "卸载", new View.OnClickListener() {
+                action(list, L.s("Uninstall VeraDroid", "卸载 VeraDroid"), L.s("Exits Android and deletes the VeraDroid system and Android data; Books, books and the binding token are kept. It must be reinstalled to be used again.", "退出 Android，删除 VeraDroid 系统和 Android 数据；Books、书和绑定 token 保留。需要重新安装才能使用。"), L.s("Uninstall", "卸载"), new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                        confirm("卸载 VeraDroid？", "会退出 Android 并删除系统/Android 应用数据。Books 和绑定 token 保留。", new Runnable() {
-                            @Override public void run() { say("正在卸载…"); HostLink.cmd("uninstall"); }
+                        confirm(L.s("Uninstall VeraDroid?", "卸载 VeraDroid？"), L.s("Android will exit and the system/Android app data will be deleted. Books and the binding token are kept.", "会退出 Android 并删除系统/Android 应用数据。Books 和绑定 token 保留。"), new Runnable() {
+                            @Override public void run() { say(L.s("Uninstalling…", "正在卸载…")); HostLink.cmd("uninstall"); }
                         });
                     }
                 });
@@ -2448,15 +2449,15 @@ public class HomeActivity extends Activity {
             am.getMemoryInfo(mi);
             String ver = "0.0";
             try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
-            info(list, "VeraDroid " + ver, "原作者：ajie · wenjin.jp"
-                + "\nkobo系统移植优化 : Scokyfei"
+            info(list, "VeraDroid " + ver, L.s("Original author: ajie · wenjin.jp", "原作者：ajie · wenjin.jp")
+                + "\n" + L.s("Kobo port & optimization: Scokyfei", "kobo系统移植优化 : Scokyfei")
                 + "\nAndroid " + Build.VERSION.RELEASE + " · " + Build.MODEL
-                + "\n内存 " + (mi.totalMem / (1024 * 1024)) + " MB，可用 " + (mi.availMem / (1024 * 1024)) + " MB"
-                + "\n\n开源字体：霞鹜文楷（SIL OFL 1.1）");
+                + "\n" + L.s("Memory ", "内存 ") + (mi.totalMem / (1024 * 1024)) + L.s(" MB, free ", " MB，可用 ") + (mi.availMem / (1024 * 1024)) + " MB"
+                + "\n\n" + L.s("Open-source font: LXGW WenKai (SIL OFL 1.1)", "开源字体：霞鹜文楷（SIL OFL 1.1）"));
         }
     }
 
-    /** 分类列表里的一行：图标、名称、一句说明、右边一个 ›；整行可点。 */
+    /** A row in the category list: icon, name, a one-line description and a › on the right; the whole row is tappable. */
     private void category(LinearLayout list, final int idx, String name, String hint) {
         if (bs) {
             bAdd(list, Blocks.navRow(this, name, hint, new View.OnClickListener() { @Override public void onClick(View v) { if (blocks != null) blocks.openCat(idx); } }));
@@ -2486,13 +2487,13 @@ public class HomeActivity extends Activity {
         list.addView(Ui.rule(this, 1, Color.BLACK));
     }
 
-    /** 设置页右上角的菜单（Kobo 设置页的三点菜单：更新、设备信息、重启）。 */
+    /** Menu at the top right of the settings page (like the three-dot menu in Kobo settings: update, device info, restart). */
     private void settingsMenu() {
-        new VeraDialog.Builder(this).items(new String[] { "设备信息", "重启系统", "回到 Kobo", "关机…" }, new VeraDialog.OnPick() {
+        new VeraDialog.Builder(this).items(L.a(new String[] { "Device info", "Restart system", "Back to Kobo", "Power off…" }, new String[] { "设备信息", "重启系统", "回到 Kobo", "关机…" }), new VeraDialog.OnPick() {
             @Override public void onPick(int which) {
                 switch (which) {
                 case 0: tab = CAT_ABOUT; showSettings(); changed(); break;
-                case 1: confirm("重启系统？", "正在运行的应用会被关闭。", new Runnable() { @Override public void run() { HostLink.cmd("restart"); } }); break;
+                case 1: confirm(L.s("Restart the system?", "重启系统？"), L.s("Running apps will be closed.", "正在运行的应用会被关闭。"), new Runnable() { @Override public void run() { HostLink.cmd("restart"); } }); break;
                 case 2: HostLink.cmd("exit"); break;
                 default: powerMenu(); break;
                 }
@@ -2519,25 +2520,25 @@ public class HomeActivity extends Activity {
         if (t.running()) {
             Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
             String ip = st.get("lanip");
-            sb.append(ip == null || ip.length() == 0 ? "正在获取地址…（一直这样的话，请先把 Kobo 连上 Wi-Fi）" : "http://" + ip + ":" + t.port());
+            sb.append(ip == null || ip.length() == 0 ? L.s("Getting address… (if it stays like this, connect the Kobo to Wi-Fi first)", "正在获取地址…（一直这样的话，请先把 Kobo 连上 Wi-Fi）") : "http://" + ip + ":" + t.port());
             sb.append("\nPIN  ").append(t.pin());
             String work = t.statusText();
             if (work.length() > 0) sb.append("\n\n").append(work.trim());
-            else if (t.received() > 0) sb.append("\n\n已收到 ").append(t.received()).append(" 个文件");
+            else if (t.received() > 0) sb.append("\n\n").append(L.s("Received ", "已收到 ")).append(t.received()).append(L.s(" files", " 个文件"));
         } else {
-            sb.append("已关闭");
+            sb.append(L.s("Off", "已关闭"));
         }
         if (!sb.toString().equals(String.valueOf(xferInfo.getText()))) xferInfo.setText(sb.toString());
     }
 
     private void buildTransfer(LinearLayout list) {
         final Transfer t = Transfer.get(this);
-        LinearLayout r = row(list, "无线传输", "手机和 Kobo 连同一个 Wi-Fi，在手机浏览器打开下面的地址，输入 PIN，就能上传书和 APK（APK 会自动安装），也能粘贴 http(s) 直链下载。");
+        LinearLayout r = row(list, L.s("Wireless transfer", "无线传输"), L.s("Connect your phone and the Kobo to the same Wi-Fi, open the address below in the phone's browser and enter the PIN to upload books and APKs (APKs install automatically); you can also paste a direct http(s) link to download.", "手机和 Kobo 连同一个 Wi-Fi，在手机浏览器打开下面的地址，输入 PIN，就能上传书和 APK（APK 会自动安装），也能粘贴 http(s) 直链下载。"));
         Icons.Toggle.Listener xl = new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) {
                 if (on) {
                     t.setIdleMinutes(prefs.getInt("xfer_idle", 30));
-                    if (!t.start()) say("打不开传输服务：" + t.lastError());
+                    if (!t.start()) say(L.s("Can't start the transfer service: ", "打不开传输服务：") + t.lastError());
                 } else t.stop();
                 HostLink.cmd("status");
                 handler.postDelayed(new Runnable() { @Override public void run() { showSettings(); } }, 900);
@@ -2559,8 +2560,8 @@ public class HomeActivity extends Activity {
             list.addView(Ui.rule(this, 1, Color.BLACK));
         }
 
-        LinearLayout ri = row(list, "自动关闭", "没人用满这么久就自动关掉，省电也更安全。");
-        final String[] idleL = { "15 分钟", "30 分钟", "1 小时" };
+        LinearLayout ri = row(list, L.s("Auto turn off", "自动关闭"), L.s("Turns off automatically after this long unused; saves power and is safer.", "没人用满这么久就自动关掉，省电也更安全。"));
+        final String[] idleL = L.a(new String[] { "15 min", "30 min", "1 h" }, new String[] { "15 分钟", "30 分钟", "1 小时" });
         final int[] idleV = { 15, 30, 60 };
         int cur = 1;
         for (int i = 0; i < idleV.length; i++) if (idleV[i] == prefs.getInt("xfer_idle", 30)) cur = i;
@@ -2583,12 +2584,12 @@ public class HomeActivity extends Activity {
         }
 
         updateTransferInfo();
-        action(list, "传书页面", "单独一页显示地址和 PIN，字更大，方便照着在手机上输入。", "打开", new View.OnClickListener() {
+        action(list, L.s("Transfer page", "传书页面"), L.s("A separate page showing the address and PIN in larger text, easy to type on your phone.", "单独一页显示地址和 PIN，字更大，方便照着在手机上输入。"), L.s("Open", "打开"), new View.OnClickListener() {
             @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); }
         });
         if (!HostLink.isKobo()) {
-            // 无线调试（adb）：需要内核 IPv6 支持，Kobo 4.1.15 内核未启用 IPv6 故隐藏
-            LinearLayout ra = row(list, "无线调试 (adb)", AdbWifi.DESC);
+            // Wireless debugging (adb): needs kernel IPv6 support; hidden because the Kobo 4.1.15 kernel has IPv6 disabled
+            LinearLayout ra = row(list, L.s("Wireless debugging (adb)", "无线调试 (adb)"), AdbWifi.DESC);
             Icons.Toggle.Listener al = new Icons.Toggle.Listener() {
                 @Override public void onToggle(boolean on) {
                     AdbWifi.set(HomeActivity.this, on, 30, new Runnable() { @Override public void run() { showSettings(); } });
@@ -2596,6 +2597,25 @@ public class HomeActivity extends Activity {
             };
             ((LinearLayout) ra.getTag()).addView(bs ? new Blocks.Switch(this, AdbWifi.on(), al) : new Icons.Toggle(this, AdbWifi.on(), al));
         }
+    }
+
+    /** Language / 语言: always shown in both languages so it can be found whichever one is active. */
+    private void langRow(LinearLayout list) {
+        final String[] codes = { L.EN, L.ZH };
+        final String[] labels = { L.name(L.EN), L.name(L.ZH) };
+        final int cur = L.zh() ? 1 : 0;
+        LinearLayout r = row(list, "Language / 语言",
+            L.s("Language of the launcher, settings and Kobo-side messages. VeraHome restarts to apply it.",
+                "桌面、设置和 Kobo 侧提示的语言。切换后桌面会重新启动。"));
+        if (bs) {
+            ((LinearLayout) r.getTag()).addView(bStepper(labels, cur, new Blocks.Stepper.Listener() {
+                @Override public void onStep(int next) { L.set(HomeActivity.this, codes[next]); }
+            }));
+            return;
+        }
+        ((LinearLayout) r.getTag()).addView(valueButton(labels[cur], new View.OnClickListener() {
+            @Override public void onClick(View v) { L.set(HomeActivity.this, codes[(cur + 1) % codes.length]); }
+        }));
     }
 
     private LinearLayout row(LinearLayout list, String title, String desc) {
@@ -2613,7 +2633,7 @@ public class HomeActivity extends Activity {
             TextView d = text(desc, 14, false);
             d.setTextColor(Color.BLACK);
             d.setPadding(0, dp(4), dp(8), 0);
-            d.setMaxLines(3);   // 说明文字不再截成一行
+            d.setMaxLines(3);   // description text is no longer cut to one line
             d.setEllipsize(android.text.TextUtils.TruncateAt.END);
             r.addView(d);
         }
@@ -2677,10 +2697,10 @@ public class HomeActivity extends Activity {
                 int c = Math.max(0, prefs.getInt(key, def(key)) - offset);
                 int next = (c + 1) % labels.length;
                 prefs.edit().putInt(key, next + offset).apply();
-                // 只有“文字与图标大小”会改变整页排版，才需要重建；其余只换按钮上的字，
-                // 不再每点一次就把整页重画（墨水屏上就是一次整屏刷新）。
+                // Only "Text and icon size" changes the page layout and needs a rebuild; others just change the button text,
+                // instead of redrawing the whole page on every tap (a full-screen refresh on e-ink).
                 if ("size".equals(key)) showSettings(); else vb.setText(labels[next]);
-                // 壁纸 / 图标的样子变了：趁还在设置页，在后台先做好，回主页时直接用
+                // Wallpaper / icon look changed: prepare it in the background while still in settings, so home uses it directly
                 if ("wallmode".equals(key) || "wallpaperdim".equals(key)) Theme.prepareAsync(HomeActivity.this, null);
                 if ("iconstyle".equals(key) || "size".equals(key)) reload();
             }
@@ -2688,7 +2708,7 @@ public class HomeActivity extends Activity {
         ((LinearLayout) r.getTag()).addView(vb);
     }
 
-    /** 选了某个本应用的选项（方块风格的步进器）：和经典的点一下换下一个做同样的事。 */
+    /** An option of this app was picked (block-style stepper): does the same as the classic tap-for-next. */
     private void localPicked(String key, int value) {
         prefs.edit().putInt(key, value).apply();
         if ("size".equals(key)) showSettings();
@@ -2696,11 +2716,11 @@ public class HomeActivity extends Activity {
         if ("iconstyle".equals(key) || "size".equals(key)) reload();
     }
 
-    /** 界面风格：经典（照 Kobo）/ 方块（黑白方块卡片）/ 色彩（彩色首页，彩色机型默认）。 */
+    /** UI style: Classic (like Kobo) / Blocks (black-and-white block cards) / Colour (colour home page, default on colour models). */
     private void styleChoice(LinearLayout list) {
-        LinearLayout r = row(list, "界面风格", "色彩：彩色首页、随时间变色的强调色、圆角卡片。方块：原来的黑白方块界面。经典：照 Kobo 的主页和书库。");
+        LinearLayout r = row(list, L.s("UI style", "界面风格"), L.s("Colour: colour home page, accent colour that changes with the time, rounded cards. Blocks: the original black-and-white block UI. Classic: Home and Library like Kobo.", "色彩：彩色首页、随时间变色的强调色、圆角卡片。方块：原来的黑白方块界面。经典：照 Kobo 的主页和书库。"));
         final String[] keys = { "classic", "blocks", "color" };
-        final String[] labels = { "经典", "方块", "色彩" };
+        final String[] labels = L.a(new String[] { "Classic", "Blocks", "Colour" }, new String[] { "经典", "方块", "色彩" });
         String cur = Blocks.style(this);
         int idx = 2;
         for (int i = 0; i < keys.length; i++) if (keys[i].equals(cur)) idx = i;
@@ -2720,11 +2740,11 @@ public class HomeActivity extends Activity {
         }));
     }
 
-    private static final String[] NAV_L = { "手势", "三大金刚键", "按键 + 手势" };
+    private static final String[] NAV_L = L.a(new String[] { "Gestures", "Three buttons", "Buttons + gestures" }, new String[] { "手势", "三大金刚键", "按键 + 手势" });
 
-    /** 导航方式：手势（默认）/ 底部三大金刚键（返回 / 主页 / 多任务）/ 两者都要。 */
+    /** Navigation: gestures (default) / three buttons at the bottom (Back / Home / Recents) / both. */
     private void navModeChoice(LinearLayout list) {
-        LinearLayout r = row(list, "导航方式", "手势：从下往上划返回、从上往下划打开面板。三大金刚键：屏幕底部显示 返回 / 主页 / 多任务，应用的显示区域会让出这一条，不会被挡住。");
+        LinearLayout r = row(list, L.s("Navigation", "导航方式"), L.s("Gestures: swipe up from the bottom for back, swipe down from the top for the panel. Three buttons: Back / Home / Recents at the bottom of the screen; apps make room for this bar so nothing is covered.", "手势：从下往上划返回、从上往下划打开面板。三大金刚键：屏幕底部显示 返回 / 主页 / 多任务，应用的显示区域会让出这一条，不会被挡住。"));
         final int[] at = { Math.max(0, Math.min(2, prefs.getInt("navmode", 0))) };
         if (bs) {
             ((LinearLayout) r.getTag()).addView(bStepper(NAV_L, at[0], new Blocks.Stepper.Listener() {
@@ -2742,7 +2762,7 @@ public class HomeActivity extends Activity {
                 at[0] = (at[0] + 1) % NAV_L.length;
                 prefs.edit().putInt("navmode", at[0]).commit();
                 vb.setText(NAV_L[at[0]]);
-                // 只用按键时关掉其他手势（从最下边往上划的返回仍然保留）
+                // Buttons only: turn off the other gestures (swipe up from the very bottom for back still works)
                 HostLink.settings("KFB_GESTURES=" + (at[0] == 1 ? "0" : "1") + "\n");
                 NavBarService.apply(HomeActivity.this);
             }
@@ -2758,7 +2778,7 @@ public class HomeActivity extends Activity {
             @Override public void onToggle(boolean on) {
                 prefs.edit().putBoolean(key, on).commit();
                 if ("library".equals(key) && !on) {
-                    // 书库关了：拆掉书库页、停止监听；主页下次显示时按新的设置重搭（homeSig 里含这个开关）
+                    // Library turned off: tear down the library page and stop listening; home is rebuilt with the new setting next time it shows (homeSig includes this switch)
                     if (libPage != null && libPage.root().getParent() != null) ((ViewGroup) libPage.root().getParent()).removeView(libPage.root());
                     libPage = null;
                     if (libReady) { Lib.removeListener(libListener); libReady = false; }
@@ -2768,7 +2788,7 @@ public class HomeActivity extends Activity {
                     if (on) StatusBarService.start(HomeActivity.this);
                     else { StatusBarService.setSuppressed(false); StatusBarService.stop(HomeActivity.this); }
                 }
-                if (Blocks.CAPS_KEY.equals(key) && blocks != null) { showSettings(); changed(); }   // 英文小字：方块的页面要重搭
+                if (Blocks.CAPS_KEY.equals(key) && blocks != null) { showSettings(); changed(); }   // small English captions: block pages must be rebuilt
             }
         };
         ((LinearLayout) r.getTag()).addView(bs ? new Blocks.Switch(this, prefs.getBoolean(key, def), tl) : new Icons.Toggle(this, prefs.getBoolean(key, def), tl));
@@ -2782,7 +2802,7 @@ public class HomeActivity extends Activity {
         if (cur == null) cur = def;
         if (values == ONOFF_V) {
             Icons.Toggle.Listener tl = new Icons.Toggle.Listener() {
-                @Override public void onToggle(boolean on) { if (!HostLink.settings(key + "=" + (on ? "1" : "0") + "\n")) say("保存失败"); }
+                @Override public void onToggle(boolean on) { if (!HostLink.settings(key + "=" + (on ? "1" : "0") + "\n")) say(L.s("Save failed", "保存失败")); }
             };
             ((LinearLayout) r.getTag()).addView(bs ? new Blocks.Switch(this, "1".equals(cur), tl) : new Icons.Toggle(this, "1".equals(cur), tl));
             return;
@@ -2791,7 +2811,7 @@ public class HomeActivity extends Activity {
         for (int i = 0; i < values.length; i++) if (values[i].equals(cur)) idx = i;
         if (bs) {
             ((LinearLayout) r.getTag()).addView(bStepper(labels, idx, new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { if (!HostLink.settings(key + "=" + values[i] + "\n")) say("保存失败"); }
+                @Override public void onStep(int i) { if (!HostLink.settings(key + "=" + values[i] + "\n")) say(L.s("Save failed", "保存失败")); }
             }));
             return;
         }
@@ -2801,7 +2821,7 @@ public class HomeActivity extends Activity {
             @Override public void onClick(View v) {
                 at[0] = (at[0] + 1) % values.length;
                 b.setText(labels[at[0]]);
-                if (!HostLink.settings(key + "=" + values[at[0]] + "\n")) say("保存失败");
+                if (!HostLink.settings(key + "=" + values[at[0]] + "\n")) say(L.s("Save failed", "保存失败"));
             }
         });
         ((LinearLayout) r.getTag()).addView(b);

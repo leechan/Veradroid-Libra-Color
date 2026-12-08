@@ -16,38 +16,41 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * 内置阅读器的 EPUB 解析（纯 Java，不用 Android 类：tests-jvm 里直接跑）。
+ * EPUB parsing for the built-in reader (plain Java, no Android classes: runs directly in tests-jvm).
  *
- * 章节（chapters）= 书脊（spine）里的每一个正文文件，分页、续读位置、书签都按“第几个文件 + 字符位置”记。
- * 目录（toc）是另一张表：每一条 = 标题 + 层级 + 落在哪个文件的哪个字。来源按顺序：
- * EPUB3 的 nav.xhtml / EPUB2 的 toc.ncx（嵌套的 navPoint、ol 记成层级，href 里的 #id 落到文件里的那个字）；
- * 书里没有目录、目录明显不全（正文里“第X章”的标题比目录多得多）时，按正文里的标题（h1~h6、class 带 title/chapter 的段落、
- * “第X章 / 第X卷 / 序章 / 番外……”开头的短行）生成，和 KOReader 用 NCX、没有就用标题的做法一样。
+ * Chapters = every content file in the spine; pagination, resume position and bookmarks are all recorded as
+ * "file index + char offset".
+ * The table of contents (toc) is a separate list: each entry = title + level + which char of which file it lands on.
+ * Sources, in order: EPUB3 nav.xhtml / EPUB2 toc.ncx (nested navPoint / ol become levels; the #id in href lands on
+ * that char in the file). When the book has no contents or they are clearly incomplete (far more "第X章" headings in
+ * the text than entries), they are generated from headings in the text (h1~h6, paragraphs with title/chapter in the
+ * class, short lines starting with "第X章 / 第X卷 / 序章 / 番外…"), like KOReader uses the NCX and falls back to headings.
  *
- * 以前：最多只读书脊里的前 120 个文件、全书最多 600 万字，目录就是这些文件本身，标题先取 &lt;title&gt;（网文 EPUB 里每个文件都是书名），
- * 一个文件里有好几章的书只有一条目录。
+ * Previously: at most the first 120 spine files and 6 million chars were read, the contents were simply those files,
+ * titles came from &lt;title&gt; first (in web-novel EPUBs every file's title is the book name), and a book with
+ * several chapters per file got a single contents entry.
  */
 final class Epub {
     private Epub() { }
 
     static class Chapter {
         String title; String text; String entry;
-        /** EPUB 里的 id → 在 text 里的位置；块级元素（p / li / aside……）的 id 还记下结束位置和标签名（注释正文用）。 */
-        Map<String, int[]> ids = java.util.Collections.emptyMap();   // {起, 止(-1 = 不知道), 是不是注释元素 1/0, 是不是块 1/0, 是不是 h1~h6 1/0}
+        /** EPUB id -> position in text; for block elements (p / li / aside…) also the end position and tag name (for note text). */
+        Map<String, int[]> ids = java.util.Collections.emptyMap();   // {start, end (-1 = unknown), is note element 1/0, is block 1/0, is h1~h6 1/0}
         List<Link> links = java.util.Collections.emptyList();
-        /** 这个文件里的标题：{在 text 里的位置, 级别}；级别 1~6 = h1~h6，3 = class 带 title / chapter 的段落，PAT_* = “第X章”一类的短行。 */
+        /** Headings in this file: {position in text, level}; level 1~6 = h1~h6, 3 = paragraph with title / chapter in the class, PAT_* = short "第X章"-style lines. */
         List<int[]> heads = java.util.Collections.emptyList();
     }
-    /** 正文里的一个书内链接：text[start, end) 是链接文字，target = “章节文件#id” 或 “章节文件”。 */
+    /** An in-book link in the text: text[start, end) is the link text, target = "chapter-file#id" or "chapter-file". */
     static final class Link {
         int start, end; String target; boolean noteref, back;
-        /** 链接里是一张图（多看的注释号图标） */
+        /** The link contains an image (Duokan's note-marker icon) */
         boolean img;
-        /** 注释直接写在图片的 alt 里（QQ 阅读 / 微信读书的 &lt;img class="qqreader-footnote" alt="注释文字"&gt;、多看的同类写法）：弹出来就是它 */
+        /** The note is written directly in the image alt (QQ Reader / WeRead's &lt;img class="qqreader-footnote" alt="note text"&gt;, and Duokan's equivalent): this is what pops up */
         String inline;
     }
 
-    /** 目录里的一条。chapter = chapters 里的下标，offset = 那个文件文字里的字符位置。 */
+    /** One contents entry. chapter = index into chapters, offset = char offset in that file's text. */
     static final class TocItem {
         final String title; final int depth, chapter, offset;
         TocItem(String title, int depth, int chapter, int offset) { this.title = title; this.depth = depth; this.chapter = chapter; this.offset = offset; }
@@ -57,20 +60,20 @@ final class Epub {
     static final class Book {
         final List<Chapter> chapters = new ArrayList<Chapter>();
         final List<TocItem> toc = new ArrayList<TocItem>();
-        /** 目录从哪来：nav / ncx / headings / files（调试和测试看） */
+        /** Where the contents came from: nav / ncx / headings / files (for debugging and tests) */
         String tocSource = "files";
-        /** 书太大（超过 MAX_CHARS 字）后面没读进来 */
+        /** Book too big (over MAX_CHARS chars): the rest was not read */
         boolean truncated;
     }
 
-    /** 全书最多读多少字（UTF-16 字符）：1600 万字 ≈ 32 MB 内存。以前 600 万字、120 个文件。 */
+    /** Max chars read for the whole book (UTF-16 chars): 16 million chars ≈ 32 MB of memory. Previously 6 million chars, 120 files. */
     static final long MAX_CHARS = 16L * 1024 * 1024;
-    /** 单个文件最多读多少字节（几章合在一个文件里的书一个文件就有几 MB）。以前 2 MB。 */
+    /** Max bytes read per file (books with several chapters per file have files of several MB). Previously 2 MB. */
     static final int MAX_ENTRY = 8 * 1024 * 1024;
 
     static final int PAT_VOLUME = 10, PAT_CHAPTER = 11;
 
-    // 正则都只编译一次（ART 上 String.replaceAll 每次都重新编译：1000 多个文件的书光编译正则就要十几秒）
+    // Regexes are compiled once (on ART String.replaceAll recompiles every time: a book with 1000+ files spent over ten seconds just compiling regexes)
     private static final Map<String, Pattern[]> ATTR = new HashMap<String, Pattern[]>();
     private static final Map<String, Pattern> CLOSE = new HashMap<String, Pattern>();
     private static final Pattern P_COMMENT = Pattern.compile("(?s)<!--.*?-->");
@@ -141,13 +144,13 @@ final class Epub {
             if (dt.find()) bookTitle = clean(htmlToText(dt.group(1)));
 
             Book book = new Book();
-            // 书脊里每个文件 → 读进来的第几章（太短被跳过的文件，比如只有“第一卷”三个字的分卷页，算到它后面那一章上）
+            // Each spine file -> index of the loaded chapter (files skipped as too short, e.g. a volume page with just "第一卷", map to the following chapter)
             Map<String, Integer> spineAt = new HashMap<String, Integer>();
             List<String> skipped = new ArrayList<String>();
             List<String> rawTitles = new ArrayList<String>();
             long total = 0;
             for (String href : order) {
-                // 章的文件名一律存解码后的（OPF 里常写成 %E7%AC%AC1.xhtml）：书内链接的目标也是解码后的，两边对得上才能跳过去
+                // Chapter file names are always stored decoded (the OPF often has %E7%AC%AC1.xhtml): in-book link targets are decoded too, and both must match to jump
                 String name = resolve(base, pctDecode(href));
                 String html = readEntry(z, name);
                 if (html == null) { String raw = resolve(base, href); html = readEntry(z, raw); if (html != null) name = raw; }
@@ -166,7 +169,7 @@ final class Epub {
             }
             nameTitles(book.chapters, rawTitles, bookTitle);
 
-            // 书里的目录：nav 和 ncx 都有时用条目多的那个
+            // The book's own contents: if both nav and ncx exist, use the one with more entries
             List<TocItem> nav = null, ncx = null;
             if (navHref != null) {
                 String name = resolve(base, pctDecode(navHref));
@@ -189,8 +192,8 @@ final class Epub {
     }
 
     /**
-     * 第一次打开：只读书脊里第一个够长的文件（就是 load() 里的第 0 章）先显示出来，整本在后台读。
-     * 以前第一次打开要先把整本读完才出第一页（1200 章的书在 1 GHz 的 Kobo 上要半分钟）。
+     * First open: read only the first long-enough spine file (chapter 0 in load()) and show it, reading the whole book in
+     * the background. The first page used to wait for the whole book (half a minute for a 1200-chapter book on a 1 GHz Kobo).
      */
     static Chapter firstChapter(File f) throws Exception {
         ZipFile z = new ZipFile(f);
@@ -223,14 +226,14 @@ final class Epub {
         }
     }
 
-    // ------------------------------------------------------------------ 目录缓存
+    // ------------------------------------------------------------------ contents cache
 
-    /** 目录缓存：下次打开时整本还没读完目录就能用（跳到某一章只读那一个文件）。 */
+    /** Contents cache: on the next open the contents are usable before the whole book is read (jumping to a chapter reads only that file). */
     static final class Cached { final List<String> entries = new ArrayList<String>(); final List<TocItem> toc = new ArrayList<TocItem>(); String source; }
 
     private static final String CACHE_VER = "vdtoc1";
 
-    /** 缓存文件名：路径 + 大小 + 修改时间，书换了就是另一个文件。 */
+    /** Cache file name: path + size + mtime, so a changed book gets a different file. */
     static String cacheName(File book) {
         return Integer.toHexString(book.getAbsolutePath().hashCode()) + "-" + Long.toHexString(book.length()) + "-" + Long.toHexString(book.lastModified()) + ".toc";
     }
@@ -272,7 +275,7 @@ final class Epub {
         } catch (Throwable t) { return null; }
     }
 
-    /** 续读时先只读上次那一章（不解析整本书）。 */
+    /** When resuming, read only the last chapter first (without parsing the whole book). */
     static Chapter loadChapter(File f, String entry) throws Exception {
         ZipFile z = new ZipFile(f);
         try {
@@ -286,12 +289,12 @@ final class Epub {
         }
     }
 
-    // ------------------------------------------------------------------ 目录
+    // ------------------------------------------------------------------ contents
 
-    /** 目录文件里的一条，还没对到章节上。 */
+    /** One entry from the contents file, not yet mapped to a chapter. */
     static final class RawToc { String title; String href; int depth; }
 
-    /** toc.ncx：navMap 里的 navPoint 按文件里的顺序（嵌套的记层级）；navLabel/text 是标题，content/@src 是位置。pageList / navList 不要。 */
+    /** toc.ncx: navPoints in navMap in file order (nesting gives the level); navLabel/text is the title, content/@src the position. pageList / navList are ignored. */
     static List<RawToc> parseNcx(String xml) {
         List<RawToc> out = new ArrayList<RawToc>();
         List<RawToc> stack = new ArrayList<RawToc>();
@@ -324,7 +327,7 @@ final class Epub {
         return out;
     }
 
-    /** EPUB3 nav.xhtml：epub:type="toc" 的 nav（没有就第一个 nav）里的 ol/li；li 里的 a 是一条，只有 span 的 li 是分组标题（落到它下面第一条）。 */
+    /** EPUB3 nav.xhtml: ol/li in the nav with epub:type="toc" (else the first nav); an a in an li is an entry, an li with only a span is a group heading (lands on its first child entry). */
     static List<RawToc> parseNav(String xml) {
         List<RawToc> out = new ArrayList<RawToc>();
         Matcher nm = Pattern.compile("(?is)<(?:\\w+:)?nav\\b([^>]*)>").matcher(xml);
@@ -359,7 +362,7 @@ final class Epub {
         return out;
     }
 
-    /** 目录条目对到章节上：文件 → 第几章，#id → 那一章里的字符位置。对不上文件的条目不要；没有位置的分组标题落到下一条上。 */
+    /** Map contents entries to chapters: file -> chapter index, #id -> char offset in that chapter. Entries whose file doesn't match are dropped; group headings without a position land on the next entry. */
     static List<TocItem> resolveToc(List<RawToc> raw, String dir, Map<String, Integer> spineAt, List<Chapter> chs) {
         Map<String, Integer> lower = new HashMap<String, Integer>();
         for (Map.Entry<String, Integer> e : spineAt.entrySet()) lower.put(e.getKey().toLowerCase(Locale.US), e.getValue());
@@ -378,7 +381,7 @@ final class Epub {
             if (at == null) continue;
             ch[i] = at;
             int[] info = frag.length() > 0 ? chs.get(at).ids.get(frag) : null;
-            // 跳过的短文件（分卷页）落在下一章开头；#id 只在它本来的文件里找
+            // Skipped short files (volume pages) land at the start of the next chapter; #id is looked up only in its own file
             off[i] = info != null && name.equals(chs.get(at).entry) ? info[0] : 0;
         }
         for (int i = n - 2; i >= 0; i--) if (ch[i] < 0 && raw.get(i).href == null && ch[i + 1] >= 0) { ch[i] = ch[i + 1]; off[i] = off[i + 1]; }
@@ -394,8 +397,9 @@ final class Epub {
     }
 
     /**
-     * 定下目录：书里有目录就用它，除非正文里“第X章”一类的标题比它多得多（目录只列了前一部分 / 只列文件，一个文件里好几章）——那就用正文标题；
-     * 目录没覆盖到、自己又有标题的文件不少于 3 个时（书脊比目录长），把这些文件的标题补进去。没有目录：正文标题，再不行就一个文件一条。
+     * Decide the contents: use the book's own contents, unless there are far more "第X章"-style headings in the text (contents list only
+     * the first part / only files, with several chapters per file) -- then use the text headings. When at least 3 files with their own
+     * headings are not covered (spine longer than the contents), add those files' headings. No contents: text headings, else one entry per file.
      */
     static void buildToc(Book b, List<TocItem> given, String src) {
         List<TocItem> heads = headings(b.chapters);
@@ -419,7 +423,7 @@ final class Epub {
         List<TocItem> add = new ArrayList<TocItem>();
         int last = -1;
         for (TocItem h : heads) {
-            if (covered[h.chapter] || h.chapter == last) continue;   // 每个没覆盖到的文件只补它的第一个标题
+            if (covered[h.chapter] || h.chapter == last) continue;   // Add only the first heading of each uncovered file
             add.add(h); last = h.chapter;
         }
         if (add.size() < 3) return;
@@ -438,8 +442,9 @@ final class Epub {
     private static boolean before(TocItem a, TocItem b) { return a.chapter < b.chapter || a.chapter == b.chapter && a.offset < b.offset; }
 
     /**
-     * 正文标题生成的目录。有“第X章”一类的短行（3 个以上）就只用它们（卷 → 第 0 层、章 → 第 1 层）：网文里 h 标签常常是书名、作者、“正文”；
-     * 没有就用 h1~h6 / class 带 title 的段落里（出现两次以上的）最高的两级。
+     * Contents generated from text headings. If there are "第X章"-style short lines (3 or more), use only those (volume -> level 0,
+     * chapter -> level 1): in web novels h tags are often the book name, author, "正文". Otherwise use the top two levels (occurring
+     * more than once) of h1~h6 / paragraphs with title in the class.
      */
     static List<TocItem> headings(List<Chapter> chs) {
         int pat = 0, vol = 0;
@@ -448,7 +453,7 @@ final class Epub {
             if (h[1] >= PAT_VOLUME) { pat++; if (h[1] == PAT_VOLUME) vol++; }
             else perLevel[h[1]]++;
         }
-        // 标签标题取出现两次以上的最高两级（只出现一次的 h1 多半是书名）
+        // Tag headings: the top two levels occurring more than once (an h1 occurring once is usually the book name)
         int l1 = -1, l2 = -1;
         for (int lv = 1; lv <= 6; lv++) if (perLevel[lv] >= 2) { if (l1 < 0) l1 = lv; else if (l2 < 0) l2 = lv; }
         List<TocItem> out = new ArrayList<TocItem>();
@@ -470,11 +475,11 @@ final class Epub {
         return out;
     }
 
-    /** “第一章 / 第12章 / 第一百零三回 / 第三卷 / 序章 / 楔子 / 番外……”开头、40 字以内的一行。卷、部、集、篇算分卷。 */
+    /** A line of at most 40 chars starting with "第一章 / 第12章 / 第一百零三回 / 第三卷 / 序章 / 楔子 / 番外…". 卷, 部, 集, 篇 count as volumes. */
     private static final Pattern CHAP = Pattern.compile(
         "^(?:第\\s*[0-9０-９零〇一二三四五六七八九十百千万两]{1,9}\\s*([章节回卷部集篇幕话])|(序章|序言|序幕|楔子|引子|尾声|后记|终章|番外|大结局)|(?:chapter|CHAPTER|Chapter)\\s*[0-9]+)");
 
-    /** 一行是不是章节标题：PAT_VOLUME / PAT_CHAPTER，不是返回 0。 */
+    /** Whether a line is a chapter heading: PAT_VOLUME / PAT_CHAPTER, or 0 if not. */
     static int patLevel(String line) {
         if (line.length() == 0 || line.length() > 40) return 0;
         char c0 = line.charAt(0);
@@ -483,12 +488,12 @@ final class Epub {
         if (!m.find()) return 0;
         String k = m.group(1);
         if (k != null && "卷部集篇".contains(k)) return PAT_VOLUME;
-        // 句子不算（“第一章就写到这里了，……”）：标题里一般没有句号 / 逗号连着一大段
+        // Sentences don't count ("第一章就写到这里了，……"): headings normally don't have a full stop / comma followed by a long run
         if (line.length() > 24 && (line.indexOf('。') >= 0 || line.indexOf('，') > 0 && line.indexOf('，') < 12)) return 0;
         return PAT_CHAPTER;
     }
 
-    /** 从 pos 开始的那一行（去掉首尾空白），太长的不算标题。 */
+    /** The line starting at pos (trimmed); too-long lines are not headings. */
     static String lineAt(String text, int pos) {
         int i = Math.max(0, Math.min(text.length(), pos));
         while (i < text.length() && Character.isWhitespace(text.charAt(i))) i++;
@@ -498,7 +503,7 @@ final class Epub {
         return t.length() > 60 ? t.substring(0, 60) + "…" : t;
     }
 
-    /** TXT：正文里“第X章”一类的行（3 个以上）当目录；没有返回 null（不显示目录，和以前一样）。 */
+    /** TXT: "第X章"-style lines in the text (3 or more) become the contents; otherwise null (no contents, as before). */
     static List<TocItem> txtToc(Chapter c) {
         c.heads = findHeads(c.text, java.util.Collections.<Object[]>emptyList());
         int pat = 0;
@@ -509,13 +514,13 @@ final class Epub {
         return headings(one);
     }
 
-    /** 目录条目没写标题：用它落的那个位置后面紧跟着的标题。 */
+    /** A contents entry without a title: use the heading right after the position it lands on. */
     private static String headAt(Chapter c, int off) {
         for (int[] h : c.heads) if (h[0] >= off && h[0] - off < 200) return lineAt(c.text, h[0]);
         return null;
     }
 
-    /** 空白（含全角空格、不换行空格）合成一个空格，去掉首尾。 */
+    /** Collapse whitespace (incl. ideographic and no-break spaces) into one space and trim. */
     static String clean(String s) {
         if (s == null) return "";
         StringBuilder b = new StringBuilder(s.length());
@@ -548,8 +553,9 @@ final class Epub {
     private static final Pattern TITLE = Pattern.compile("(?is)<title[^>]*>(.*?)</title>");
 
     /**
-     * 每个文件自己的标题（书里没有目录、也找不到正文标题时目录就是这些）：先取文件里的第一个标题；
-     * 再取 &lt;title&gt;，但它是书名、或者一半以上的文件都是同一个 &lt;title&gt;（网文 EPUB 常见）就不算；再取第一行短字；最后“第 N 节”。
+     * Each file's own title (these are the contents when the book has none and no text headings are found): first heading in the
+     * file; then &lt;title&gt;, unless it is the book name or more than half the files share the same &lt;title&gt; (common in web-novel
+     * EPUBs); then a short first line; finally "第 N 节".
      */
     static void nameTitles(List<Chapter> chs, List<String> rawTitles, String bookTitle) {
         Map<String, Integer> count = new HashMap<String, Integer>();
@@ -568,7 +574,7 @@ final class Epub {
         }
     }
 
-    // ------------------------------------------------------------------ 读文件
+    // ------------------------------------------------------------------ reading files
 
     static String readEntry(ZipFile z, String name) {
         try {
@@ -590,7 +596,7 @@ final class Epub {
         }
     }
 
-    /** 百分号解码（UTF-8），+ 不动；解不了就原样返回。 */
+    /** Percent-decode (UTF-8), leaving + alone; returns the input unchanged if it can't be decoded. */
     static String pctDecode(String s) {
         if (s == null || s.indexOf('%') < 0) return s;
         try {
@@ -642,15 +648,16 @@ final class Epub {
 
 
 
-    /** 标记字符：私用区，书里不会有。标记夹在原来的文字里走完 stripHtml 的整套替换，最后拿掉并记下位置。 */
+    /** Marker chars: private use area, never in books. Markers travel inside the original text through all of stripHtml's replacements, then are removed and their positions recorded. */
     private static final char MK = '\uE000', MK_END = '\uE001';
     private static final Pattern TAG = Pattern.compile("<(/?)([A-Za-z][\\w:.-]*)([^>]*)>");
     private static final java.util.Set<String> BLOCKS = new java.util.HashSet<String>(java.util.Arrays.asList(
         "p", "li", "div", "aside", "section", "dd", "dt", "td", "blockquote", "ol", "ul", "dl", "table", "body", "h1", "h2", "h3", "h4", "h5", "h6"));
 
     /**
-     * 一章的 HTML → 文字 + id 的位置 + 书内链接。文字和以前的 stripHtml 一模一样（续读位置、书签都按字符位置记，不能变），
-     * 只是另外记下：每个带 id 的元素从哪个字开始（块级元素还有到哪里结束）、每个 &lt;a href&gt; 盖住哪几个字、指向哪里。
+     * One chapter's HTML -> text + id positions + in-book links. The text is exactly what the old stripHtml produced (resume
+     * positions and bookmarks are char offsets and must not change); additionally it records where each element with an id starts
+     * (and ends, for block elements), and which chars each &lt;a href&gt; covers and where it points.
      */
     static Chapter parseChapter(String html, String entry) {
         Chapter c = new Chapter();
@@ -660,7 +667,7 @@ final class Epub {
         s = P_STRIP1.matcher(s).replaceAll(" ");
         s = P_STRIP2.matcher(s).replaceAll(" ");
         if (s.indexOf(MK) >= 0 || s.indexOf(MK_END) >= 0) { s = s.replace(MK, ' ').replace(MK_END, ' '); }
-        List<int[]> tags = new ArrayList<int[]>();          // {起, 止, 是闭合标签 1/0}
+        List<int[]> tags = new ArrayList<int[]>();          // {start, end, is closing tag 1/0}
         List<String> names = new ArrayList<String>(), attrsL = new ArrayList<String>();
         Matcher m = TAG.matcher(s);
         while (m.find()) {
@@ -671,9 +678,9 @@ final class Epub {
         if (tags.isEmpty()) { c.text = stripHtml(s); return c; }
         String dir = entry.contains("/") ? entry.substring(0, entry.lastIndexOf('/') + 1) : "";
         List<String> idNames = new ArrayList<String>();
-        List<int[]> idInfo = new ArrayList<int[]>();             // {是注释 1/0, 是块 1/0, 是标题 1/0}
+        List<int[]> idInfo = new ArrayList<int[]>();             // {is note 1/0, is block 1/0, is heading 1/0}
         List<Link> links = new ArrayList<Link>();
-        List<Object[]> headRaw = new ArrayList<Object[]>();     // {级别, 标题标签里的 HTML}
+        List<Object[]> headRaw = new ArrayList<Object[]>();     // {level, HTML inside the heading tag}
         java.util.Map<Integer, List<Integer>> closeAt = new java.util.HashMap<Integer, List<Integer>>();
         StringBuilder out = new StringBuilder(s.length() + 64);
         int last = 0, open = -1;
@@ -696,16 +703,16 @@ final class Epub {
                 if (id != null && id.length() > 0) {
                     int n = idNames.size();
                     String type = (String.valueOf(attr(at, "epub:type")) + " " + String.valueOf(attr(at, "class")) + " " + String.valueOf(attr(at, "role"))).toLowerCase(Locale.US);
-                    // 注释元素：aside，或 epub:type / class / role 带 note（footnote、endnote、rearnote……）。
-                    // 但注释号本身（noteref、带 href 的 <a>）和回链（backlink、footnote-back）不是：从注释“返回正文”时要跳回去，
-                    // 以前 pandoc 一类的书（<a id="fnref1" class="footnote-ref">）回链也弹出一个注释框
+                    // Note element: aside, or epub:type / class / role containing note (footnote, endnote, rearnote…).
+                    // But the note marker itself (noteref, <a> with href) and back links (backlink, footnote-back) are not: "back to text"
+                    // from a note must jump back; in pandoc-style books (<a id="fnref1" class="footnote-ref">) back links used to pop up a note box too
                     boolean note = "aside".equals(name) || type.contains("note") && !type.contains("noteref") && !type.contains("back")
                         && !type.contains("-ref") && !("a".equals(name) && attr(at, "href") != null);
                     boolean block = BLOCKS.contains(name);
                     boolean head = name.length() == 2 && name.charAt(0) == 'h' && name.charAt(1) >= '1' && name.charAt(1) <= '6';
                     idNames.add(id); idInfo.add(new int[] { note ? 1 : 0, block ? 1 : 0, head ? 1 : 0 });
                     out.append(MK).append('I').append(n).append(MK_END);
-                    if (block && !at.trim().endsWith("/")) {   // 找对应的闭合标签（同名的嵌套要数层数）
+                    if (block && !at.trim().endsWith("/")) {   // Find the matching closing tag (count nesting of same-name tags)
                         int depth = 0;
                         for (int j = i + 1; j < tags.size(); j++) {
                             if (!name.equals(names.get(j))) continue;
@@ -727,7 +734,7 @@ final class Epub {
                         alt = clean(htmlToText(alt));
                         if (alt.length() >= 2) {
                             if (open >= 0) { if (links.get(open).inline == null) links.get(open).inline = alt; }
-                            else {   // 不在链接里的注释图：自己就是一个注释号（点了弹 alt 里的字）
+                            else {   // A note image outside a link is a note marker itself (tapping pops up its alt text)
                                 Link k = new Link();
                                 k.target = entry; k.noteref = true; k.img = true; k.inline = alt;
                                 int ln = links.size();
@@ -743,13 +750,13 @@ final class Epub {
                     Link k = new Link();
                     int hash = href.indexOf('#');
                     String file = hash >= 0 ? href.substring(0, hash) : href, frag = hash >= 0 ? href.substring(hash + 1) : "";
-                    file = pctDecode(file); frag = pctDecode(frag);   // 不用 URLDecoder：它把 + 当空格（文件名里的 + 就对不上了）
+                    file = pctDecode(file); frag = pctDecode(frag);   // Not URLDecoder: it turns + into a space (file names with + would no longer match)
                     String target = file.length() == 0 ? entry : resolve(dir, file);
                     k.target = frag.length() > 0 ? target + "#" + frag : target;
                     String type = (String.valueOf(attr(at, "epub:type")) + " " + String.valueOf(attr(at, "class")) + " " + String.valueOf(attr(at, "role"))).toLowerCase(Locale.US);
                     k.back = type.contains("back") || type.contains("return");   // backlink、footnote-back、doc-backlink、returnlink……
                     k.noteref = !k.back && (type.contains("noteref") || type.contains("footnote") || type.contains("endnote") || type.contains("-ref"));
-                    k.img = type.contains("note");   // 多看的 class="duokan-footnote"：链接里没有字也是注释号
+                    k.img = type.contains("note");   // Duokan's class="duokan-footnote": a link with no text is still a note marker
                     open = links.size();
                     links.add(k);
                     out.append(MK).append('L').append(open).append(MK_END);
@@ -761,8 +768,8 @@ final class Epub {
         out.append(s, last, s.length());
         if (open >= 0) out.append(MK).append('E').append(MK_END);
         String marked = stripHtml(out.toString());
-        // 拿掉标记、记下位置。只在标记的地方补做 stripHtml 本来会做的空白合并（标记把两个空格 / 换行隔开了），
-        // 别处一个字都不动：没有链接的书得到的文字和以前完全一样
+        // Remove markers and record positions. Only at markers redo the whitespace collapsing stripHtml would have done (the marker
+        // separated two spaces / newlines); nothing else changes: books without links get exactly the same text as before
         StringBuilder t = new StringBuilder(marked.length());
         int[] idStart = new int[idNames.size()], idEnd = new int[idNames.size()];
         java.util.Arrays.fill(idStart, -1); java.util.Arrays.fill(idEnd, -1);
@@ -818,9 +825,11 @@ final class Epub {
             while (k.start < k.end && Character.isWhitespace(c.text.charAt(k.start))) k.start++;
             while (k.end > k.start && Character.isWhitespace(c.text.charAt(k.end - 1))) k.end--;
             if (k.end <= k.start && !k.back && (k.img || k.inline != null) && (k.target.indexOf('#') > 0 || k.inline != null)) {
-                // 没有字的链接：注释号是一张小图（多看格式 <a class="duokan-footnote"><img/></a> 很常见）。以前整个丢掉，这种注释根本点不开。
-                // 只有链接里真有图（或者 class 带 note）才这样挂：多看注释框里那个空的回链 <a href="#…-back"></a> 以前也挂到了正文最后一个字上
-                // 正文不能多出字（续读位置、书签都按字符位置记）：链接挂在它前面那个字上（行首就挂后面那个字），那个字画虚下划线、点了弹注释
+                // A link with no text: the note marker is a small image (Duokan's <a class="duokan-footnote"><img/></a> is common). These used to be
+                // dropped entirely, so such notes couldn't be opened. Attach only if the link really has an image (or note in the class): the empty back
+                // link <a href="#…-back"></a> in Duokan note boxes used to get attached to the last char of the text too.
+                // No chars may be added to the text (resume and bookmarks are char offsets): attach the link to the preceding char (the following one at
+                // line start); that char gets a dashed underline and pops up the note when tapped
                 int p = Math.min(k.start, n);
                 while (p > 0 && Character.isWhitespace(c.text.charAt(p - 1))) p--;
                 if (p > 0) { k.start = p - 1; k.end = p; }
@@ -834,7 +843,7 @@ final class Epub {
         return c;
     }
 
-    /** h1~h6 → 1~6；class / epub:type 带 title、chapter、heading 的 p / div → 3（note、subtitle 不算）。 */
+    /** h1~h6 -> 1~6; p / div with title, chapter or heading in class / epub:type -> 3 (note, subtitle don't count). */
     private static int headLevel(String name, String at) {
         if (name.length() == 2 && name.charAt(0) == 'h' && name.charAt(1) >= '1' && name.charAt(1) <= '6') return name.charAt(1) - '0';
         if (!"p".equals(name) && !"div".equals(name)) return 0;
@@ -845,8 +854,8 @@ final class Epub {
     }
 
     /**
-     * 这个文件里的标题在 text 里的位置：标签标题按它的第一行字在 text 里往后找（不在文字里插标记：续读位置按字符记，文字一个字都不能变）；
-     * 再加上“第X章”一类的短行。按位置排好。
+     * Positions of this file's headings in text: tag headings are found by searching forward in text for their first line (no markers are
+     * inserted: resume positions are char offsets, so not a single char may change); plus "第X章"-style short lines. Sorted by position.
      */
     static List<int[]> findHeads(String text, List<Object[]> headRaw) {
         List<int[]> hs = new ArrayList<int[]>();
@@ -883,9 +892,9 @@ final class Epub {
         return hs;
     }
 
-    // ------------------------------------------------------------------ 注释
+    // ------------------------------------------------------------------ notes
 
-    /** 弹出来的注释：文字（最多 NOTE_MAX 字），more = 后面还有（弹框里出“全文”） */
+    /** A popped-up note: text (at most NOTE_MAX chars), more = there is more (the popup shows "Full text") */
     static final class Note {
         final String text; final boolean more;
         Note(String text, boolean more) { this.text = text; this.more = more; }
@@ -893,17 +902,17 @@ final class Epub {
     }
     static final int NOTE_MAX = 1500;
 
-    /** 像注释号的链接文字：[1]、(2)、〔3〕、注1、[注]、①、¹、*、†、a…… */
+    /** Link text that looks like a note marker: [1], (2), 〔3〕, 注1, [注], ①, ¹, *, †, a… */
     private static final String NOTE_NUM = "(?:[0-9０-９]{1,3}|[a-zA-Z]|[*＊†‡§※]{1,3}|[①-⑳⑴-⒇㈠-㈩]|[¹²³⁴-⁹⁰]{1,3}|[ⅰ-ⅹⅠ-Ⅹ]|[一二三四五六七八九十]{1,3})";
     private static final Pattern NOTE_MARK = Pattern.compile("^[\\[(（〔【<［⁽]?\\s*(?:(?:注|註|note|Note|NOTE)\\s*" + NOTE_NUM + "?|" + NOTE_NUM + ")\\s*[\\])）〕】>］⁾]?$");
-    /** 注释正文里一行开头的注释号（[5]、（5）、注5、5.）：没有元素边界时，下一条注释从这里开始 */
+    /** A note marker at the start of a line in note text ([5], （5）, 注5, 5.): without element boundaries the next note starts here */
     private static final Pattern NOTE_LEAD = Pattern.compile("^[ \\u3000\\t·]*(?:[\\[［(（〔【⁽]\\s*(?:注|註)?\\s*[0-9０-９]{1,3}\\s*[\\]］)）〕】⁾]|(?:注|註)\\s*[0-9０-９]{1,3}|[①-⑳⑴-⒇]|[0-9]{1,3}[.、．])");
-    /** 回链的字：↩ ↑ ^ 返回 / 回到正文…… */
+    /** Back-link text: ↩ ↑ ^ 返回 / 回到正文… */
     private static final Pattern BACK_MARK = Pattern.compile("^[\\[(（〔【［]?\\s*(?:[↩↑⏎↵⤴⬆^︿]|返回|回到正文|返回正文|回正文|back|Back|return)[\\uFE0E\\uFE0F]?\\s*[\\])）〕】］]?$");
 
     static boolean noteMark(String label) { return label != null && label.length() > 0 && label.length() <= 8 && NOTE_MARK.matcher(label).matches(); }
 
-    /** 这个位置前面（同一行里）只有空白、li 的“· ”或者开括号：是一行（一条注释）的开头 */
+    /** Only whitespace, an li's "· " or an opening bracket precede this position on its line: it starts a line (a note) */
     static boolean lineStart(String t, int pos) {
         for (int i = Math.min(pos, t.length()) - 1; i >= 0; i--) {
             char ch = t.charAt(i);
@@ -914,12 +923,14 @@ final class Epub {
     }
 
     /**
-     * 点了正文里的链接 k（链接的字 label），它指向 target 这一章里的 frag：是注释就返回注释的文字，不是注释（目录、回链、
-     * 指向正文中间的锚点）或者取不出字就返回 null——调用方直接跳过去，不弹中间那个框。
+     * Link k in the text (link text label) was tapped; it points to frag in chapter target. If it's a note, return the note text;
+     * if not (contents, back link, anchor in the middle of the text) or no text can be extracted, return null -- the caller jumps
+     * straight there without an intermediate box.
      *
-     * 算注释：目标是 aside / epub:type 或 class 带 note 的元素（footnote、endnote、rearnote……），或者链接像个注释号
-     * （noteref、多看的注释图、[5] 这种字）而目标是一条注释的开头（一个块：p / li / div，或者一行开头的锚点）。
-     * 指向一段正文中间的锚点的是回链（注释里的 [5] 跳回正文），跳回去。注释直接写在图片 alt 里的弹 alt。
+     * Counts as a note: the target is an aside / an element with note in epub:type or class (footnote, endnote, rearnote…), or the
+     * link looks like a note marker (noteref, Duokan note image, text like [5]) and the target starts a note (a block: p / li / div,
+     * or an anchor at the start of a line). A link to an anchor mid-paragraph is a back link ([5] in a note jumping back to the
+     * text): jump. A note written in an image alt pops up the alt.
      */
     static Note note(Link k, String label, Chapter target, String frag) {
         if (k == null || k.back) return null;
@@ -936,9 +947,10 @@ final class Epub {
     }
 
     /**
-     * 注释的文字：块级元素（aside / li / p / div）到它结束为止；目标是段落里的锚点（结束不知道）就到这一段结束（空一行）。
-     * 两种都在下一条注释开始的地方截住：后面一行开头的另一个锚点 / 注释号链接 / “[6]”一类的字（一串 div、只隔一个换行的
-     * 注释以前一下子带上后面几十条）。开头的回链（“[5]”、↩）和 li 的“· ”去掉，结尾的回链（↩、返回）也去掉。
+     * Note text: for a block element (aside / li / p / div), up to its end; for an anchor in a paragraph (end unknown), to the end of
+     * the paragraph (blank line). Both stop where the next note starts: another anchor / note-marker link / text like "[6]" at the start
+     * of a later line (a run of divs or notes separated by a single newline used to pull in dozens of following notes). A leading back
+     * link ("[5]", ↩) and an li's "· " are removed, as is a trailing back link (↩, 返回).
      */
     static Note noteAt(Chapter c, int[] info, String label) {
         if (c == null || info == null) return null;
@@ -949,7 +961,7 @@ final class Epub {
         if (en < 0) { en = t.indexOf("\n\n", st + 1); if (en < 0) en = L; }
         int b = st;
         while (b < en && (Character.isWhitespace(t.charAt(b)) || t.charAt(b) == '　' || t.charAt(b) == '·')) b++;
-        // 下一条注释：这一条第一行之后、一行开头的锚点 / 链接 / 注释号（li 的开头是“\n· ”：从第一个字算起）
+        // Next note: an anchor / link / note marker at the start of a line after this note's first line (an li starts with "\n· ": count from the first char)
         int nl = t.indexOf('\n', b);
         if (nl >= 0 && nl < en) {
             int next = en;
@@ -959,11 +971,11 @@ final class Epub {
                 Matcher m = NOTE_LEAD.matcher(t.substring(i + 1, Math.min(next, i + 24)));
                 if (m.lookingAt()) { next = i + 1; break; }
             }
-            // 往回退到那一行的开头（“· ”、括号不留在上一条后面）
+            // Back up to the start of that line ("· " and brackets don't stay at the end of the previous note)
             while (next > b && next < en && t.charAt(next - 1) != '\n') next--;
             if (next > b) en = Math.min(en, next);
         }
-        // 开头：空白、“· ”（上面已经跳过），然后是回链 / 注释号
+        // Start: whitespace, "· " (skipped above), then a back link / note marker
         st = b;
         for (Link k : c.links) {
             if (k.start > b || k.end <= b || k.end > en) continue;
@@ -983,7 +995,7 @@ final class Epub {
             }
         }
         while (b < en && (Character.isWhitespace(t.charAt(b)) || "\u3000·.．、:：]］)）〕】⁾".indexOf(t.charAt(b)) >= 0)) b++;
-        // 结尾的回链
+        // Trailing back link
         int e = en;
         while (e > b && Character.isWhitespace(t.charAt(e - 1))) e--;
         for (Link k : c.links) {
@@ -1020,7 +1032,7 @@ final class Epub {
 
     static String htmlToText(String s) {
         if (s.indexOf('&') < 0) return s;
-        // 先解码数字实体（用 Matcher.quoteReplacement 防 &#36;($) / &#92;(\) 崩溃），最后再解 &amp; 防止双重转义
+        // Decode numeric entities first (Matcher.quoteReplacement guards against &#36;($) / &#92;(\) crashes), decode &amp; last to avoid double unescaping
         Matcher m = P_NUMENT.matcher(s);
         if (m.find()) {
             StringBuffer sb = new StringBuffer(s.length());

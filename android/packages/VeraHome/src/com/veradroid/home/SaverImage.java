@@ -14,20 +14,20 @@ import java.io.OutputStream;
 import java.util.Set;
 
 /**
- * 屏保图片转成这块屏用的灰度 PNG（fix/saver-formats，格式判断和 PNG 编码在 SaverFormat）。
+ * Converts screensaver images to greyscale PNGs for this screen (fix/saver-formats; format detection and PNG encoding are in SaverFormat).
  *
- * 桌面的屏保页打开时、导入一张图时做：Android 能解 jpg / png / webp / bmp / gif（含渐进式、CMYK 的 JPEG），宿主的 fbink
- * 只认 PNG / JPEG / BMP / GIF，几十兆的照片在休眠那一刻解码也慢。转好的图按面板大小（宿主写的 /dev/kfb/saver/.panel = fbink 看到的
- * 宽 高）按比例缩放，照片的 EXIF 方向转正，放在 Screensaver/.vd-cache/，旁边的 .src 记原图的“字节数 修改时间”。
+ * Done when the launcher's screensaver page opens and when an image is imported: Android can decode jpg / png / webp / bmp / gif (including progressive and CMYK JPEGs), while the host's fbink
+ * only knows PNG / JPEG / BMP / GIF, and decoding a photo of tens of MB at the moment of sleeping is slow too. The converted image is scaled proportionally to the panel size (the host writes
+ * /dev/kfb/saver/.panel = width height as fbink sees it), photos are uprighted per EXIF, and stored in Screensaver/.vd-cache/, with a .src next to it recording the original's "size mtime".
  */
 final class SaverImage {
     private SaverImage() {}
 
     static final String CACHE = ScreensaverActivity.SD_DIR + "/.vd-cache";
-    /** 太大的文件不转（宿主导出 veradroid/screensaver 的上限是 32 MB；Android 里的文件也按这个说）。 */
+    /** Files that are too big are not converted (the host's limit for exporting veradroid/screensaver is 32 MB; files inside Android use the same rule). */
     static final long MAX_BYTES = 32L * 1024 * 1024;
 
-    /** 屏保画在多大的屏上（竖着：宽 ≤ 高）。先看宿主写的 .panel，再看 /dev/kfb/info，最后用显示尺寸。 */
+    /** The screen size the screensaver is drawn on (portrait: width ≤ height). Tries the host's .panel first, then /dev/kfb/info, finally the display size. */
     static int[] panel(Context c) {
         int[] p = readPair(new File(HostLink.KFB + "saver/.panel"));
         if (p == null) p = readPair(new File(HostLink.KFB + "info"));
@@ -49,22 +49,22 @@ final class SaverImage {
         } catch (Exception e) { return null; }
     }
 
-    /** 快速判断这张能不能用（只读文件头和尺寸）：null = 能用，否则是给用户看的原因。 */
+    /** Quick check whether this image is usable (only reads the header and size): null = usable, otherwise a reason to show the user. */
     static String check(File f) {
-        if (f == null || !f.isFile()) return "文件不在了";
-        if (f.length() == 0) return "是空文件（0 字节）";
-        if (f.length() > MAX_BYTES) return "太大（" + (f.length() >> 20) + " MB）：请缩小到 32 MB 以内";
+        if (f == null || !f.isFile()) return L.s("File is gone", "文件不在了");
+        if (f.length() == 0) return L.s("Empty file (0 bytes)", "是空文件（0 字节）");
+        if (f.length() > MAX_BYTES) return L.s("Too large (", "太大（") + (f.length() >> 20) + L.s(" MB): please shrink it below 32 MB", " MB）：请缩小到 32 MB 以内");
         String kind = SaverFormat.sniff(f);
         String why = SaverFormat.unsupportedReason(kind, f.getName());
         if (why != null) return why;
-        if (!SaverFormat.androidDecodes(kind)) return "这种格式用不了：请转成 JPG 或 PNG";
-        // 彩屏不转缓存、休眠时直接画原图：fbink 画不了的格式（Android 能解但 fbink 不能）就明确拒绝
-        if (colorPanel() && !fbinkNative(kind)) return "彩屏直接用原图显示，这种格式画不出来：请转成 JPG 或 PNG";
+        if (!SaverFormat.androidDecodes(kind)) return L.s("Format not supported: please convert to JPG or PNG", "这种格式用不了：请转成 JPG 或 PNG");
+        // Colour screens skip the cache and draw the original when sleeping: formats fbink can't draw (Android can decode but fbink can't) are rejected explicitly
+        if (colorPanel() && !fbinkNative(kind)) return L.s("Can't draw this format: colour screens show the original directly, please convert to JPG or PNG", "彩屏直接用原图显示，这种格式画不出来：请转成 JPG 或 PNG");
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
         try { BitmapFactory.decodeFile(f.getPath(), o); } catch (Throwable t) { o.outWidth = -1; }
-        if (o.outWidth <= 0 || o.outHeight <= 0) return "图片打不开（文件可能坏了，或者没传完整）";
-        if (!SaverFormat.complete(kind, tail(f, 4096))) return "图片不完整（没传完或文件坏了）：请重新拷一次";
+        if (o.outWidth <= 0 || o.outHeight <= 0) return L.s("Can't open image (the file may be damaged or not fully copied)", "图片打不开（文件可能坏了，或者没传完整）");
+        if (!SaverFormat.complete(kind, tail(f, 4096))) return L.s("Incomplete image (not fully copied or damaged): please copy it again", "图片不完整（没传完或文件坏了）：请重新拷一次");
         return null;
     }
 
@@ -78,7 +78,7 @@ final class SaverImage {
         } catch (Exception e) { return null; }
     }
 
-    /** 这块屏是不是彩色（Kaleido）：宿主在 /dev/kfb/color 写 0/1（container.sh 的 FB_COLOR）。 */
+    /** Whether this screen is colour (Kaleido): the host writes 0/1 to /dev/kfb/color (FB_COLOR in container.sh). */
     static boolean colorPanel() {
         try {
             java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/dev/kfb/color"));
@@ -87,7 +87,7 @@ final class SaverImage {
                 return s != null && "1".equals(s.trim());
             } finally { r.close(); }
         } catch (Throwable t) {
-            // 宿主还是旧版、没有 color 文件时按机型名兜底（/dev/kfb/model = libracolour / libra2）
+            // Old host without the color file: fall back to the model name (/dev/kfb/model = libracolour / libra2)
             try {
                 java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/dev/kfb/model"));
                 try {
@@ -98,7 +98,7 @@ final class SaverImage {
         }
     }
 
-    /** fbink 自己能画的格式（彩屏不转换、直接画原图）。 */
+    /** Formats fbink can draw itself (colour screens draw the original without conversion). */
     private static boolean fbinkNative(String kind) {
         return "png".equals(kind) || "jpeg".equals(kind) || "gif".equals(kind) || "bmp".equals(kind);
     }
@@ -118,7 +118,7 @@ final class SaverImage {
         } catch (Exception e) { return ""; }
     }
 
-    /** 解码 + 按 EXIF 转正 + 缩放到面板 + 按屏幕方向旋转；返回的 Bitmap 由调用方回收。 */
+    /** Decode + upright per EXIF + scale to the panel + rotate to the screen orientation; the caller recycles the returned Bitmap. */
     private static Bitmap loadRotated(File src, int pw, int ph, int rot) {
         Bitmap b = null, rb = null;
         try {
@@ -153,7 +153,7 @@ final class SaverImage {
         }
     }
 
-    /** 压缩到 out：PNG 保留透明，照片用 JPEG（快、文件小）。 */
+    /** Compress to out: PNG keeps transparency, photos use JPEG (fast, small file). */
     private static boolean writeImage(File src, Bitmap b, File out) throws java.io.IOException {
         String kind = SaverFormat.sniff(src);
         boolean png = b.hasAlpha() || "png".equals(kind) || "gif".equals(kind) || "webp".equals(kind);
@@ -164,7 +164,7 @@ final class SaverImage {
         } finally { os.close(); }
     }
 
-    /** 现场按角度转一张到 out（锁屏前宿主请求用，不写 .vd-cache 的命名）。 */
+    /** Rotate one image to out on the spot (for the host's request before locking; doesn't use the .vd-cache naming). */
     static String rotateTo(Context c, File src, int rot, File out) {
         Bitmap rb = null;
         try {
@@ -183,11 +183,11 @@ final class SaverImage {
         }
     }
 
-    /** 转一张。null = 好了（或者本来就是最新的），否则是原因。在后台线程调。 */
-    static synchronized String convert(String key, File src, int pw, int ph) {   // 一次一张（导入和页面的转换线程可能同时来）
+    /** Convert one image. null = done (or already up to date), otherwise the reason. Call on a background thread. */
+    static synchronized String convert(String key, File src, int pw, int ph) {   // one at a time (import and the page's conversion thread may arrive together)
         String why = check(src);
         if (why != null) return why;
-        // 彩屏：不生成任何转换图，休眠时直接画原图（颜色最准，也没有灰度缓存这一层）
+        // Colour screen: no converted image at all; the original is drawn directly when sleeping (most accurate colour, no greyscale cache layer)
         if (colorPanel()) return null;
         if (cacheValid(key, src)) return null;
         String kind = SaverFormat.sniff(src);
@@ -197,21 +197,21 @@ final class SaverImage {
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(src.getPath(), o);
             int rot = "jpeg".equals(kind) ? exif(src) : 1;
-            boolean swap = rot >= 5 && rot <= 8;                 // 6 / 8 = 转 90°，5 / 7 = 转 90° 再镜像
+            boolean swap = rot >= 5 && rot <= 8;                 // 6 / 8 = rotate 90°, 5 / 7 = rotate 90° then mirror
             int ow = swap ? o.outHeight : o.outWidth, oh = swap ? o.outWidth : o.outHeight;
             int[] t = SaverFormat.fit(ow, oh, pw, ph);
             BitmapFactory.Options d = new BitmapFactory.Options();
             d.inSampleSize = SaverFormat.sampleSize(ow, oh, t[0], t[1]);
             d.inPreferredConfig = Bitmap.Config.ARGB_8888;
             b = BitmapFactory.decodeFile(src.getPath(), d);
-            if (b == null) return "图片解不开（文件可能坏了）";
+            if (b == null) return L.s("Can't decode image (the file may be damaged)", "图片解不开（文件可能坏了）");
             b = rotate(b, rot);
             if (b.getWidth() != t[0] || b.getHeight() != t[1]) {
                 Bitmap s = Bitmap.createScaledBitmap(b, t[0], t[1], true);
                 if (s != b) { b.recycle(); b = s; }
             }
             int w = b.getWidth(), h = b.getHeight();
-            boolean keepAlpha = "png".equals(kind) && b.hasAlpha();   // 透明 PNG 照旧叠在当前页上；别的格式铺白底
+            boolean keepAlpha = "png".equals(kind) && b.hasAlpha();   // transparent PNGs are still overlaid on the current page; other formats get a white background
             byte[] g = new byte[w * h], a = keepAlpha ? new byte[w * h] : null;
             int[] row = new int[w];
             boolean anyClear = false;
@@ -235,23 +235,23 @@ final class SaverImage {
             File stamp = new File(out.getPath() + ".src"), stmp = new File(stamp.getPath() + ".tmp");
             FileWriter fw = new FileWriter(stmp);
             try { fw.write(SaverFormat.stamp(src.length(), src.lastModified()) + "\n"); } finally { fw.close(); }
-            stamp.delete();                                  // 先让旧的 .src 失效，宿主不会拿新原图配旧转换图
+            stamp.delete();                                  // invalidate the old .src first so the host never pairs a new original with an old converted image
             if (!tmp.renameTo(out)) throw new java.io.IOException("rename");
             out.setReadable(true, false);
             if (!stmp.renameTo(stamp)) throw new java.io.IOException("rename");
             stamp.setReadable(true, false);
             return null;
         } catch (OutOfMemoryError e) {
-            return "分辨率太高，内存不够转换：请缩小一些再放进来";
+            return L.s("Resolution too high, not enough memory to convert: please shrink it first", "分辨率太高，内存不够转换：请缩小一些再放进来");
         } catch (Throwable e) {
             noteError(key + ": " + e);
-            return "转换失败：" + e.getMessage();
+            return L.s("Conversion failed: ", "转换失败：") + e.getMessage();
         } finally {
             if (b != null) b.recycle();
         }
     }
 
-    /** 把转换异常写到 /dev/kfb/ctl/saver-error，宿主 saver list 时记进 veradroid.log（页面上的原因会被截短）。 */
+    /** Write conversion exceptions to /dev/kfb/ctl/saver-error; the host logs it to veradroid.log on `saver list` (the reason on the page gets truncated). */
     private static void noteError(String s) {
         try {
             FileWriter w = new FileWriter("/dev/kfb/ctl/saver-error");
@@ -259,7 +259,7 @@ final class SaverImage {
         } catch (Throwable ignored) { }
     }
 
-    /** EXIF 方向 1–8 转正（返回新图时旧图已回收）。 */
+    /** Upright per EXIF orientation 1–8 (when a new bitmap is returned the old one is already recycled). */
     static Bitmap rotate(Bitmap b, int rot) {
         if (rot <= 1 || rot > 8) return b;
         Matrix m = new Matrix();
@@ -277,7 +277,7 @@ final class SaverImage {
         return r;
     }
 
-    /** 缩略图用：JPEG 按 EXIF 转正。 */
+    /** For thumbnails: upright JPEGs per EXIF. */
     static Bitmap upright(Bitmap b, File f) {
         return "jpeg".equals(SaverFormat.sniff(f)) ? rotate(b, exif(f)) : b;
     }
@@ -288,9 +288,9 @@ final class SaverImage {
         } catch (Throwable t) { return 1; }
     }
 
-    /** 删掉原图已经不在了的转换图（keys = 现在两个文件夹里的全部 "sd/名字"、"vd/名字"）。宿主没导出 veradroid/screensaver 时
-     *  （宿主太旧、4 秒没回）不知道那边有哪些图，vd- 的不删（withVd = false）。
-     *  彩屏完全不生成缓存：这里把历史遗留的灰度缓存全部清掉。 */
+    /** Delete converted images whose original is gone (keys = all "sd/name", "vd/name" now in the two folders). When the host didn't export veradroid/screensaver
+     *  (host too old, no reply within 4 s) we don't know which images are there, so vd- ones are not deleted (withVd = false).
+     *  Colour screens generate no cache at all: here all leftover greyscale cache is cleared. */
     static void prune(Set<String> keys, boolean withVd) {
         File[] l = new File(CACHE).listFiles();
         if (l == null) return;
@@ -301,12 +301,12 @@ final class SaverImage {
             if (n.endsWith(".src") || !n.endsWith(".png")) continue;
             String base = n.substring(0, n.length() - 4);
             if (!(base.startsWith("sd-") || base.startsWith("vd-"))) continue;
-            if (base.matches(".*\\.r(90|180|270)$")) continue;   // 旋转缓存按角度单独存，不按原图列表清理
+            if (base.matches(".*\\.r(90|180|270)$")) continue;   // rotation caches are stored per angle, not cleaned by the original list
             String k = base.substring(0, 2) + "/" + base.substring(3);
             boolean orphan = (base.startsWith("sd-") || withVd) && !keys.contains(k);
             if (color || orphan) { f.delete(); new File(f.getPath() + ".src").delete(); }
         }
-        for (File f : l) {   // .src 没有对应 .png 的也清掉
+        for (File f : l) {   // also clear .src files with no matching .png
             if (!f.getName().endsWith(".src")) continue;
             if (!new File(f.getPath().substring(0, f.getPath().length() - 4)).isFile()) f.delete();
         }

@@ -91,23 +91,23 @@ wifi_ps_tick() {
 
 # After wake: if the interface has no address, restart the supplicant and DHCP.
 # The MTK combo keeps the interface across suspend, but the supplicant/lease can be lost.
-# 有地址并且网关能 ping 通（只看地址不够：唤醒后经常“连上但没有网”）
+# Has an address and the gateway answers ping (an address alone is not enough: after wake-up it is often "connected but no internet")
 wifi_net_ok() {
     _ip=$(kobo_wifi_ip)
     [ -n "$_ip" ] || return 1
     _gw=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
     [ -n "$_gw" ] || return 1
     ping -c 1 -W 2 "$_gw" >/dev/null 2>&1 && return 0
-    # 有的路由器不回 ICMP：网关在 ARP 表里解析到 MAC 也说明二层是通的。
-    # DHCP 刚完成时 ARP 可能还没建好：等最多 2 秒，避免把刚拿到的可用连接
-    # 当成“没网”然后反复断开重连（这本身会加重 netd / supplicant 的负担）。
+    # Some routers don't answer ICMP: the gateway resolving to a MAC in the ARP table also shows layer 2 works.
+    # Right after DHCP the ARP entry may not exist yet: wait up to 2 s, so a freshly working connection
+    # is not taken for "no internet" and then disconnected / reconnected over and over (which itself loads netd / supplicant more).
     _i=0
     while [ "$_i" -lt 4 ]; do
         awk -v g="$_gw" '$1 == g && $4 != "00:00:00:00:00:00" { f = 1 } END { exit !f }' /proc/net/arp 2>/dev/null && return 0
         usleep 500000
         _i=$((_i + 1))
     done
-    # 网关 ICMP/ARP 都不通时再试一次外网 TCP；有些网络只封 ICMP。
+    # If both gateway ICMP and ARP fail, try one external TCP connection; some networks only block ICMP.
     if command -v nc >/dev/null 2>&1; then
         nc -w 2 223.5.5.5 53 </dev/null >/dev/null 2>&1 && return 0
     fi
@@ -115,7 +115,7 @@ wifi_net_ok() {
 }
 
 wifi_resume() {
-    # 标记“正在修网络”：扫描/连接会等它结束，避免在 supplicant 重启中途操作
+    # Mark "network repair in progress": scan / connect wait for it to finish, so nothing runs in the middle of a supplicant restart
     date +%s > "$W/wifi.resuming" 2>/dev/null
     wifi_resume_body
     _wr_rc=$?
@@ -123,13 +123,13 @@ wifi_resume() {
     return $_wr_rc
 }
 
-# MTK 唤醒/射频复位后，netd 的 netlink socket 会收到 EIO，随后 binder 线程
-# 在 100% CPU 上空转，整个 Android（微信读书/多看）跟着 ANR。
-# 等 Wi-Fi 已经拿到地址、接口不再变化后，让 netd 重新打开 socket；
-# 只在深睡且这次真的动过射频（或接口曾经消失）时调用，正常唤醒不走。
+# After an MTK wake-up / radio reset, netd's netlink socket gets EIO, then its binder threads
+# spin at 100% CPU and all of Android (WeRead / Duokan) ANRs with it.
+# Once Wi-Fi has an address and the interface stops changing, have netd reopen the socket;
+# only called after deep sleep when the radio was really touched this time (or the interface had disappeared), not on a normal wake.
 netd_restart_after_wake() {
     type adb_sh >/dev/null 2>&1 || return 0
-    # 快速 watchdog / 面板 WiFi / 唤醒可能同时走到这里：只允许一个在跑。
+    # The fast watchdog / panel Wi-Fi / wake-up may all get here at once: only one may run.
     if [ -f "$W/netd.restarting" ]; then
         _lt=$(stat -c %Y "$W/netd.restarting" 2>/dev/null || echo 0)
         [ $(( $(date +%s) - _lt )) -lt 30 ] && return 0
@@ -156,7 +156,7 @@ wifi_resume_body() {
         type wifi_diag >/dev/null 2>&1 && wifi_diag "wake: no interface"
         type wifi_interface_recover >/dev/null 2>&1 && wifi_interface_recover
         if [ ! -d "/sys/class/net/$dev" ]; then
-            # 不要就此放弃：后台每分钟再做一次射频循环 + 自动连接
+            # Don't give up here: in the background, retry a radio cycle + auto-connect every minute
             t "wifi: still no interface, retrying in background"
             ( wifi_autorecover_loop ) </dev/null >>"$LOG" 2>&1 &
             return 1
@@ -172,10 +172,10 @@ wifi_resume_body() {
         rm -f "$W/wifi.deep_resume" 2>/dev/null
         _deep=1
     fi
-    # 深睡后先看 supplicant 的真实状态。freeze 醒来最常见的是：
-    #   wpa_state=COMPLETED（关联还在）但 ip=none（DHCP 租约在冻结期间丢了）
-    # 这时只需要续租。以前这里直接 radio cycle，会把还能用的关联打断，
-    # 表现就是“唤醒后 WiFi 不自动重连”。
+    # After deep sleep, first look at supplicant's real state. The most common case after freeze is:
+    #   wpa_state=COMPLETED (association still there) but ip=none (DHCP lease lost while frozen)
+    # Then only a lease renewal is needed. This used to go straight to a radio cycle, breaking an association that still worked,
+    # which showed up as "Wi-Fi doesn't reconnect after wake-up".
     if [ "$_deep" = 1 ] && [ "$wst" = COMPLETED ] && ! wifi_net_ok; then
         t "wifi: deep resume association alive but lease stale, renew DHCP (no radio reset)"
         _dh=
@@ -184,23 +184,23 @@ wifi_resume_body() {
         hostnet_write 2>/dev/null || true
         type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
     fi
-    # 只有「有地址 + supplicant 已连上 + 网关能通」才算好的：唤醒后经常有地址但没有网
+    # Only "address + supplicant connected + gateway reachable" counts as good: after wake-up there is often an address but no internet
     if wifi_net_ok; then
         [ "$_deep" = 1 ] && t "wifi: deep resume kept association ($(kobo_wifi_ip))"
-        # 连接续上了也要刷新一次宿主/Android 的 DNS 并做一次联网自检：
-        # 睡了一夜后 DHCP/租约可能续过，Android 里还留着旧解析器状态。
+        # Even when the connection survived, refresh host / Android DNS once and run a connectivity self-check:
+        # after a night asleep DHCP / the lease may have been renewed while Android still holds stale resolver state.
         hostnet_write 2>/dev/null || true
         type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
         type status_write >/dev/null 2>&1 && status_write
-        # 不在干净唤醒时立刻跑 net_selfcheck：freeze 后 Android 还没稳，会误判并触发射频循环。
+        # Don't run net_selfcheck right away on a clean wake: Android is not settled yet after freeze, misjudges and triggers a radio cycle.
         return 0
     fi
-    # 深度休眠醒来且连接没续上：先做一次不卸模块的 WMT 射频循环，再碰 wlan0。
-    # 半死的 MTK 固件直接 ifconfig up 会让 Android 的 netd 卡在 100% CPU，
-    # 整个系统（微信读书/多看）跟着 ANR；先 off/on 一次能从源头避免。
+    # Woke from deep sleep and the connection did not survive: first do a WMT radio cycle without unloading modules, then touch wlan0.
+    # Doing ifconfig up straight on half-dead MTK firmware leaves Android's netd stuck at 100% CPU
+    # and the whole system (WeRead / Duokan) ANRs with it; one off/on first avoids that at the source.
     if [ "$_deep" = 1 ]; then
-        # 休眠前已正式关 Wi-Fi、刚才 wifi_interface_recover 已经给芯片重新上过电：
-        # 不要再做一次射频循环（多花 5 秒以上，还会再断一次）。
+        # Wi-Fi was properly turned off before sleep and wifi_interface_recover just re-powered the chip:
+        # don't do another radio cycle (5+ s extra, and another disconnect).
         if [ "$_radio_reset" = 1 ]; then
             t "wifi: deep resume after clean power-off, chip already re-powered"
             kobo_wifi_set 1
@@ -209,8 +209,8 @@ wifi_resume_body() {
             type wifi_radio_cycle >/dev/null 2>&1 && wifi_radio_cycle
             _radio_reset=1
         fi
-        # 射频循环后直接扫描并选一个可见的已保存网络；不要再先等
-        # kobo_wifi_set 1 的关联/DHCP 超时（以前会多出 1-3 分钟）。
+        # After the radio cycle, scan and select a visible saved network right away; don't first wait out
+        # the association / DHCP timeouts of kobo_wifi_set 1 (that used to add 1-3 minutes).
         if [ -z "$(kobo_wifi_ip)" ]; then
             t "wifi: deep resume: auto-connect after radio reset"
             type wifi_autoconnect >/dev/null 2>&1 && wifi_autoconnect
@@ -226,11 +226,11 @@ wifi_resume_body() {
             sleep 1; i=$((i + 1))
         done
     fi
-    # 不在这里重启 netd：netd 重启会让 system_server 的 NetworkPolicy/NetworkStats
-    # 进入 “Bandwidth module disabled” 并 fatal。netd 空转由 bin/netd-patched 修。
+    # Don't restart netd here: a netd restart puts system_server's NetworkPolicy/NetworkStats
+    # into "Bandwidth module disabled" and fatal. netd spinning is fixed by bin/netd-patched.
     if [ -z "$(kobo_wifi_ip)" ]; then
-        # 扫得到 AP = 射频正常，只是没选对网/没关联上：重启 supplicant 就够。
-        # 一个 AP 都扫不到 = 长休眠后 MTK 固件卡死：直接重载模块栈，别在射频循环上耗时间。
+        # AP visible in scan = radio is fine, just the wrong network / not associated: restarting supplicant is enough.
+        # Not a single AP in scan = MTK firmware hung after a long sleep: reload the module stack directly, don't waste time on radio cycles.
         if wifi_scan_ok; then
             t "wifi: no address but scan sees APs, hard recovery"
             type wifi_diag >/dev/null 2>&1 && wifi_diag "wake: no address"
@@ -249,9 +249,9 @@ wifi_resume_body() {
             sleep 1; i=$((i + 1))
         done
     fi
-    # 先分清是“没选对网”还是“驱动/固件卡死”：扫不到任何 AP 就是后者。
-    # 这种情况下只重启 supplicant / 射频 off-on 都救不回来（实测休眠 9 小时后
-    # 扫描一直 0 BSS，dmesg 里全是 WMT_open wait_event_timeout -EIO），必须重载模块栈。
+    # First tell "wrong network selected" from "driver / firmware hung": no AP in scan at all means the latter.
+    # In that case restarting supplicant / radio off-on cannot recover it (measured: after 9 hours asleep
+    # scans stayed at 0 BSS, dmesg full of WMT_open wait_event_timeout -EIO); the module stack must be reloaded.
     if ! wifi_net_ok; then
         if ! wifi_scan_ok; then
             t "wifi: wake scan sees no AP, full stack reload"
@@ -268,7 +268,7 @@ wifi_resume_body() {
         fi
     fi
     if ! wifi_net_ok; then
-        # 这个驱动唤醒后经常只扫得到 5GHz：同名的 -5G 网络保存过就切过去
+        # After wake-up this driver often only sees 5 GHz: if a same-name -5G network is saved, switch to it
         type wifi_try_saved_5g >/dev/null 2>&1 && wifi_try_saved_5g
         i=0
         while [ $i -lt 10 ]; do
@@ -279,7 +279,7 @@ wifi_resume_body() {
         type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
     fi
     if ! wifi_net_ok; then
-        # 还没网：先选一个“当前可见的已保存网络”（不是死等上次那个）
+        # Still no internet: first select a "currently visible saved network" (instead of waiting for the last one)
         t "wifi: still no network after wake, autoconnect to a visible saved network"
         type wifi_autoconnect >/dev/null 2>&1 && wifi_autoconnect
         i=0
@@ -306,7 +306,7 @@ hostnet_write() {
     dev=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
     gw=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
     [ -n "$dev" ] || dev=${WIFI_IF:-wlan0}
-    # 以默认路由的源地址为准（wlan0 上可能残留旧租约地址）
+    # Go by the default route's source address (wlan0 may still carry an old lease's address)
     ip4=$(kobo_wifi_ip)
     addr=
     [ -n "$ip4" ] && addr="$ip4/24"
@@ -317,9 +317,9 @@ hostnet_write() {
         echo "iface=$dev"
         [ -n "$addr" ] && echo "addr=$addr"
         [ -n "$gw" ] && echo "gw=$gw"
-        # 只写当前链路的 DNS（dns_apply 已按网关/同网段过滤）。不再把 /etc/resolv.conf
-        # 里旧网络残留的 nameserver 写进来：上一个网络的 DNS 排在前面时，
-        # 会出现“Wi-Fi 已连接、IP 能通，但所有域名都解析失败 = 没网”。
+        # Only write the current link's DNS (dns_apply already filtered by gateway / subnet). No longer copy in
+        # leftover nameservers of an old network from /etc/resolv.conf: with the previous network's DNS first,
+        # you get "Wi-Fi connected, IP reachable, but every name fails to resolve = no internet".
         for d in $ANDROID_DNS; do echo "dns=$d"; done
     } > "$X/hostnet.tmp"
     if [ -f "$X/hostnet" ] && cmp -s "$X/hostnet.tmp" "$X/hostnet"; then
@@ -343,7 +343,7 @@ hostnet_fix_rules() {
     return 0
 }
 
-# 把 Android 侧的网络现场写进日志（每次开机一次；失败时再写一次）。
+# Write Android's network state to the log (once per boot; once more on failure).
 net_diag_android() {
     {
         echo "=== android net diag $(date '+%F %T') ==="
@@ -359,8 +359,8 @@ net_diag_android() {
     } >> "$LOG" 2>&1
 }
 
-# Android 侧 DNS 自检：宿主有 IP、网关也通，但应用打不开时，先重设 DNS；
-# 还不行就安全地重连一次 Wi-Fi（不重载模块），并留下现场日志。
+# Android DNS self-check: host has an IP and the gateway is reachable but apps can't load: reset DNS first;
+# if that doesn't help, safely reconnect Wi-Fi once (no module reload) and leave a state log.
 net_android_dns_bad() {
     _o=$(adb_sh 'ping -c 1 -W 2 www.baidu.com 2>&1' 2>/dev/null) || true
     case "$_o" in
@@ -377,15 +377,15 @@ net_android_ip_bad() {
     return 1
 }
 
-# 唤醒后仍然没网：不重载模块，后台每分钟做一次干净的射频循环 + 自动连接，最多 10 次。
-# 全程无人值守；用户打开 Wi-Fi 页/连接时会和它串行，不会互相打断。
+# Still no internet after wake-up: without reloading modules, do a clean radio cycle + auto-connect in the background every minute, at most 10 times.
+# Fully unattended; when the user opens the Wi-Fi page / connects, it serialises with them, neither interrupts the other.
 wifi_autorecover_loop() {
     [ -f "$W/wifi.autorecover" ] && return 0
     echo $$ > "$W/wifi.autorecover" 2>/dev/null || return 0
     _i=0
     while [ "$_i" -lt 6 ]; do
         sleep 60
-        # 用户关了 Wi-Fi / 正在传书安装 / 又休眠了：不要打扰
+        # User turned Wi-Fi off / transfer or install in progress / asleep again: don't interfere
         [ -f "$SYS/wifi.off" ] && break
         [ -f "$W/sleeping" ] && continue
         [ -f "$W/fwd.id" ] && continue
@@ -422,8 +422,8 @@ net_selfcheck() {
     if command -v nc >/dev/null 2>&1; then
         nc -w 3 223.5.5.5 53 </dev/null >/dev/null 2>&1 || _tcpbad=1
     fi
-    # 只有 ICMP 和 TCP 都失败（或没有 nc 时 ICMP 失败）才认为链路有问题；
-    # 有些网络封 ICMP 但 TCP 正常，不能因此断开重连。
+    # Only when both ICMP and TCP fail (or ICMP fails without nc) is the link considered broken;
+    # some networks block ICMP but TCP works, which must not cause a disconnect / reconnect.
     if [ "$_pingbad" = 1 ] && { [ "$_tcpbad" = 1 ] || ! command -v nc >/dev/null 2>&1; }; then
         t "net: host cannot reach 223.5.5.5 (icmp=$_pingbad tcp=$_tcpbad)"
         _hostbad=1
@@ -431,14 +431,14 @@ net_selfcheck() {
     if [ "$_hostbad" = 0 ] && ! net_android_ip_bad && ! net_android_dns_bad; then return 0; fi
     t "net: Android/network is not usable (hostbad=$_hostbad), reapplying"
     type dns_apply >/dev/null 2>&1 && ( dns_apply ) </dev/null >>"$LOG" 2>&1 || true
-    # 不再 flushdefaultif：netd 的 resolver 命令在唤醒后可能死循环。
+    # No more flushdefaultif: netd's resolver command can loop forever after wake-up.
     sleep 2
     _pingbad=0; ping -c 1 -W 2 223.5.5.5 >/dev/null 2>&1 || _pingbad=1
     _tcpbad=0
     if command -v nc >/dev/null 2>&1; then nc -w 3 223.5.5.5 53 </dev/null >/dev/null 2>&1 || _tcpbad=1; fi
     if [ "$_pingbad" = 0 ] || { [ "$_tcpbad" = 0 ] && command -v nc >/dev/null 2>&1; }; then _hostbad=0; fi
     if [ "$_hostbad" = 0 ] && ! net_android_ip_bad && ! net_android_dns_bad; then t "net: fixed after DNS reapply"; return 0; fi
-    # 传书 / 安装 / 编译中不要断网；只重设 DNS，等下一次唤醒再试
+    # Don't drop the network during transfer / install / compile; only reset DNS, retry at the next wake-up
     if [ -f "$W/fwd.id" ] || alive "$W/installing" || [ -f "$W/compile.lock" ]; then
         t "net: DNS still failing but transfer/install busy, skip reconnect"
         return 0
@@ -450,8 +450,8 @@ net_selfcheck() {
         return 0
     fi
     echo "$_now" > "$W/net.selfcheck.ts" 2>/dev/null || true
-    # 不在 Android 醒着时自动做 WMT 射频循环：会触发 netd/EthernetNetworkFactory
-    # 用户态死循环，严重时 system_server Watchdog 重启。
+    # Don't do WMT radio cycles automatically while Android is awake: it triggers a netd/EthernetNetworkFactory
+    # user-space infinite loop, in bad cases a system_server Watchdog restart.
     t "net: network still unusable, skip automatic radio reset (stability)"
     sleep 2
     _pingbad=0; ping -c 1 -W 2 223.5.5.5 >/dev/null 2>&1 || _pingbad=1
@@ -467,8 +467,8 @@ net_selfcheck() {
     fi
 }
 
-# 进 Android 后把 Wi-Fi 拉起来：接口在、已有地址就直接用；接口没了只做 WMT 上电，
-# 否则只做一次 kobo_wifi_set 1（supplicant + DHCP），不会动模块。
+# Bring Wi-Fi up after entering Android: if the interface exists and has an address, use it; if the interface is gone, only WMT power-on;
+# otherwise just one kobo_wifi_set 1 (supplicant + DHCP), modules untouched.
 wifi_boot_ensure() {
     [ -f "$SYS/wifi.off" ] && return 0
     dev=$(kobo_wifi_if)
@@ -479,9 +479,9 @@ wifi_boot_ensure() {
         return 0
     fi
     if [ ! -d "/sys/class/net/$dev" ]; then
-        # Kobo 系统里关掉 Wi-Fi 时 wlan0 本来就不存在。这里不能重载 MTK 模块：
-        # 用户实测在“Wi-Fi 关闭”状态下重载会 insmod 失败并导致整机重启/闪退。
-        # 保持关闭；用户从 Kobo 或 VeraDroid 打开 Wi-Fi 后再恢复。
+        # With Wi-Fi off in the Kobo system, wlan0 simply doesn't exist. Don't reload the MTK modules here:
+        # a user found that reloading while "Wi-Fi off" makes insmod fail and reboots / crashes the whole device.
+        # Stay off; recover once the user turns Wi-Fi on from Kobo or VeraDroid.
         t "wifi: boot ensure: $dev missing (Kobo Wi-Fi off?), leaving it off"
         return 1
     fi
@@ -498,9 +498,9 @@ wifi_boot_ensure() {
     hostnet_write 2>/dev/null || true
     type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
     t "wifi: boot ensure done ip=$(kobo_wifi_ip)"
-    # 让传输页/面板立刻拿到这次租约的 IP（status 文件可能是重装前留下的旧地址）
+    # Give the Transfer page / panel this lease's IP right away (the status file may hold an old address from before the reinstall)
     type status_write >/dev/null 2>&1 && status_write
-    # Android 刚起来时 adb_sh / netd 还没稳，等 20 秒再自检
+    # Android has just started, adb_sh / netd are not settled yet: wait 20 s before the self-check
     ( sleep 20; net_selfcheck ) </dev/null >>"$LOG" 2>&1 &
 }
 
@@ -517,6 +517,6 @@ net_start() {
         echo 1048576 > /proc/sys/net/core/rmem_max 2>/dev/null || true
         echo 1048576 > /proc/sys/net/core/wmem_max 2>/dev/null || true
     fi
-    # 开机时网络可能已经在线：hostnet 里除了 iface/addr 也要有当前 DNS
+    # At boot the network may already be online: hostnet needs the current DNS besides iface/addr
     type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
 }

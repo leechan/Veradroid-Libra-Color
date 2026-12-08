@@ -13,7 +13,7 @@
     <uses-permission android:name="android.permission.DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.CLEAR_APP_USER_DATA" />
     <uses-permission android:name="android.permission.CLEAR_APP_CACHE" />
-    <!-- 管理网页“清除缓存”（单个应用）：PackageManager.deleteApplicationCacheFiles 要它，平台签名的特权应用可以拿到 -->
+    <!-- "Clear cache" (single app) in the admin web page: PackageManager.deleteApplicationCacheFiles needs it; a platform-signed privileged app can get it -->
     <uses-permission android:name="android.permission.DELETE_CACHE_FILES" />
     <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
@@ -26,7 +26,7 @@
     <uses-permission android:name="android.permission.REMOVE_TASKS" />
     <uses-permission android:name="android.permission.INJECT_EVENTS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- 状态栏占位窗口与三大金刚键（TYPE_NAVIGATION_BAR）：系统按真正系统栏让位 -->
+    <!-- status bar placeholder window and the three-button nav bar (TYPE_NAVIGATION_BAR): the system makes room as for a real system bar -->
     <uses-permission android:name="android.permission.STATUS_BAR_SERVICE" />
     <uses-permission android:name="android.permission.INTERNAL_SYSTEM_WINDOW" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -36,7 +36,7 @@
     <uses-permission android:name="android.permission.WRITE_MEDIA_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
-    <!-- 方块风格首页的 Android 小部件卡片（AppWidgetHost）：平台签名的特权应用可以直接绑定 -->
+    <!-- Android widget cards on the block-style home (AppWidgetHost): a platform-signed privileged app can bind them directly -->
     <uses-permission android:name="android.permission.BIND_APPWIDGET" />
     <application
         android:label="VeraDroid"
@@ -60,7 +60,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-        <!-- 盖在当前应用上面的设置（下拉面板 / 宿主的“设置”）：自己的任务，返回 / ✕ 回到原来的应用 -->
+        <!-- settings overlaid on the current app (pull-down panel / the host's "Settings"): its own task; Back / ✕ returns to the original app -->
         <activity
             android:name=".SettingsActivity"
             android:taskAffinity="com.veradroid.home.settings"
@@ -138,8 +138,8 @@
             android:theme="@android:style/Theme.Holo.Light.NoActionBar"
             android:screenOrientation="nosensor"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />
-        <!-- 系统里没有“设置”应用：应用在没网时打开系统的 Wi-Fi 设置（Settings.ACTION_WIFI_SETTINGS 等）会因为
-             ActivityNotFoundException 直接闪退（用户诊断：多看 com.duokan.reader 书架的“去联网”）。由这一页接住。 -->
+        <!-- there is no "Settings" app in the system: apps that open the system Wi-Fi settings when offline (Settings.ACTION_WIFI_SETTINGS etc.) crash right away with
+             ActivityNotFoundException (user diagnosis: "Go online" on the Duokan com.duokan.reader bookshelf). This page handles it. -->
         <activity
             android:name=".WifiActivity"
             android:exported="true"
@@ -221,7 +221,7 @@
             android:taskAffinity="com.veradroid.home.switcher"
             android:screenOrientation="nosensor"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />
-        <!-- feat/parity-gaps：显示与刷新 / 系统与性能、锁屏密码、屏保挑选 -->
+        <!-- feat/parity-gaps: Display & refresh / System & performance, lock screen password, screensaver picker -->
         <activity
             android:name=".HostSettingsActivity"
             android:exported="true"

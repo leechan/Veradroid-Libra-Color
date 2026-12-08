@@ -12,25 +12,25 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 每个应用的显示设置，宿主那一半在 host/{pw6,k49,legacy}/boot/lib/appprof.sh（三份相同）。
+ * Per-app display settings; the host half is host/{pw6,k49,legacy}/boot/lib/appprof.sh (three identical copies).
  *
- * 宿主管设置：内置推荐（boot/appprofiles.conf）+ 用户自己存的（$SYS/settings.apps，和 settings.conf 放在一起，升级不动），
- * 合并后的表发布在 /dev/kfb/appprof（"包名 b|u|ub spec"，b 内置、u 用户、ub 用户的盖住了内置的，spec 为 "-" = 全跟随全局）。
- * 桌面只负责：前台应用变了告诉宿主（"fg 包名"）、点开应用前先说一声（"fg" + 显示桥的 LAUNCH）、把用户改的存过去（"appset"）。
+ * The host owns the settings: built-in recommendations (boot/appprofiles.conf) + the user's own ($SYS/settings.apps, next to settings.conf, untouched by upgrades);
+ * the merged table is published at /dev/kfb/appprof ("package b|u|ub spec": b built-in, u user, ub user overriding built-in; spec "-" = all follow global).
+ * The launcher only: tells the host when the foreground app changes ("fg package"), announces before opening an app ("fg" + the display bridge's LAUNCH), and passes on what the user changed ("appset").
  *
- * 老宿主没有 /dev/kfb/appprof：退回以前的做法（桌面自己存 appdisp_包名，打开应用时发 appdisp）。
+ * Old hosts have no /dev/kfb/appprof: fall back to the old way (the launcher stores appdisp_<package> itself and sends appdisp when opening the app).
  */
 final class AppProf {
     private AppProf() { }
 
     static final String TABLE = HostLink.KFB + "appprof";
-    /** 冷启动时显示桥最多替应用挡多久的纯色启动窗口（epd.c LAUNCH） */
+    /** How long at most the display bridge hides an app's solid-colour starting window on cold start (epd.c LAUNCH) */
     static final int LAUNCH_MS = 5000;
 
-    /** 宿主认得每个应用的显示设置（appprof.sh）。 */
+    /** The host understands per-app display settings (appprof.sh). */
     static boolean host() { return new File(TABLE).exists(); }
 
-    /** 合并后的表：包名（可以以 * 结尾 = 前缀）→ {来源 b|u, spec} */
+    /** Merged table: package (may end with * = prefix) → {source b|u, spec} */
     static Map<String, String[]> table() {
         Map<String, String[]> m = new LinkedHashMap<String, String[]>();
         try {
@@ -45,7 +45,7 @@ final class AppProf {
         return m;
     }
 
-    /** 这个应用现在的设置：{来源 b|u|"", spec（"" = 跟随全局）}；用户的 > 内置精确 > 内置前缀（最长的） */
+    /** This app's current settings: {source b|u|"", spec ("" = follow global)}; user > built-in exact > built-in prefix (longest) */
     static String[] lookup(Map<String, String[]> t, String pkg) {
         String[] hit = t.get(pkg);
         if (hit == null) {
@@ -61,7 +61,7 @@ final class AppProf {
         return new String[] { hit[0], "-".equals(hit[1]) ? "" : hit[1] };
     }
 
-    /** 内置推荐里有没有这个应用（用户全选“跟随”时要存成 "-"，否则内置的会回来） */
+    /** Whether the built-in recommendations include this app (when the user sets everything to "Default" it must be saved as "-", otherwise the built-in one comes back) */
     static boolean builtin(Map<String, String[]> t, String pkg) {
         String[] b = t.get(pkg);
         if (b != null && b[0].indexOf('b') >= 0) return true;
@@ -82,28 +82,28 @@ final class AppProf {
         return m;
     }
 
-    /** 一行说明：灰度最准 · 每 6 页全刷 · 快速滑动 */
+    /** One-line description: Best greyscale · Full refresh every 6 pages · Fast scrolling */
     static String summary(String spec) {
         Map<String, String> m = parse(spec);
         List<String> l = new ArrayList<String>();
         String md = m.get("KFB_MODE");
-        if (md != null) l.add("0".equals(md) ? "均衡" : "1".equals(md) ? "灰度最准" : "2".equals(md) ? "最快" : "自动");
+        if (md != null) l.add("0".equals(md) ? L.s("Balanced", "均衡") : "1".equals(md) ? L.s("Best greyscale", "灰度最准") : "2".equals(md) ? L.s("Fastest", "最快") : L.s("Auto", "自动"));
         String f = m.get("KFB_FLASH");
-        if (f != null) l.add("0".equals(f) ? "不全刷" : "1".equals(f) ? "每页全刷" : "每 " + f + " 页全刷");
-        if (m.containsKey("KFB_CONTRAST")) l.add("对比度 " + m.get("KFB_CONTRAST"));
+        if (f != null) l.add("0".equals(f) ? L.s("No full refresh", "不全刷") : "1".equals(f) ? L.s("Full refresh every page", "每页全刷") : L.s("Full refresh every ", "每 ") + f + L.s(" pages", " 页全刷"));
+        if (m.containsKey("KFB_CONTRAST")) l.add(L.s("Contrast ", "对比度 ") + m.get("KFB_CONTRAST"));
         String s = m.get("KFB_SCROLLDU");
-        if (s != null) l.add("0".equals(s) ? "快速滑动关" : "快速滑动");
+        if (s != null) l.add("0".equals(s) ? L.s("Fast scrolling off", "快速滑动关") : L.s("Fast scrolling", "快速滑动"));
         String im = m.get("KFB_IMG");
-        if (im != null) l.add("0".equals(im) ? "图片灰度关" : "图片灰度");
-        if (m.containsKey("KFB_LIGHTF")) l.add("浅色过滤");
-        if (m.containsKey("KFB_DARKEN")) l.add("深色加深");
-        if (m.containsKey("KFB_ANIM_MODE")) l.add("0".equals(m.get("KFB_ANIM_MODE")) ? "无翻页动画" : "翻页动画");
-        if (m.containsKey("KFB_ECLIPSE")) l.add("0".equals(m.get("KFB_ECLIPSE")) ? "夜间波形关" : "夜间波形");
-        if (m.containsKey("KFB_DARKCRUSH")) l.add("0".equals(m.get("KFB_DARKCRUSH")) ? "暗底压黑关" : "暗底压黑 " + m.get("KFB_DARKCRUSH"));
-        if (m.containsKey("KFB_HEAVY_FLASH")) l.add("0".equals(m.get("KFB_HEAVY_FLASH")) ? "大图全刷关" : "大图全刷");
-        if (m.containsKey("KFB_GCN") && !"0".equals(m.get("KFB_GCN"))) l.add("每 " + m.get("KFB_GCN") + " 次局刷清屏");
-        if ("1".equals(m.get("KFB_NEWWIN"))) l.add("切窗清屏");
-        if (l.isEmpty()) return "跟随全局";
+        if (im != null) l.add("0".equals(im) ? L.s("Image greyscale off", "图片灰度关") : L.s("Image greyscale", "图片灰度"));
+        if (m.containsKey("KFB_LIGHTF")) l.add(L.s("Light filter", "浅色过滤"));
+        if (m.containsKey("KFB_DARKEN")) l.add(L.s("Darken", "深色加深"));
+        if (m.containsKey("KFB_ANIM_MODE")) l.add("0".equals(m.get("KFB_ANIM_MODE")) ? L.s("No page-turn animation", "无翻页动画") : L.s("Page-turn animation", "翻页动画"));
+        if (m.containsKey("KFB_ECLIPSE")) l.add("0".equals(m.get("KFB_ECLIPSE")) ? L.s("Night waveform off", "夜间波形关") : L.s("Night waveform", "夜间波形"));
+        if (m.containsKey("KFB_DARKCRUSH")) l.add("0".equals(m.get("KFB_DARKCRUSH")) ? L.s("Dark crush off", "暗底压黑关") : L.s("Dark crush ", "暗底压黑 ") + m.get("KFB_DARKCRUSH"));
+        if (m.containsKey("KFB_HEAVY_FLASH")) l.add("0".equals(m.get("KFB_HEAVY_FLASH")) ? L.s("Full refresh for large images off", "大图全刷关") : L.s("Full refresh for large images", "大图全刷"));
+        if (m.containsKey("KFB_GCN") && !"0".equals(m.get("KFB_GCN"))) l.add(L.s("Clear screen every ", "每 ") + m.get("KFB_GCN") + L.s(" partial refreshes", " 次局刷清屏"));
+        if ("1".equals(m.get("KFB_NEWWIN"))) l.add(L.s("Clear on window switch", "切窗清屏"));
+        if (l.isEmpty()) return L.s("Follow global", "跟随全局");
         StringBuilder b = new StringBuilder();
         for (String x : l) { if (b.length() > 0) b.append(" · "); b.append(x); }
         return b.toString();
@@ -111,18 +111,18 @@ final class AppProf {
 
     static void fg(String pkg) { HostLink.cmd("fg " + pkg); }
 
-    /** 桌面自己要打开一个应用（点图标 / 切换应用 / 宿主的 ctl/app）：先换好显示参数，再让显示桥挡住纯色的启动窗口。 */
+    /** The launcher itself is opening an app (icon tap / app switcher / host's ctl/app): switch the display parameters first, then let the display bridge hide the solid-colour starting window. */
     static void launching(String pkg) {
         if (!host()) return;
         HostLink.epd("LAUNCH " + LAUNCH_MS);
         fg(pkg);
-        // 记下宿主现在按哪个应用设置的：任务栈通知漏了（或应用秒退）时，回桌面照样会发 "fg home" 把密度换回来
-        // （以前这里不记，profPkg 还是 "home"，回来时以为没变，多看的密度留了 30 秒）
+        // Record which app the host is now configured for: if the task-stack notification is missed (or the app exits instantly), going home still sends "fg home" to restore the density
+        // (this wasn't recorded before, so profPkg stayed "home", returning looked unchanged, and Duokan's density lingered for 30 s)
         HostService.profPkg = pkg;
         if (wantsDensity(pkg)) awaitHost(pkg);
     }
 
-    /** 宿主要给这个应用换显示密度（appprof.sh 发布的 density.apps：内置表里带 DENSITY 的包名，可以以 * 结尾）。老宿主没有这个文件。 */
+    /** The host wants to change the display density for this app (density.apps published by appprof.sh: packages with DENSITY in the built-in table, may end with *). Old hosts lack this file. */
     static boolean wantsDensity(String pkg) {
         try {
             BufferedReader r = new BufferedReader(new FileReader(HostLink.KFB + "density.apps"));
@@ -138,8 +138,8 @@ final class AppProf {
     }
 
     /**
-     * 等宿主处理完这次 "fg"（它把包名写进 density.fg）再 startActivity：系统密度在应用的 Activity 建起来之前就换好，
-     * 不然 Activity 先按旧密度建、马上又整个重建一次（多看冷启动多出一帧黑屏、慢 1–2 秒，PW6 实测）。平时约 0.1 秒，最多等 0.5 秒。
+     * Wait until the host has handled this "fg" (it writes the package name to density.fg) before startActivity: the system density is switched before the app's Activity is created,
+     * otherwise the Activity is built at the old density and immediately rebuilt (Duokan cold start got an extra black frame and was 1–2 s slower, measured on PW6). Usually about 0.1 s, waits at most 0.5 s.
      */
     static void awaitHost(String pkg) {
         long end = android.os.SystemClock.uptimeMillis() + 500;
@@ -155,10 +155,10 @@ final class AppProf {
         }
     }
 
-    /** spec："" = 删掉用户的（回到内置推荐 / 全局），"-" = 全跟随，否则 KEY=v;KEY=v */
+    /** spec: "" = delete the user's (back to built-in recommendation / global), "-" = all follow global, otherwise KEY=v;KEY=v */
     static void save(String pkg, String spec) { HostLink.cmd("appset " + pkg + "|" + spec); }
 
-    /** 老版本桌面存在自己偏好里的 appdisp_包名：交给宿主一次，之后删掉（宿主的文件升级不动，桌面数据清了也还在） */
+    /** appdisp_<package> stored in the prefs by old launcher versions: hand it to the host once, then delete it (the host's file survives upgrades and clearing the launcher's data) */
     static void migrate(Context c) {
         if (!host()) return;
         try {

@@ -79,12 +79,12 @@ public class DecoderTest {
         List<PinyinDecoder.Cand> p = dec.predict(nihao, "你好", 20);
         List<String> pt = new ArrayList<String>();
         for (PinyinDecoder.Cand c : p) pt.add(c.text);
-        check(pt.contains("吗") && pt.size() >= 10, "联想 after 你好: " + pt);
+        check(pt.contains("吗") && pt.size() >= 10, "prediction after 你好: " + pt);
         dec.decode("weixin", -1);
         p = dec.predict(dec.get(0).lastId(), "微信", 20);
         pt.clear();
         for (PinyinDecoder.Cand c : p) pt.add(c.text);
-        check(pt.contains("公众号"), "联想 after 微信: " + pt);
+        check(pt.contains("公众号"), "prediction after 微信: " + pt);
 
         // learning: a word further down becomes first after it is chosen a few times
         String low = cands("shiji", -1, 8).get(3);
@@ -101,7 +101,7 @@ public class DecoderTest {
         PinyinDecoder.Cand own = dec.get(0);
         check(own.lastId() == -1 && dec.syllables(own).length == 4, "own phrase keeps its syllables");
         p = dec.predict(-1, "维迪罗书", 10);
-        check(!p.isEmpty() && p.get(0).text.equals("真好"), "user 联想 pair");
+        check(!p.isEmpty() && p.get(0).text.equals("真好"), "user prediction pair");
         // save / load round trip
         StringWriter w = new StringWriter();
         u.save(w);

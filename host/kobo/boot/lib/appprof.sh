@@ -1,26 +1,26 @@
-# 每个应用的显示设置（per-app display profiles）。host/pw6、host/k49、host/legacy 三份完全相同（tests/run-static.sh 核对），
-# 机型差别只在各自 settings.sh 里有没有那些键 / 显示桥认不认那些命令：认不了的键写进去也只是没人用。
+# Per-app display profiles. host/pw6, host/k49 and host/legacy have identical copies (checked by tests/run-static.sh);
+# model differences are only whether each settings.sh has those keys / whether the display bridge accepts those commands: unsupported keys are written but simply unused.
 #
-# 前台信号：VeraHome 的 TaskStackListener（任务栈一变系统就通知，不轮询、不跑 dumpsys）发命令 "fg <包名>"；
-#   桌面自己点开应用时在 startActivity 之前先发一次（应用画第一帧前就换好）。桌面 / 设置 = "fg home"。
-#   同一个包重复发、或者换了应用但结果参数一样：什么都不做（不发 SET，显示桥不重画）。
-# 文件：
-#   $VD/boot/appprofiles.conf  内置推荐（随版本更新，只读）："<包名>[*] KEY=v;KEY=v  # 注释"，末尾 * = 前缀匹配
-#   $SYS/settings.apps         用户自己的（和 settings.conf 放在一起，升级不动）："<包名> KEY=v;KEY=v"；"<包名> -" = 全跟随全局
-#                              （有内置推荐的应用，用户选“全部跟随”时就是这一行）。用户的一行整体代替内置的那一行。
-#   $X/appprof                 合并后的表，给桌面看（容器里 /dev/kfb/appprof）："<包名> b|u|ub <spec>"（b 内置、u 用户、ub 用户的盖住了内置的；spec 空 = -）
-#   $SYS/settings.app          当前前台应用实际生效的参数（settings_load 最后读；以前 cmd.sh appdisp 写的就是它）
-# 命令（cmd.sh）：
-#   fg <pkg>|home              前台变了
-#   appset <pkg>|<spec>        存用户的设置（spec 空 = 删掉这一行，回到内置推荐 / 全局；"-" = 全跟随）；"appset *|" 全部清掉
+# Foreground signal: VeraHome's TaskStackListener (notified by the system on task stack changes; no polling, no dumpsys) sends the command "fg <package>";
+#   when the launcher opens an app itself it sends one before startActivity (switched before the app draws its first frame). Launcher / settings = "fg home".
+#   Same package sent again, or a different app with identical resulting parameters: do nothing (no SET, display bridge doesn't redraw).
+# Files:
+#   $VD/boot/appprofiles.conf  built-in recommendations (updated with releases, read-only): "<package>[*] KEY=v;KEY=v  # comment", trailing * = prefix match
+#   $SYS/settings.apps         the user's own (next to settings.conf, untouched by upgrades): "<package> KEY=v;KEY=v"; "<package> -" = follow global for everything
+#                              (for apps with a built-in recommendation, this is the line when the user picks "follow all"). A user line replaces the built-in line entirely.
+#   $X/appprof                 merged table for the launcher (/dev/kfb/appprof in the container): "<package> b|u|ub <spec>" (b built-in, u user, ub user overriding built-in; empty spec = -)
+#   $SYS/settings.app          parameters actually in effect for the current foreground app (read last by settings_load; formerly written by cmd.sh appdisp)
+# Commands (cmd.sh):
+#   fg <pkg>|home              foreground changed
+#   appset <pkg>|<spec>        save the user's setting (empty spec = delete the line, back to built-in / global; "-" = follow all); "appset *|" clears everything
 APPPROF_RE='^KFB_(CONTRAST|DITHER|FLASH|INVERT|LIGHTF|DARKEN|MODE|SETTLE|HOLD|SMOOTH|PACE|CLEAN|REAGL_MIN|SETTLE2|SCROLLDU|IMG|SCROLLDELAY|SCROLLSTYLE|GCN|NEWWIN|MONO|MAXDEFER|FLIPINPUT|ECLIPSE|DARKCRUSH|HEAVY_FLASH|IMG_DITHER|ANIM_MODE|ANIM_DIR|ANIM_STEPS|ANIM_MIN)=[0-9.]{1,6}$'
 
 appprof_valid_pkg() { case "$1" in ''|*[!A-Za-z0-9._]*) return 1 ;; esac; [ ${#1} -le 200 ]; }
 
-# 把 "K=v;K=v" 过滤成 settings.app 的行（只留白名单里的键和数字值）
+# Filter "K=v;K=v" into settings.app lines (only whitelisted keys with numeric values)
 appprof_lines() { printf '%s\n' "$1" | tr ';' '\n' | grep -E "$APPPROF_RE"; }
 
-# 合并表：用户的一行盖掉内置的同名一行；内置的前缀行（com.foo.*）照原样列出，桌面自己按前缀匹配
+# Merged table: a user line overrides the built-in line with the same name; built-in prefix lines (com.foo.*) are listed as is, the launcher does prefix matching itself
 appprof_publish() {
     set --; for ap_f in "$VD/boot/appprofiles.conf" "$SYS/settings.apps"; do [ -f "$ap_f" ] && set -- "$@" "$ap_f"; done
     [ $# -gt 0 ] || set -- /dev/null
@@ -32,29 +32,31 @@ appprof_publish() {
          END { for (i = 1; i <= n; i++) { p = ord[i]; if (p in u) print p, (p in b ? "ub" : "u"), u[p]; else print p, "b", b[p] } }' \
         "$@" 2>/dev/null > $X/appprof.tmp
     chmod 644 $X/appprof.tmp 2>/dev/null; mv -f $X/appprof.tmp $X/appprof
-    # “应用优化”页（VeraHome）认的开关：KEY|标题|选项=值,...（页面自己加“跟随”；同名的盖掉页面内置的那一项）。
-    # 每个模块写自己那一份 $X/appknobs.d/<模块>，这里合成 $X/appknobs。显示桥的是 appknobs.d/epd
+    # Knobs understood by the "App optimization" page (VeraHome): KEY|title|label=value,... (the page adds "Follow" itself; same key overrides the page's built-in item).
+    # Each module writes its own $X/appknobs.d/<module>, merged here into $X/appknobs. The display bridge's is appknobs.d/epd
+    # Labels are in the UI language (UI_LANG), read fresh from settings.conf because this also runs from cmd.sh (appset)
+    UI_LANG=$(sed -n 's/^UI_LANG=//p' "$SYS/settings.conf" 2>/dev/null | tail -n 1)
     mkdir -p $X/appknobs.d
     printf '%s\n' \
-        'KFB_SCROLLSTYLE|滚动方式|跟手快刷=1,停下再刷=2' \
-        'KFB_SCROLLDELAY|滚动后补刷|0.5 秒后=500,1 秒后=1000,1.5 秒后=1500,不用触摸滚动=0' \
-        'KFB_FLIPINPUT|按页全刷只算手动翻页|是=1000,否（画面自己变也算）=0' \
-        'KFB_GCN|界面残影定时全刷|关=0,每 20 次刷新=20,每 30 次刷新=30,每 50 次刷新=50' \
-        'KFB_NEWWIN|打开时整屏刷新|关=0,开=1' \
-        'KFB_ECLIPSE|夜间原生波形（Eclipse）|开=1,关=0' \
-        'KFB_DARKCRUSH|暗底压纯黑|关=0,轻=24,标准=36,强=48' \
-        'KFB_HEAVY_FLASH|大图后自动清残影|开=1,关=0' \
-        'KFB_IMG_DITHER|插图智能抖动|开=1,关=0' \
-        'KFB_MONO|快刷黑白分明|关=0,开=128' \
-        'KFB_MAXDEFER|画面最长等待|0.6 秒=600,1.2 秒=1200,不限=0' > $X/appknobs.d/epd.tmp 2>/dev/null \
+        "KFB_SCROLLSTYLE|$(L 'Scrolling|Follow finger=1,Refresh when stopped=2' '滚动方式|跟手快刷=1,停下再刷=2')" \
+        "KFB_SCROLLDELAY|$(L 'Refresh after scrolling|After 0.5 s=500,After 1 s=1000,After 1.5 s=1500,No touch scrolling=0' '滚动后补刷|0.5 秒后=500,1 秒后=1000,1.5 秒后=1500,不用触摸滚动=0')" \
+        "KFB_FLIPINPUT|$(L 'Page-count full refresh counts manual page turns only|Yes=1000,No (screen changes count too)=0' '按页全刷只算手动翻页|是=1000,否（画面自己变也算）=0')" \
+        "KFB_GCN|$(L 'Timed full refresh for UI ghosting|Off=0,Every 20 refreshes=20,Every 30 refreshes=30,Every 50 refreshes=50' '界面残影定时全刷|关=0,每 20 次刷新=20,每 30 次刷新=30,每 50 次刷新=50')" \
+        "KFB_NEWWIN|$(L 'Full refresh on open|Off=0,On=1' '打开时整屏刷新|关=0,开=1')" \
+        "KFB_ECLIPSE|$(L 'Native night waveform (Eclipse)|On=1,Off=0' '夜间原生波形（Eclipse）|开=1,关=0')" \
+        "KFB_DARKCRUSH|$(L 'Crush dark backgrounds to black|Off=0,Light=24,Standard=36,Strong=48' '暗底压纯黑|关=0,轻=24,标准=36,强=48')" \
+        "KFB_HEAVY_FLASH|$(L 'Auto-clear ghosting after large images|On=1,Off=0' '大图后自动清残影|开=1,关=0')" \
+        "KFB_IMG_DITHER|$(L 'Smart dithering for illustrations|On=1,Off=0' '插图智能抖动|开=1,关=0')" \
+        "KFB_MONO|$(L 'Crisp black and white in fast refresh|Off=0,On=128' '快刷黑白分明|关=0,开=128')" \
+        "KFB_MAXDEFER|$(L 'Max frame wait|0.6 s=600,1.2 s=1200,No limit=0' '画面最长等待|0.6 秒=600,1.2 秒=1200,不限=0')" > $X/appknobs.d/epd.tmp 2>/dev/null \
         && mv -f $X/appknobs.d/epd.tmp $X/appknobs.d/epd
     cat $X/appknobs.d/* 2>/dev/null | grep -v '^[[:space:]]*$' > $X/appknobs.tmp; chmod 644 $X/appknobs.tmp 2>/dev/null; mv -f $X/appknobs.tmp $X/appknobs
-    # 要换显示密度的包（内置表里带 DENSITY 的规则，可以以 * 结尾）：桌面打开它们之前等宿主换好密度（/dev/kfb/density.apps）
+    # Packages that need a display density change (built-in rules with DENSITY, may end in *): the launcher waits for the host to switch density before opening them (/dev/kfb/density.apps)
     awk '/^[ \t]*(#|$)/ { next } { sub(/[ \t]*#.*/, "") } $2 ~ /(^|;)DENSITY=/ { print $1 }' "$VD/boot/appprofiles.conf" > $X/density.apps.tmp 2>/dev/null
     chmod 644 $X/density.apps.tmp 2>/dev/null; mv -f $X/density.apps.tmp $X/density.apps
 }
 
-# 这个包现在该用的 spec（没有 = 空）：用户的精确匹配 > 内置精确匹配 > 内置前缀匹配（最长的前缀）
+# The spec this package should use now (empty if none): user exact match > built-in exact match > built-in prefix match (longest prefix)
 appprof_spec() {
     [ -s $X/appprof ] || appprof_publish
     awk -v p="$1" '
@@ -63,7 +65,7 @@ appprof_spec() {
         END { if (s != "-") print s }' $X/appprof 2>/dev/null
 }
 
-# 这个包生效的那一行来自哪里：b 内置 / u、ub 用户的 / 空 = 没有（前缀行都是内置的）
+# Where this package's effective line comes from: b built-in / u, ub user / empty = none (prefix lines are all built-in)
 appprof_src() {
     awk -v p="$1" '
         $1 == p { s = $2; exit }
@@ -71,29 +73,29 @@ appprof_src() {
         END { print s }' $X/appprof 2>/dev/null
 }
 
-# 告诉桌面这次 fg 处理完了（密度已经换好）：桌面打开要换密度的应用时，先等到这一行再 startActivity（AppProf.launching）
+# Tell the launcher this fg has been handled (density already switched): when opening an app needing a density change, the launcher waits for this line before startActivity (AppProf.launching)
 appprof_ack() { echo "$1" > $X/density.fg.tmp 2>/dev/null && chmod 644 $X/density.fg.tmp && mv -f $X/density.fg.tmp $X/density.fg; }
 
 appprof_fg() {
     ap_pkg=$1
     [ "$ap_pkg" = com.veradroid.home ] && ap_pkg=home
     [ "$ap_pkg" = home ] || appprof_valid_pkg "$ap_pkg" || return 0
-    # 同一个包：显示参数不动；密度照样核对一次（返回 Kindle 时换回了默认，解冻后再打开同一个应用要换回去；没变化就什么都不做）
+    # Same package: display parameters unchanged; still re-check density (returning to Kindle restores the default, so reopening the same app after thaw must switch back; no-op if unchanged)
     [ "$ap_pkg" = "$(cat $W/appprof.pkg 2>/dev/null)" ] && { appprof_density_fg "$ap_pkg"; appprof_ack "$ap_pkg"; return 0; }
     echo "$ap_pkg" > $W/appprof.pkg
-    # 显示密度先换（应用要在画第一帧之前拿到新的配置）；和下面的显示桥参数互不相干，“same as before”也照样要看
+    # Switch density first (the app must get the new configuration before drawing its first frame); independent of the display bridge parameters below, still checked even when "same as before"
     appprof_density_fg "$ap_pkg"
     appprof_ack "$ap_pkg"
     ap_spec=; [ "$ap_pkg" = home ] || ap_spec=$(appprof_spec "$ap_pkg")
     ap_new=$(appprof_lines "$ap_spec")
-    # 用户在全局里明确选了“不全刷”（settings.conf 里 KFB_FLASH=0）：内置推荐不能替他打开按页数全刷（0.96 用户反馈“更新后会黑屏全刷”）。
-    # 用户自己给这个应用存的设置（u / ub）照旧生效。
+    # The user explicitly chose "no full refresh" globally (KFB_FLASH=0 in settings.conf): built-in recommendations must not turn page-count full refresh back on for them (0.96 user report: "black full-screen flashes after update").
+    # Settings the user saved for this app themselves (u / ub) still apply.
     if [ -n "$ap_new" ] && grep -qx 'KFB_FLASH=0' "$SYS/settings.conf" 2>/dev/null && [ "$(appprof_src "$ap_pkg")" = b ]; then
         ap_new=$(printf '%s\n' "$ap_new" | grep -v '^KFB_FLASH=')
     fi
     ap_old=$(cat $SYS/settings.app 2>/dev/null)
     if [ "$ap_new" = "$ap_old" ]; then
-        # 参数没变也算换了窗口：KFB_NEWWIN=1 时照样让新应用的第一屏闪刷一次；桌面 / 应用之间切换时数页开关（FLIPCOUNT）照样要换
+        # Unchanged parameters still count as a window change: with KFB_NEWWIN=1 the new app's first screen still flashes once; the page-count switch (FLIPCOUNT) still changes between launcher and apps
         settings_load 2>/dev/null || true
         if [ "$ap_pkg" = home ]; then ap_msg="FLIPCOUNT 0
 COLORBOOST ${KFB_COLORBOOST_HOME:-35}"; else ap_msg="FLIPCOUNT 1
@@ -113,31 +115,31 @@ NEWWIN"
     t "app display $ap_pkg: ${ap_spec:-global}"
 }
 
-# 把 settings.app（已经写好）发给显示桥
-# 一次写进 FIFO（一次 open，一批命令；以前每条 epd_send 都要 fork 一次查进程，切换应用时多出约 100 ms）
+# Send settings.app (already written) to the display bridge
+# Written to the FIFO in one go (one open, one batch of commands; previously each epd_send forked a process check, adding ~100 ms on app switches)
 appprof_send() {
     settings_load 2>/dev/null || true
     [ -p $X/epd.fifo ] && alive $W/epd.pid || return 0
     ap_msg=$({ echo "SET $KFB_CONTRAST $KFB_DITHER $KFB_FLASH $KFB_INVERT $KFB_MODE $KFB_SETTLE ${KFB_LIGHTF:-0} ${KFB_DARKEN:-0}"
       echo "ANIM $KFB_ANIM_MODE $KFB_ANIM_DIR $KFB_ANIM_STEPS $KFB_ANIM_MIN"
       echo "HOLD ${KFB_HOLD:-70}"
-      # 桌面在前台时不数页（桌面换页、切标签不是读书翻页，用不着按页数全刷）
+      # Don't count pages while the launcher is in front (launcher paging / tab switching isn't book page turning; no need for page-count full refresh)
       [ -n "$ap_pkg" ] && { [ "$ap_pkg" = home ] && echo "FLIPCOUNT 0" || echo "FLIPCOUNT 1"; }
-      # 彩色饱和度：桌面的大块平涂色需要多一点（可配置），普通应用 / 阅读器保持原样
+      # Color saturation: the launcher's large flat color areas need a bit more (configurable); regular apps / readers stay as is
       if [ "$ap_pkg" = home ]; then echo "COLORBOOST ${KFB_COLORBOOST_HOME:-35}"; else echo "COLORBOOST ${KFB_COLORBOOST:-0}"; fi
-      # 换了前台应用（KFB_NEWWIN=1，按新应用的设置）：新应用的第一屏整屏闪刷一次
+      # Foreground app changed (KFB_NEWWIN=1, per the new app's settings): flash the new app's first screen once
       [ "${KFB_NEWWIN:-0}" = 1 ] && [ "$ap_newpkg" = 1 ] && echo NEWWIN
-      # legacy 的显示桥没有 PACE/CLEAN/REAGL/SETTLE2/SCROLLDU/IMG：那里的 settings.sh 不定义 epd_send_smooth，这几条就不发
+      # The legacy display bridge has no PACE/CLEAN/REAGL/SETTLE2/SCROLLDU/IMG: its settings.sh doesn't define epd_send_smooth, so these aren't sent
       if type epd_send_smooth >/dev/null 2>&1; then
           echo "PACE ${KFB_PACE:-0}"; echo "CLEAN ${KFB_CLEAN:-0}"; echo "REAGL ${KFB_REAGL_MIN:-35}"
           echo "SETTLE2 ${KFB_SETTLE2:-40}"; echo "SCROLLDU ${KFB_SCROLLDU:-0}"; echo "IMG ${KFB_IMG:-0}"
           echo "SCROLLDELAY ${KFB_SCROLLDELAY:-500}"; echo "SCROLLSTYLE ${KFB_SCROLLSTYLE:-1}"; echo "GCN ${KFB_GCN:-0}"; echo "MONO ${KFB_MONO:-0}"; echo "MAXDEFER ${KFB_MAXDEFER:-1200}"; echo "FLIPINPUT ${KFB_FLIPINPUT:-1000}"
           echo "ECLIPSE ${KFB_ECLIPSE:-1}"; echo "DARKCRUSH ${KFB_DARKCRUSH:-36}"; echo "HEAVYFLASH ${KFB_HEAVY_FLASH:-1}"; echo "IMGDITHER ${KFB_IMG_DITHER:-1}"
       elif type epd_scroll_lines >/dev/null 2>&1; then
-          epd_scroll_lines      # legacy：触摸滚动这几条它的显示桥也认（SCROLLWFM a2 / du 只有它有）
+          epd_scroll_lines      # legacy: its display bridge also accepts these touch-scroll lines (SCROLLWFM a2 / du only it has)
       fi; })
-    # 显示桥在上面的检查和这次写之间退出时，打开 FIFO 写会一直等读者：和 epd_send 一样限 3 秒（vd_timeout，common.sh），
-    # 不让命令监听（fg / appset）卡死。没有 vd_timeout 的老宿主照旧直接写。
+    # If the display bridge exits between the check above and this write, opening the FIFO would wait forever for a reader: limit to 3 s like epd_send (vd_timeout, common.sh),
+    # so the command listener (fg / appset) doesn't hang. Older hosts without vd_timeout still write directly.
     if type vd_timeout >/dev/null 2>&1; then vd_timeout 3 sh -c 'printf "%s\n" "$1" > "$2"' sh "$ap_msg" $X/epd.fifo
     else printf '%s\n' "$ap_msg" > $X/epd.fifo; fi
 }
@@ -157,27 +159,27 @@ appprof_set() {
     fi
     mv -f $SYS/settings.apps.tmp $SYS/settings.apps
     appprof_publish
-    # 正在前台的就是它：马上换上（不用等下次切换）
+    # It's the app currently in front: apply right away (no need to wait for the next switch)
     ap_cur=$(cat $W/appprof.pkg 2>/dev/null); rm -f $W/appprof.pkg
     [ -n "$ap_cur" ] && appprof_fg "$ap_cur"
     t "app display saved: $ap_p ${ap_s:-(default)}"
 }
 
-# 启动时：合并表发布出来；上次停在某个应用时留下的 settings.app 不带进新的一次（开机时前台是桌面）
+# At startup: publish the merged table; settings.app left over from the last app isn't carried into the new session (the launcher is in front at boot)
 appprof_init() { rm -f $SYS/settings.app $W/appprof.pkg; appprof_density_boot; appprof_publish; }
 
-# ---- 显示密度：规则里的 DENSITY=auto1080 | <数字>（只认内置表 appprofiles.conf，用户的设置存不了这个键）----
-# 多看（com.duokan.reader / com.duokan.einkreader）自己把阅读页的密度改成 320 × 屏宽 / 1080（PW6 1272 → 376），系统是 300：
-# 字按 376 画、版面按 300 排，右边和下面的字出了屏幕。它在前台时把系统密度临时换成同一个值（auto1080），离开就换回默认。
-# 实现：容器里 service call window（IWindowManager，原生程序，约 50 ms；wm density 要起 app_process，约 1 秒）
+# ---- Display density: DENSITY=auto1080 | <number> in rules (only the built-in table appprofiles.conf; user settings can't store this key) ----
+# Duokan (com.duokan.reader / com.duokan.einkreader) sets its reading page density itself to 320 x screen width / 1080 (PW6 1272 -> 376) while the system is 300:
+# text is drawn at 376 but laid out at 300, so text on the right and bottom runs off screen. While it is in front, temporarily switch the system density to the same value (auto1080); restore the default when it leaves.
+# Implementation: service call window in the container (IWindowManager, native binary, ~50 ms; wm density starts app_process, ~1 s)
 #   12 = setForcedDisplayDensityForUser(display, density, user)   13 = clearForcedDisplayDensityForUser(display, user)
 #   10 = getInitialDisplayDensity(display)                         6 = getInitialDisplaySize(display, out Point)
-# 系统会把强制密度存进 Settings.Secure display_density_forced（/data/system/users/0/settings_secure.xml），重启后还在：
-# 开机前（appprof_density_boot，容器起来之前）和停止后（stop.sh）都把它从文件里抹掉——留下一个 376 别的应用就全都变样。
-# $W/density.cur = 现在生效的强制密度（空 / 没有 = 默认）；只有值真的变了才调一次（一次前台变化最多一次密度变化）。
+# The system stores the forced density in Settings.Secure display_density_forced (/data/system/users/0/settings_secure.xml), which survives reboot:
+# before boot (appprof_density_boot, before the container starts) and after stop (stop.sh) it is wiped from the file -- a leftover 376 would change every other app.
+# $W/density.cur = forced density currently in effect (empty / missing = default); only called when the value actually changes (at most one density change per foreground change).
 APPPROF_DENSITY_SETTINGS="$SYS/data/system/users/0/settings_secure.xml"
 
-# 内置表里这个包的 DENSITY 值（精确匹配 > 最长前缀），没有就空
+# DENSITY value for this package in the built-in table (exact match > longest prefix), empty if none
 appprof_density_rule() {
     awk -v p="$1" '/^[ \t]*(#|$)/ { next }
         { sub(/[ \t]*#.*/, ""); k = $1; d = ""; n = split($2, a, ";")
@@ -187,38 +189,38 @@ appprof_density_rule() {
         END { print (hit ? ex : pd) }' "$VD/boot/appprofiles.conf" 2>/dev/null
 }
 
-# service call 的回复 "Result: Parcel(00000000 00000001 000004f8 000006a0 '....')" → 十进制的各个字（不含开头的异常码）
+# service call reply "Result: Parcel(00000000 00000001 000004f8 000006a0 '....')" -> each word in decimal (without the leading exception code)
 appprof_parcel_words() { sed -n 's/^Result: Parcel(\([0-9a-f ]*\).*/\1/p' | awk '{ for (i = 2; i <= NF; i++) print $i }' | while read -r w; do echo $((0x$w)); done; }
-appprof_wm() { type vd_in >/dev/null 2>&1 || return 1; ad_in=$(vd_in) || return 1; vd_timeout 3 $ad_in /system/bin/service call window "$@" 2>/dev/null; }   # Android 没在跑：什么都不做
+appprof_wm() { type vd_in >/dev/null 2>&1 || return 1; ad_in=$(vd_in) || return 1; vd_timeout 3 $ad_in /system/bin/service call window "$@" 2>/dev/null; }   # Android not running: do nothing
 
-# 这个包要的密度（数字）；空 = 默认。auto1080 = 320 × 屏宽 / 1080 舍去小数（屏宽取 Android 的原始显示宽度，开机后算一次）
+# Density this package needs (number); empty = default. auto1080 = 320 x screen width / 1080, truncated (screen width = Android's initial display width, computed once after boot)
 appprof_density_want() {
     ad_r=; [ "$1" = home ] || ad_r=$(appprof_density_rule "$1")
     case "$ad_r" in
         auto1080)
             ad_w=$(cat $W/density.width 2>/dev/null)
             if [ -z "$ad_w" ]; then
-                ad_w=$(appprof_wm 6 i32 0 | appprof_parcel_words | sed -n 2p)   # 1 = Point 不为空，接着是 x y
+                ad_w=$(appprof_wm 6 i32 0 | appprof_parcel_words | sed -n 2p)   # 1 = Point non-null, followed by x y
                 case "$ad_w" in ''|*[!0-9]*) return 0 ;; esac
                 [ "$ad_w" -ge 400 ] 2>/dev/null || return 0
                 echo "$ad_w" > $W/density.width
             fi
-            ad_n=$(( 320 * ad_w / 1080 )) ;;   # 取整舍去小数：多看就是这样算的（PW6 实测 376 正好，377 时右边 / 下面各空出 3–4 像素黑边）
+            ad_n=$(( 320 * ad_w / 1080 )) ;;   # truncated: that's how Duokan computes it (on PW6 376 fits exactly; 377 leaves a 3-4 px black border on the right / bottom)
         ''|*[!0-9]*) return 0 ;;
         *) ad_n=$ad_r ;;
     esac
     [ "$ad_n" -ge 100 ] && [ "$ad_n" -le 640 ] 2>/dev/null || return 0
-    # 和系统原本的密度一样：不用强制
+    # Same as the system's original density: no need to force
     ad_i=$(cat $W/density.initial 2>/dev/null)
     if [ -z "$ad_i" ]; then ad_i=$(appprof_wm 10 i32 0 | appprof_parcel_words | head -n 1); case "$ad_i" in ''|*[!0-9]*) ad_i= ;; *) echo "$ad_i" > $W/density.initial ;; esac; fi
     [ "$ad_n" = "$ad_i" ] && return 0
     echo "$ad_n"
 }
 
-# 换密度时前台应用（和后台它自己的其它页面）要重建。打开应用 / 从“切换应用”回去时，桌面先发 fg、等宿主换好密度（density.fg）
-# 再 startActivity / moveTaskToFront，应用直接按新密度建，不多重建一次；显示桥的 LAUNCH 挡住纯色的启动窗口。
-# 桌面（VeraHome HomeActivity）自己处理密度变化、不重建（以前每次都重建一次，交出黑底和大一号的半张画面）。
-# 把强制密度设成 $1（空 = 恢复默认）；和现在一样就什么都不做
+# On a density change the foreground app (and its other pages in the background) must be recreated. When opening an app / returning from "Switch apps", the launcher sends fg first, waits for the host to switch density (density.fg),
+# then calls startActivity / moveTaskToFront, so the app is built directly at the new density without an extra recreate; the display bridge's LAUNCH hides the solid-color starting window.
+# The launcher (VeraHome HomeActivity) handles density changes itself without recreating (it used to recreate every time, showing a black background and a half-drawn, oversized frame).
+# Set the forced density to $1 (empty = restore default); do nothing if unchanged
 appprof_density_set() {
     ad_cur=$(cat $W/density.cur 2>/dev/null)
     [ "$1" = "$ad_cur" ] && return 0
@@ -230,16 +232,16 @@ appprof_density_set() {
 
 appprof_density_fg() { appprof_density_set "$(appprof_density_want "$1")"; }
 
-# 返回 Kindle（冻结之前，显示桥已经被 ctl/sleep 挡住）：恢复默认。解冻后桌面打开 ctl/app 里的应用 / 回桌面时发 fg，按那个应用再换。
+# Return to Kindle (before freezing, the display bridge is already blocked by ctl/sleep): restore default. After thaw, the launcher sends fg when opening the app in ctl/app / going home, and density switches per that app.
 appprof_density_reset() { [ -s $W/density.cur ] && appprof_density_set ""; return 0; }
 
-# 从系统设置文件里抹掉强制密度（Android 没在跑的时候：开机前、停止后）。原子替换，保留属主 / 权限；AtomicFile 的 .bak 也一样处理
+# Wipe the forced density from the system settings file (while Android isn't running: before boot, after stop). Atomic replace, keeping owner / mode; AtomicFile's .bak is handled too
 appprof_density_scrub() {
     rm -f $W/density.cur $W/density.width $W/density.initial
     for ad_f in "$APPPROF_DENSITY_SETTINGS" "$APPPROF_DENSITY_SETTINGS.bak"; do
         [ -f "$ad_f" ] && grep -q 'name="display_density_forced" value="[0-9]' "$ad_f" 2>/dev/null || continue
-        # 属主（system 1000:1000）一定要保留：root 的 600 文件 system_server 读不了，整个 Secure 设置会被当成空的。
-        # 老机型的 busybox 可能没有 stat：用 ls -ln；还拿不到就原地写回（同一个 inode，属主 / 权限不变）
+        # The owner (system 1000:1000) must be kept: system_server can't read a root-owned 600 file, and all Secure settings would be treated as empty.
+        # Older models' busybox may lack stat: use ls -ln; if that fails too, write back in place (same inode, owner / mode unchanged)
         ad_o=$(stat -c '%u:%g' "$ad_f" 2>/dev/null) || ad_o=; ad_m=$(stat -c '%a' "$ad_f" 2>/dev/null) || ad_m=
         [ -n "$ad_o" ] || ad_o=$(ls -ln "$ad_f" 2>/dev/null | awk '$3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ { print $3 ":" $4 }')
         if sed 's/\(name="display_density_forced" value="\)[0-9]*"/\1"/' "$ad_f" > "$ad_f.vdtmp" && [ -s "$ad_f.vdtmp" ] &&

@@ -36,7 +36,7 @@ final class Store {
 
     /** Creates DIR once with mode 0700 in one step (Os.chmod), never touches permissions again:
      *  toggling them on every call let another thread see "not writable" in between. */
-    private static synchronized File dir(String sub) {
+    static synchronized File dir(String sub) {
         File root = new File(DIR);
         if (!ready) {
             if (!root.isDirectory() && root.mkdirs()) {
@@ -51,8 +51,8 @@ final class Store {
 
     @SuppressWarnings("unchecked")
     /**
-     * 已经迁移好、放在 DIR 下面的那几份偏好：同一个对象，进程里留着直接给（系统本来也缓存它）。以前每次调用都要
-     * 查一遍目录（stat + access）、进一次系统的同步锁、再读一次 __migrated；主页搭一页要调上百次。
+     * The prefs already migrated under DIR: the same object, kept in-process and handed out directly (the system caches it anyway). Each call used to
+     * check the directory (stat + access), take the system's sync lock and read __migrated again; building one Home page calls it hundreds of times.
      */
     private static final java.util.concurrent.ConcurrentHashMap<String, SharedPreferences> PREFS = new java.util.concurrent.ConcurrentHashMap<String, SharedPreferences>();
 
@@ -89,8 +89,8 @@ final class Store {
     }
 
     /**
-     * 设备名字单独再存一份纯文本（DIR/name.txt）：极少数情况下 prefs 文件在异常重启后被写坏、
-     * 或启动早期目录不可写落到内部存储（重启即清），名字就会“变回默认”。这里读不到就恢复一次。
+     * The device name is also stored as plain text (DIR/name.txt): in rare cases the prefs file gets corrupted after an abnormal reboot,
+     * or early at boot the directory is not writable and it falls back to internal storage (cleared on reboot), and the name "reverts to default". If it cannot be read here, restore it once.
      */
     static String savedName(Context c) {
         SharedPreferences sp = prefs(c, "home");

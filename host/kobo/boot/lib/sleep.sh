@@ -4,11 +4,11 @@
 # VeraHome "sleep" command, and optional idle timeout ($SLEEP_TIMEOUT).
 
 saver_resolve_img() {
-    # 屏幕旋转后，桌面会按当前角度生成旋转好的缓存（SaverImage .r<deg>.png）：
-    # 休眠直画用的是 fbink，它不认我们的逻辑方向，所以这里优先挑旋转缓存。
-    # 从宿主实际发布的 settings 读当前角度，而不是用 sleep_watch 进程启动时的 KFB_ROTATE：
-    # 用户在运行中切换“左手/右手”时，只有 cmd 进程会重新 settings_load，sleep_watch 里
-    # 的变量还是开机时的旧值，会导致屏幕转了、休眠壁纸仍然用 0° 的原图。
+    # After a screen rotation the launcher builds a cache rotated to the current angle (SaverImage .r<deg>.png):
+    # sleep drawing uses fbink, which doesn't know our logical orientation, so prefer the rotated cache here.
+    # Read the current angle from the settings the host actually published, not the KFB_ROTATE from when sleep_watch started:
+    # when the user switches "left / right hand" at runtime only the cmd process re-runs settings_load; the variables in sleep_watch
+    # still hold the boot-time values, so the screen would be rotated while the sleep wallpaper still used the 0° original.
     _r=$(sed -n 's/^KFB_ROTATE=//p' "$X/settings" 2>/dev/null | tail -n 1)
     case "$_r" in 90|180|270) ;; *) _r=$(rot_deg 2>/dev/null || echo 0) ;; esac
     case "$_r" in 90|180|270) ;; *) _r=0 ;; esac
@@ -21,7 +21,7 @@ saver_resolve_img() {
     if [ -n "$_base" ] && [ "$_r" != 0 ]; then
         c="$SYS/data/media/0/Screensaver/.vd-cache/$_base.r$_r.png"
         if [ -f "$c" ]; then
-            # 有 .src 就核对原图的 大小+修改时间，避免同名图片换了以后还画旧缓存
+            # With a .src, check the original's size + mtime, so a replaced image with the same name doesn't draw the old cache
             if [ -f "$c.src" ]; then
                 _st=$(stat -c '%s %Y' "$1" 2>/dev/null)
                 [ -n "$_st" ] && [ "$_st" = "$(cat "$c.src" 2>/dev/null)" ] && { echo "$c"; return 0; }
@@ -30,7 +30,7 @@ saver_resolve_img() {
             fi
         fi
     fi
-    # 彩屏（Kaleido）不做灰度转换：休眠时直接画原图，颜色最准。灰屏才用 .vd-cache 里的灰度转换图。
+    # Colour screen (Kaleido) skips greyscale conversion: draw the original when sleeping, for the most accurate colours. Only greyscale screens use the converted image in .vd-cache.
     if [ "${FB_COLOR:-0}" = 1 ]; then echo "$1"; return 0; fi
     case "$1" in
         "$SYS/data/media/0/Screensaver/"*)
@@ -43,16 +43,16 @@ saver_resolve_img() {
     echo "$1"
 }
 
-# 当前屏幕方向：读宿主实际发布的设置。sleep_watch 里的 KFB_ROTATE 是进程启动时的值，
-# 运行中切换“左手/右手”不会更新它，直接用会出现“屏幕转了、锁屏壁纸没转”。
+# Current screen orientation: read the settings the host actually published. KFB_ROTATE in sleep_watch is the value from process start;
+# switching "left / right hand" at runtime doesn't update it, and using it gives "screen rotated, lock-screen wallpaper not".
 saver_rot() {
     _r=$(sed -n 's/^KFB_ROTATE=//p' "$X/settings" 2>/dev/null | tail -n 1)
     case "$_r" in 90|180|270) echo "$_r" ;; *) rot_deg 2>/dev/null || echo 0 ;; esac
 }
 
 saver_resolve_img() {
-    # 屏幕旋转后，桌面会按当前角度生成旋转好的缓存（SaverImage .r<deg>.png）：
-    # 休眠直画用的是 fbink，它不认我们的逻辑方向，所以这里优先挑旋转缓存。
+    # After a screen rotation the launcher builds a cache rotated to the current angle (SaverImage .r<deg>.png):
+    # sleep drawing uses fbink, which doesn't know our logical orientation, so prefer the rotated cache here.
     _r=$(saver_rot)
     _base=
     case "$1" in
@@ -64,7 +64,7 @@ saver_resolve_img() {
         c="$SYS/data/media/0/Screensaver/.vd-cache/$_base.r$_r.png"
         [ -f "$c" ] && { echo "$c"; return 0; }
     fi
-    # 彩屏（Kaleido）不做灰度转换：休眠时直接画原图，颜色最准。灰屏才用 .vd-cache 里的灰度转换图。
+    # Colour screen (Kaleido) skips greyscale conversion: draw the original when sleeping, for the most accurate colours. Only greyscale screens use the converted image in .vd-cache.
     if [ "${FB_COLOR:-0}" = 1 ]; then echo "$1"; return 0; fi
     case "$1" in
         "$SYS/data/media/0/Screensaver/"*)
@@ -77,8 +77,8 @@ saver_resolve_img() {
     echo "$1"
 }
 
-# 选下一张屏保图，结果放 SAVER_IMG（索引已经推进）。用全局变量而不是 stdout，
-# 因为里面有 t 日志，命令替换会把日志写进文件名。
+# Pick the next screensaver image into SAVER_IMG (index already advanced). Uses a global variable instead of stdout
+# because there are t log calls inside, and command substitution would write the log into the file name.
 saver_pick_image() {
     SAVER_IMG=
     SAVER_FB_IMG="$VD/bin/fbink-img"
@@ -88,7 +88,7 @@ saver_pick_image() {
     smode=; sone=
     type saver_choice >/dev/null 2>&1 && saver_choice
     if [ "$smode" = default ]; then
-        # 「默认屏保」= 随包的三张默认图，每次随机一张
+        # "Default screensaver" = the three bundled default images, a random one each time
         type saver_default_list >/dev/null 2>&1 && saver_default_list >> "$list"
     elif [ "$smode" = one ] && [ -n "$sone" ]; then
         echo "$sone" >> "$list"
@@ -123,7 +123,7 @@ saver_pick_image() {
     fi
     n=$(wc -l < "$list" 2>/dev/null | tr -d ' ')
     # No screensaver image? Use the launcher wallpaper the user picked, so pressing
-    # power always shows their picture instead of only the "已休眠" splash.
+    # power always shows their picture instead of only the "Sleeping" splash.
     if [ "${n:-0}" -eq 0 ]; then
         for f in "$SYS/data/media/0/.vdhome/theme/wallpaper.png" \
                  "$SYS/data/media/0/.vdhome/theme/wallpaper.jpg" \
@@ -152,15 +152,15 @@ saver_pick_image() {
     fi
 }
 
-# 锁屏前趁 Android 还没冻结，让桌面按当前方向把“马上要显示的那张”转好（最多等 4 秒）。
-# 这样改完方向立刻锁屏也能画对；成功的结果顺便写进 .vd-cache，下次直接命中。
+# Before locking, while Android is not frozen yet, have the launcher rotate "the one about to be shown" to the current orientation (wait at most 4 s).
+# That way locking right after changing orientation still draws correctly; a successful result is also written to .vd-cache for a direct hit next time.
 saver_prepare_rotation() {
     _img=$1
     [ -n "$_img" ] && [ -f "$_img" ] || return 0
     _r=$(saver_rot)
     [ "$_r" != 0 ] || return 0
-    [ "$(saver_resolve_img "$_img")" = "$_img" ] || return 0    # 已经有缓存
-    # 桌面最近一次没响应（被杀/冻结）：10 分钟内不要再让锁屏等 4 秒
+    [ "$(saver_resolve_img "$_img")" = "$_img" ] || return 0    # already cached
+    # The launcher didn't respond last time (killed / frozen): don't make the lock screen wait 4 s again within 10 minutes
     _ft=$(cat "$W/saver.rotate.fail" 2>/dev/null)
     case "$_ft" in ''|*[!0-9]*) _ft=0 ;; esac
     [ $(( $(date +%s) - _ft )) -lt 600 ] && return 0
@@ -205,8 +205,8 @@ saver_prepare_rotation() {
     rm -f "$_in" "$X/ctl/saver.once" "$_done" "$_png" 2>/dev/null
 }
 
-# 画屏保。kobo_enter_sleep 会先 saver_pick_image（并可能现场转图），这里用那张；
-# 单独调用时（旧路径）自己选一张。
+# Draw the screensaver. kobo_enter_sleep runs saver_pick_image first (and may rotate the image on the spot); use that one here;
+# when called on its own (old path), pick one itself.
 screensaver_show() {
     if [ "${SAVER_PICKED:-0}" = 1 ]; then
         img=$SAVER_IMG
@@ -243,7 +243,10 @@ screensaver_show() {
         fi
     fi
     t "screensaver: no usable image (mode=${SAVER_MODE:-default}, n=${SAVER_N:-0}, fbink=$([ -x "$fb_img" ] && echo yes || echo no)) -> splash"
-    splash "已休眠 · 按电源键唤醒" 40 || true
+    # sleep_watch keeps boot-time settings; re-read the UI language so a runtime change applies
+    _ul=$(sed -n 's/^UI_LANG=//p' "$SYS/settings.conf" 2>/dev/null | tail -n 1)
+    case "$_ul" in zh) UI_LANG=zh ;; *) UI_LANG=en ;; esac
+    splash "$(L "Sleeping · press power to wake" "已休眠 · 按电源键唤醒")" 40 || true
 }
 kobo_rtc_wakeup_set() { # $1 = enabled|disabled
     want=$1
@@ -304,29 +307,29 @@ kobo_deep_suspend() {
     #   2 = cancelled by user power/wake press during pre-suspend wait
     #   1 = skipped or failed (caller stays in screensaver fallback)
     [ -w /sys/power/state ] || { t "sleep: no /sys/power/state"; return 1; }
-    # MTK 的 mem 唤醒会把 Wi-Fi 芯片/数据面弄成半死状态（能关联/拿 IP，但网关不通，
-    # 还会把 netd 卡在 100% CPU）。有 Wi-Fi 连接时优先 freeze（suspend-to-idle）：
-    # 它不调用设备 suspend，Wi-Fi 芯片不掉电，醒来直接有网；代价是待机电流比 mem 高。
+    # MTK mem wake-up leaves the Wi-Fi chip / data path half dead (can associate / get an IP, but the gateway is unreachable,
+    # and netd gets stuck at 100% CPU). With a Wi-Fi connection prefer freeze (suspend-to-idle):
+    # it doesn't call device suspend, the Wi-Fi chip stays powered and the network is there on wake; the cost is higher standby current than mem.
     suspend_state=
     _wifi_keep=0
     _sleep_wifi_off=${SLEEP_WIFI_OFF:-0}
-    # 只要 Wi-Fi 是开着的就用 freeze。不要等到“已有 IP”才 freeze：
-    # 休眠前刚好掉线/正在重连时若走 mem，会再次把 MTK Wi-Fi 复位，醒来就不自动重连了。
-    # 省电：默认（SLEEP_KEEP_WIFI=0）不为了保住 Wi-Fi 用 freeze，直接 mem 深睡；
-    # mem 前会经 /dev/wmtWifi 正式关 Wi-Fi，唤醒后 wifi_resume 重新上电重连。
+    # Use freeze whenever Wi-Fi is on. Don't wait for "has an IP" before using freeze:
+    # if Wi-Fi just dropped / is reconnecting before sleep and we go mem, MTK Wi-Fi is reset again and won't auto-reconnect on wake.
+    # Power saving: by default (SLEEP_KEEP_WIFI=0) don't use freeze just to keep Wi-Fi; go straight to mem deep sleep;
+    # before mem, Wi-Fi is properly turned off via /dev/wmtWifi, and after wake wifi_resume powers it up and reconnects.
     [ "${SLEEP_KEEP_WIFI:-0}" = 1 ] && [ "$(kobo_wifi_enabled 2>/dev/null)" = 1 ] && _wifi_keep=1
     for _ss in ${SUSPEND_STATES:-mem}; do
         [ "$_wifi_keep" = 1 ] && [ "$_ss" = mem ] && continue
         grep -qw "$_ss" /sys/power/state 2>/dev/null && { suspend_state=$_ss; break; }
     done
     if [ -z "$suspend_state" ] && [ "$_wifi_keep" = 1 ]; then
-        # 这个内核没有 freeze：退回 mem，但休眠前必须关 Wi-Fi，唤醒后走射频复位。
+        # This kernel has no freeze: fall back to mem, but Wi-Fi must be turned off before sleep and gets a radio reset after wake.
         for _ss in ${SUSPEND_STATES:-mem}; do
             grep -qw "$_ss" /sys/power/state 2>/dev/null && { suspend_state=$_ss; break; }
         done
         _wifi_keep=0
     fi
-    # freeze 的目的就是保住 Wi-Fi；mem 一旦进入就会复位 MTK Wi-Fi，所以 mem 前才关。
+    # The point of freeze is to keep Wi-Fi; once in mem, MTK Wi-Fi is reset, so only turn it off before mem.
     if [ "$suspend_state" = freeze ]; then
         _sleep_wifi_off=0
     elif [ "$suspend_state" = mem ] && [ "$(kobo_wifi_enabled 2>/dev/null)" = 1 ]; then
@@ -350,8 +353,8 @@ kobo_deep_suspend() {
     if [ "${_sleep_wifi_off}" = 1 ] && [ "$(kobo_wifi_enabled)" = 1 ]; then
         echo 1 > "$W/sleep.wifi"
         kobo_wifi_set 0
-        # MTK：和 Nickel 一样经 /dev/wmtWifi 正式断电。否则内核深睡时自己把 Wi-Fi 关掉，
-        # chrdev 仍以为“开着”，唤醒后写 1 被忽略，wlan0 回不来。
+        # MTK: properly power off via /dev/wmtWifi, same as Nickel. Otherwise the kernel turns Wi-Fi off itself in deep sleep,
+        # the chrdev still thinks it is "on", writing 1 after wake is ignored and wlan0 never comes back.
         [ -e /dev/wmtWifi ] && type wifi_wmt_off >/dev/null 2>&1 && wifi_wmt_off
         t "sleep: wifi powered off for deep suspend (state=$suspend_state)"
     elif [ ! -f "$W/sleep.wifi" ]; then
@@ -406,9 +409,9 @@ kobo_deep_suspend() {
             kobo_is_charging && break
             i=$((i + 1))
             _st0=$(date +%s)
-            # 标记“这次是真的 mem 深睡”。唤醒后 wifi_resume 用它判断：
-            # 如果连接没续上，先做一次干净的 WMT 射频循环，而不是直接
-            # ifconfig up 一个可能已经半死的 MTK 接口（那会把 netd 卡死）。
+            # Mark "this was a real mem deep sleep". After wake wifi_resume uses it to decide:
+            # if the connection did not survive, first do a clean WMT radio cycle instead of directly
+            # doing ifconfig up on a possibly half-dead MTK interface (that deadlocks netd).
             date +%s > "$W/wifi.deep_resume" 2>/dev/null || true
             if echo "$suspend_state" > /sys/power/state 2>"$W/suspend.err"; then
                 mem_ok=1
@@ -426,9 +429,9 @@ kobo_deep_suspend() {
         done
 
         if [ "$mem_ok" -ne 1 ]; then
-            # 保留 Wi-Fi 关联时，内核偶尔会拒绝 mem（驱动 wakeup 源/固件忙）。
-            # 不要因此放弃深睡：退回到“休眠前关 Wi-Fi”，唤醒后照样走
-            # wifi.deep_resume 的干净射频循环。这样不会出现整夜没睡/掉电。
+            # While keeping the Wi-Fi association, the kernel occasionally refuses mem (driver wakeup source / firmware busy).
+            # Don't give up deep sleep over it: fall back to "turn Wi-Fi off before sleep", and after wake still go through
+            # the clean radio cycle of wifi.deep_resume. That way there is no night without sleep / battery drain.
             if [ "${SLEEP_WIFI_OFF:-1}" = 0 ] && [ "$(kobo_wifi_enabled)" = 1 ] && [ ! -f "$W/sleep.wifi" ]; then
                 t "sleep: mem suspend did not take with Wi-Fi up, power it off and retry"
                 echo 1 > "$W/sleep.wifi"
@@ -538,15 +541,15 @@ sleep_net_bytes() {
 sleep_transfer_busy() {
     alive "$W/installing" || [ -f "$W/compile.lock" ] || alive "$W/compile.guard" && return 0
     [ -f "$W/fwd.id" ] || return 1
-    # 传书页打开过就会留下 fwd.id，只有桌面发 fwdoff 才删。直接离开页面/按电源键时它会一直留着，
-    # 以前因此整夜不深睡、Android 满频跑（实测 00:01 -> 09:29 没睡）。
-    # 现在只有 Wi-Fi 真的在传数据（15 秒内 > 64 KB，或最近 60 秒内传过）才算“正在传书”。
+    # Opening the Transfer page leaves fwd.id, and only the launcher sending fwdoff deletes it. Leaving the page directly / pressing power keeps it forever;
+    # that used to prevent deep sleep all night with Android at full clock (measured 00:01 -> 09:29 without sleep).
+    # Now it only counts as "transferring" when Wi-Fi is really moving data (> 64 KB within 15 s, or a transfer within the last 60 s).
     _nb=$(sleep_net_bytes); _nt=$(date +%s)
     _pb=; _pt=
     [ -f "$W/sleep.netmark" ] && read -r _pb _pt < "$W/sleep.netmark"
     echo "$_nb $_nt" > "$W/sleep.netmark" 2>/dev/null
-    case "$_pb$_pt" in ''|*[!0-9]*) return 0 ;; esac          # 第一次采样：先当作忙，下一轮再看
-    [ $((_nt - _pt)) -gt 60 ] && return 0                      # 采样太旧，不可比：下一轮再看
+    case "$_pb$_pt" in ''|*[!0-9]*) return 0 ;; esac          # First sample: treat as busy, look again next round
+    [ $((_nt - _pt)) -gt 60 ] && return 0                      # Sample too old to compare: look again next round
     if [ $((_nb - _pb)) -gt 65536 ]; then
         touch "$W/sleep.netactive" 2>/dev/null
         return 0
@@ -567,15 +570,15 @@ kobo_enter_sleep() {
         [ "${dim_fl:-0}" -gt 0 ] && cur_fl=$dim_fl
         rm -f "$W/fl.dimmed"
     fi
-    # 驱动刚休眠/刚被别的东西关过灯时读到 0：用最后一次非零亮度兜底
+    # Reads 0 right after the driver slept / something else turned the light off: fall back to the last non-zero brightness
     if [ "${cur_fl:-0}" -eq 0 ] && [ -f "$W/fl.last" ]; then
         last_fl=$(tr -cd '0-9' < "$W/fl.last" 2>/dev/null)
         [ "${last_fl:-0}" -gt 0 ] && cur_fl=$last_fl
     fi
     echo "${cur_fl:-0}" > "$W/sleep.fl"
     kobo_light_set 0
-    # 先选好这一张，并在 Android 还没冻结时按当前方向转好（最多 4 秒）：
-    # 刚改完“使用手”就锁屏，也不能先画一张原图。
+    # Pick this image first and rotate it to the current orientation while Android is not frozen yet (at most 4 s):
+    # even locking right after changing "handedness" must not draw the original first.
     saver_pick_image
     SAVER_PICKED=1
     [ -n "$SAVER_IMG" ] && saver_prepare_rotation "$SAVER_IMG"
@@ -587,8 +590,8 @@ kobo_enter_sleep() {
         type wifi_ps_restore >/dev/null 2>&1 && wifi_ps_restore
     fi
     screensaver_show
-    # 充电时不会深睡，Android / 锁屏窗口可能又把前光打开：进屏保后 3 秒、8 秒各确认一次，
-    # 只要还在休眠状态就把前光压回 0。
+    # When charging there is no deep sleep and Android / the lock-screen window may turn the front light on again: check once at 3 s and 8 s after entering the screensaver,
+    # and as long as we are still asleep, force the front light back to 0.
     if [ "${cur_fl:-0}" -gt 0 ]; then
         ( sleep 3; [ -f "$W/sleeping" ] && kobo_light_set 0 ) </dev/null >/dev/null 2>&1 &
         ( sleep 8; [ -f "$W/sleeping" ] && kobo_light_set 0 ) </dev/null >/dev/null 2>&1 &
@@ -622,7 +625,7 @@ kobo_exit_sleep() {
         want_fl=$(tr -cd '0-9' < "$W/sleep.fl" 2>/dev/null)
         kobo_light_set "${want_fl:-0}"
         rm -f "$W/sleep.fl"
-        # 唤醒后驱动有时会再把亮度写回 0（或 Android 关屏时写 0）：3 秒 / 8 秒后各检查一次
+        # After wake the driver sometimes writes brightness back to 0 (or Android writes 0 on screen off): check once after 3 s / 8 s
         if [ "${want_fl:-0}" -gt 0 ]; then
             ( sleep 3; [ "$(kobo_light_get)" = 0 ] && kobo_light_set "$want_fl" ) </dev/null >/dev/null 2>&1 &
             ( sleep 8; [ "$(kobo_light_get)" = 0 ] && kobo_light_set "$want_fl" ) </dev/null >/dev/null 2>&1 &
@@ -635,8 +638,8 @@ kobo_exit_sleep() {
     type vinput_reset >/dev/null 2>&1 && vinput_reset thaw
     epd_send REDRAW
     type status_write >/dev/null 2>&1 && status_write 2>/dev/null || true
-    # 唤醒后统一走 wifi_resume：它会检查“有地址但 supplicant 没连上”的假连接，
-    # 失败后再做一次硬恢复（接口 down/up + 重启 supplicant）并重试。
+    # After wake everything goes through wifi_resume: it checks for fake connections ("has an address but supplicant not connected"),
+    # and on failure does one hard recovery (interface down/up + supplicant restart) and retries.
     if [ -f "$W/sleep.wifi" ]; then
         rm -f "$W/sleep.wifi"
         type wifi_ps_set >/dev/null 2>&1 && wifi_ps_set on
@@ -680,8 +683,8 @@ sleep_watch() {
         # While sleeping in screensaver fallback (e.g. unplugged after charging sleep or transient suspend failure),
         # automatically upgrade to true mem deep suspend once not charging.
         if [ -f "$W/sleeping" ]; then
-            # 休眠时因为传书/安装让 Android 继续跑：每 15 秒复查，做完了就冻结 Android 进深睡，
-            # 不再整夜开着。
+            # Android kept running during sleep because of a transfer / install: recheck every 15 s, once done freeze Android and deep sleep,
+            # instead of staying up all night.
             if [ -f "$W/saver_nofreeze" ] && ! sleep_transfer_busy; then
                 t "sleep: transfer/install finished, freezing android for deep sleep"
                 rm -f "$W/saver_nofreeze"
@@ -716,8 +719,8 @@ sleep_watch() {
             last=$now
         fi
         if [ "$last" -gt 0 ] && [ $((now - last)) -ge "$to" ]; then
-            # 正在传书/安装：先不睡，但不重置空闲计时，15 秒后再查；做完就立即按超时休眠
-            #（以前每次都把计时清零，残留的传书标记会让自动休眠永远不触发）。
+            # Transfer / install in progress: don't sleep yet, but don't reset the idle timer; check again in 15 s; once done, sleep per the timeout right away
+            # (it used to reset the timer every time, so a leftover transfer marker kept auto-sleep from ever firing).
             if sleep_transfer_busy; then
                 continue
             fi

@@ -659,8 +659,9 @@ public final class KoboWeReadOpt {
     /* ---------------------------------------------------------------------- */
     private static final class SegDictRelease implements Runnable {
         private static final String SERVICE = "com.tencent.weread.reader.segment.aidl.SegmentService";
-        /* 只有系统内存真的紧张时才释放 21 MB 分词词典：内存充足时释放，下次打开书/分词又要重新加载，
-           在 1 GB 机型上反而会把 :seg 服务卡到 ANR，然后主进程等分词也一起 ANR。 */
+        /* Only release the 21 MB segmentation dictionary when system memory is really tight: releasing it
+           with plenty of memory means reloading it on the next book open / segmentation, which on the 1 GB
+           model stalls the :seg service into ANR, and the main process waiting on it ANRs too. */
         private static final int RELEASE_BELOW_KB = 140 * 1024;
         private final Application app;
         private Field singleton, services, loaded, loading, segmenting;
@@ -743,7 +744,7 @@ public final class KoboWeReadOpt {
                     if (idleChecks < 2) continue;
                     int availKb = readMemAvailableKb();
                     if (availKb <= 0 || availKb >= RELEASE_BELOW_KB) {
-                        idleChecks = 0;   /* 内存充足：保持词典常驻，别为省 21 MB 换来重载卡顿 */
+                        idleChecks = 0;   /* enough memory: keep the dictionary resident; saving 21 MB is not worth reload stalls */
                         continue;
                     }
                     singleton.set(null, null);

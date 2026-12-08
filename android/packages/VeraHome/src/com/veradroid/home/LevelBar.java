@@ -40,7 +40,7 @@ class LevelBar extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-        if (!isEnabled()) return false;   // 只当进度条用（主页“继续阅读”）
+        if (!isEnabled()) return false;   // used only as a progress bar (Home "Continue reading")
         int w = Math.max(1, getWidth());
         int v = Math.round(Math.max(0f, Math.min(1f, e.getX() / w)) * max);
         switch (e.getActionMasked()) {

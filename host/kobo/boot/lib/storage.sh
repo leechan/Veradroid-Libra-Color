@@ -188,7 +188,7 @@ st_recover() {
         op=$(sed -n 's/^op=//p' "$ST_STATE" | tr -cd 'a-z'); from=$(sed -n 's/^from=//p' "$ST_STATE" | tr -cd '0-9')
         to=$(sed -n 's/^to=//p' "$ST_STATE" | tr -cd '0-9'); ph=$(sed -n 's/^phase=//p' "$ST_STATE" | tr -cd 'a-z')
         st_log "interrupted $op $from -> $to MB (phase ${ph:-?}): recovering"
-        type splash >/dev/null 2>&1 && splash "VeraDroid：正在检查存储空间，请稍候…" 36
+        type splash >/dev/null 2>&1 && splash "$(L "VeraDroid: checking storage, please wait…" "VeraDroid：正在检查存储空间，请稍候…")" 36
         if ! st_num "$to" || ! st_num "$from"; then
             st_fsck; rm -f "$ST_STATE"; st_last failed "${op:-resize}" "$from" "$to" badstate
         elif [ "$ph" = check ]; then
@@ -219,7 +219,7 @@ st_recover() {
         if st_num "$to" && [ "$to" -gt "$ST_IMG" ] && [ -z "$(st_check "$to")" ] && st_tool resize2fs >/dev/null; then
             from=$ST_IMG
             st_log "pending grow $from -> $to MB"
-            type splash >/dev/null 2>&1 && splash "VeraDroid：正在扩大存储空间，请稍候…" 36
+            type splash >/dev/null 2>&1 && splash "$(L "VeraDroid: expanding storage, please wait…" "VeraDroid：正在扩大存储空间，请稍候…")" 36
             st_state grow "$from" "$to" extend
             if st_fsck && st_extend "$to" && st_fill && st_fsck; then
                 st_last ok grow "$from" "$to" auto; st_notify "grown $from $to"

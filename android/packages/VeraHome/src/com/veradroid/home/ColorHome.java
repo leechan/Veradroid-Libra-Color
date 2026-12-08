@@ -23,7 +23,7 @@ import java.util.Calendar;
 import java.util.List;
 
 /**
- * The "色彩" home: the app launcher. No local library, no reading cards — every
+ * The "Colour" home: the app launcher. No local library, no reading cards — every
  * installed app is on the home grid, sorted by the user's app-sort preference.
  *
  * The header keeps the mascot, greeting, full date and status cluster; below it a
@@ -134,24 +134,24 @@ final class ColorHome {
         List<ResolveInfo> apps = apps();
         if (apps.isEmpty()) {
             pager.setVisibility(View.GONE);
-            if (!a.appsReady()) return;   // 列表还在读：先留白，别闪“还没有应用”
-            // 空状态：半透明白色圆角卡片（压住背景几何形状），里面是图标 / 文字 / 按钮
+            if (!a.appsReady()) return;   // the list is still loading: leave it blank, do not flash "No apps yet"
+            // empty state: a translucent white rounded card (over the background shapes) holding an icon / text / button
             LinearLayout col = new LinearLayout(a);
             col.setOrientation(LinearLayout.VERTICAL);
             col.setGravity(Gravity.CENTER);
-            col.setBackground(Palette.roundFillBorder(a, 0xB8FFFFFF, 0x26000000, 1, 30));   // 黑色 15% 的 1px 描边
+            col.setBackground(Palette.roundFillBorder(a, 0xB8FFFFFF, 0x26000000, 1, 30));   // 1px outline in 15% black
             col.setPadding(dp(46), dp(34), dp(46), dp(34));
 
             EmptyArt art = new EmptyArt(a);
             col.addView(art, new LinearLayout.LayoutParams(dp(92), dp(92)));
 
-            TextView t1 = Ui.text(a, "还没有安装应用", 20, true);
-            t1.setTextColor(0xFF3A3D42);   // 比纯黑浅一点
+            TextView t1 = Ui.text(a, L.s("No apps installed yet", "还没有安装应用"), 20, true);
+            t1.setTextColor(0xFF3A3D42);   // a little lighter than pure black
             t1.setGravity(Gravity.CENTER);
             t1.setPadding(0, dp(14), 0, dp(14));
             col.addView(t1);
 
-            TextView btn = Ui.text(a, "去安装", 14, true);
+            TextView btn = Ui.text(a, L.s("Install apps", "去安装"), 14, true);
             btn.setTextColor(Palette.INK);
             btn.setGravity(Gravity.CENTER);
             btn.setBackground(Palette.candy(a,
@@ -171,7 +171,7 @@ final class ColorHome {
             holder.setGravity(Gravity.CENTER);
             int sw = a.getResources().getDisplayMetrics().widthPixels;
             int cw = Math.max(dp(260), sw * 54 / 100);
-            int ch = cw * 126 / 100;   // 竖屏比例：比正方形略高
+            int ch = cw * 126 / 100;   // portrait ratio: a bit taller than square
             holder.addView(col, new LinearLayout.LayoutParams(cw, ch));
             grid.addView(holder, new LinearLayout.LayoutParams(MATCH, MATCH));
             return;
@@ -210,11 +210,11 @@ final class ColorHome {
         c.setPadding(0, dp(6), 0, dp(4));
 
         FrameLayout plate = new FrameLayout(a);
-        // 应用卡：纯色描边（比之前深一点），卡片本身半透明白
+        // app card: solid outline (a bit darker than before), the card itself translucent white
         plate.setBackground(Palette.roundStroke(a, 0xEFFFFFFF, Palette.blend(Palette.BORDER, Palette.INK, 0.38f), 2, 46));
         ImageView iv = new ImageView(a);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        a.bindAppIcon(ri, iv);   // 图标在后台补，先占位，首页不用等图标画完
+        a.bindAppIcon(ri, iv);   // the icon is filled in later in the background; a placeholder first so Home need not wait for icons
         plate.addView(iv, new FrameLayout.LayoutParams(dp(74), dp(74), Gravity.CENTER));
         c.addView(plate, new LinearLayout.LayoutParams(MATCH, dp(108)));
 
@@ -252,15 +252,16 @@ final class ColorHome {
         left.setOrientation(LinearLayout.VERTICAL);
 
         Calendar now = Calendar.getInstance();
-        TextView date = Ui.text(a, now.get(Calendar.YEAR) + "年" + (now.get(Calendar.MONTH) + 1) + "月"
-                + now.get(Calendar.DAY_OF_MONTH) + "日  星期" + BlocksCards.weekday(now), 11, false);
+        TextView date = Ui.text(a, L.zh() ? now.get(Calendar.YEAR) + "年" + (now.get(Calendar.MONTH) + 1) + "月"
+                + now.get(Calendar.DAY_OF_MONTH) + "日  " + BlocksCards.weekdayLabel(now)
+                : BlocksCards.weekdayLabel(now) + ", " + new java.text.SimpleDateFormat("MMMM d, yyyy", java.util.Locale.US).format(now.getTime()), 11, false);
         date.setTextColor(Palette.MUTED);
         date.setGravity(Gravity.LEFT);
         left.addView(date, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         String name = p.getString("name", "");
-        if (name.trim().length() == 0) name = "Colorful You";   // 没设名字时用默认名字打招呼
-        String hi = Palette.greeting() + (name.length() <= 12 ? "，" + name : "");
+        if (name.trim().length() == 0) name = "Colorful You";   // default name for the greeting when none is set
+        String hi = Palette.greeting() + (name.length() <= 12 ? L.s(", ", "，") + name : "");
         TextView greet = Ui.text(a, hi, 24, true);
         greet.setTextColor(Palette.INK);
         greet.setSingleLine(true);
@@ -280,7 +281,7 @@ final class ColorHome {
         status.setGravity(Gravity.CENTER_VERTICAL);
 
         wifiView = new Icons.IconView(a, Icons.Kind.WIFI);
-        wifiView.setColor(Palette.INK);   // 和时间文字同色
+        wifiView.setColor(Palette.INK);   // same colour as the time text
         wifiView.setVisibility(View.GONE);
         status.addView(wifiView, new LinearLayout.LayoutParams(dp(17), dp(17)));
 
@@ -322,15 +323,15 @@ final class ColorHome {
             String s = pct >= 0 ? pct + "%" : bat;
             if (!s.contentEquals(batView.getText())) batView.setText(s);
         }
-        if (battery != null) battery.set(pct, bat != null && bat.contains("充"));
+        if (battery != null) battery.set(pct, bat != null && bat.contains(L.s("Charging", "充")));
         if (wifiView != null) wifiView.setVisibility(wifi ? View.VISIBLE : View.GONE);
     }
 
     void tick() {
         if (greetView == null) return;
         String name = p.getString("name", "");
-        if (name.trim().length() == 0) name = "Colorful You";   // 没设名字时用默认名字打招呼
-        String hi = Palette.greeting() + (name.length() <= 12 ? "，" + name : "");
+        if (name.trim().length() == 0) name = "Colorful You";   // default name for the greeting when none is set
+        String hi = Palette.greeting() + (name.length() <= 12 ? L.s(", ", "，") + name : "");
         if (!hi.equals(greetPlain)) { greetPlain = hi; greetView.setText(colourText(hi)); }
     }
 
@@ -384,7 +385,7 @@ final class ColorHome {
     }
 
     /** Round little cat mascot. */
-    /** 空状态的小图标：珊瑚色的“应用方块”笑脸 + 右上角琥珀色加号贴纸。 */
+    /** Small empty-state icon: a coral "app block" smiley + an amber plus sticker at the top right. */
     static final class EmptyArt extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         EmptyArt(android.content.Context c) { super(c); }

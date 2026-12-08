@@ -1,5 +1,5 @@
 # NickelMenu entries for Veradroid-LibraColour on Kobo Libra Colour (N428), Kobo OS 6.
 # Placed at /mnt/onboard/.adds/nm/Veradroid-LibraColour. Works without KOReader.
 # kobo-os6-test.sh checks the firmware/kernel first, then starts boot/veradroid.sh home.
-menu_item:main:LibraColor (Android test):cmd_spawn:quiet:/bin/sh /mnt/onboard/.adds/Veradroid-LibraColour/boot/kobo-os6-test.sh
+menu_item:main:LibraColor (Android):cmd_spawn:quiet:/bin/sh /mnt/onboard/.adds/Veradroid-LibraColour/boot/kobo-os6-test.sh
 menu_item:main:LibraColor (Android preflight):cmd_output:2500:/bin/sh /mnt/onboard/.adds/Veradroid-LibraColour/boot/kobo-os6-test.sh check

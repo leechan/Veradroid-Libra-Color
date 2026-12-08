@@ -15,6 +15,16 @@
 
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH; export PATH
 VD=${VD:-$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)}
+# Run from a private copy: applying a package overwrites boot/lib/ (including this file) while it runs,
+# and sh reads scripts in chunks, so it would continue in the middle of the new file.
+if [ -z "${VD_LU_COPY:-}" ]; then
+    _lu=/tmp/veradroid-localupdate.$$.sh
+    if cp "$0" "$_lu" 2>/dev/null; then
+        VD_LU_COPY=$_lu; export VD VD_LU_COPY
+        exec sh "$_lu" "$@"
+    fi
+fi
+[ -n "${VD_LU_COPY:-}" ] && trap 'rm -f "$VD_LU_COPY"' EXIT
 PKG_NAME=${PKG_NAME:-}
 if [ -z "$PKG_NAME" ]; then
     PKG_NAME=${VD##*/}
@@ -158,7 +168,7 @@ if ! mkdir "$W/localupdate.lock" 2>/dev/null; then
     mkdir "$W/localupdate.lock" || exit 1
 fi
 echo $$ > "$W/localupdate.lock/pid"
-trap 'rm -rf "$W/localupdate.lock" "$STAGE"' EXIT
+trap 'rm -rf "$W/localupdate.lock" "$STAGE"; [ -n "${VD_LU_COPY:-}" ] && rm -f "$VD_LU_COPY"' EXIT
 
 fail() {
     say "$(L "Upgrade failed: " "升级失败：")$1"

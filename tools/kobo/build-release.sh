@@ -441,6 +441,9 @@ audit_stage "$FULL_STAGE" "FULL"
 echo "=== [3/5] Staging UPGRADE package (Incremental Upgrade) ==="
 UPG_STAGE=$WORK/upgrade
 stage_common "$UPG_STAGE" "upgrade"
+# Ship the updater as localupdate.sh.new: an older installed updater copies boot/ over itself while running
+# (sh reads scripts in chunks) and would stop half-way. boot/veradroid.sh swaps it in by rename at the next start.
+mv "$UPG_STAGE/.adds/${PKG_NAME}/boot/lib/localupdate.sh" "$UPG_STAGE/.adds/${PKG_NAME}/boot/lib/localupdate.sh.new"
 write_manifest_and_sums "$UPG_STAGE" "upgrade"
 audit_stage "$UPG_STAGE" "UPGRADE"
 

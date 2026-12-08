@@ -109,6 +109,10 @@ done
 
 sh "$VD/boot/stop.sh" --stale >/dev/null 2>&1 || true
 
+# 0. Release packages ship the updater as localupdate.sh.new: an older updater copies boot/ over itself while
+#    running and would stop half-way if this file changed. Swap it in by rename (new inode, nothing reads it now).
+[ -f "$VD/boot/lib/localupdate.sh.new" ] && mv -f "$VD/boot/lib/localupdate.sh.new" "$VD/boot/lib/localupdate.sh"
+
 # 1. Auto-apply pending offline upgrade ZIP in $VD/update/ before booting
 if [ -z "${VERADROID_NO_AUTOUPDATE:-}" ] && [ -f "$VD/boot/lib/localupdate.sh" ]; then
     for _upz in "$VD/update/${PKG_NAME:-Veradroid-Libra2}-"*.zip; do

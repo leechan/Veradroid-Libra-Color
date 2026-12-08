@@ -87,7 +87,7 @@ final class BlocksFiles {
     }
 
     private static String[][] roots() {
-        return new String[][] { { L.s("Books (internal storage)", "Books（内部存储）"), Transfer.BOOKS }, { L.s("Download", "下载"), "/data/media/0/Download" }, { L.s("Kobo library", "Kobo 书库"), Transfer.KINDLE } };
+        return new String[][] { { L.s("Books (internal storage)", "Books（内部存储）"), Transfer.BOOKS }, { L.s("Download", "下载"), "/data/media/0/Download" }, { L.s("Kobo library", "Kobo 书库"), Transfer.KINDLE }, { L.s("KOReader WeRead", "KOReader 微信读书"), Transfer.WEREAD } };
     }
 
     View build() {
@@ -194,7 +194,7 @@ final class BlocksFiles {
         pager.set(page + 1, pages);
     }
 
-    private boolean loading() { return (seg == 2 && findingImages) || (seg == 1 && !ROOT.equals(path) && path.startsWith(Transfer.KINDLE) && !dirCache.containsKey(path)); }
+    private boolean loading() { return (seg == 2 && findingImages) || (seg == 1 && !ROOT.equals(path) && Transfer.onKobo(path) && !dirCache.containsKey(path)); }
 
     private String empty() {
         if (loading()) return seg == 2 ? L.s("Looking for images", "正在查找图片") : L.s("Reading folder", "正在读取文件夹");
@@ -240,6 +240,7 @@ final class BlocksFiles {
 
     private static String shortPath(String p) {
         if (p.startsWith(Transfer.KINDLE)) return L.s("/Kobo library", "/Kobo 书库") + p.substring(Transfer.KINDLE.length());
+        if (p.startsWith(Transfer.WEREAD)) return L.s("/KOReader WeRead", "/KOReader 微信读书") + p.substring(Transfer.WEREAD.length());
         if (p.startsWith("/data/media/0")) return p.substring("/data/media/0".length());
         return p;
     }
@@ -350,7 +351,7 @@ final class BlocksFiles {
     /** Move to one of three places: Books, Download, Kobo library. */
     private void moveDialog(final List<String> paths) {
         if (paths.isEmpty()) { VeraToast.show(a, L.s("No files selected yet", "还没选文件")); return; }
-        final String[][] r = roots();
+        final String[][] r = java.util.Arrays.copyOf(roots(), 3);   // not the read-only WeRead folder
         String[] names = new String[r.length];
         for (int i = 0; i < r.length; i++) names[i] = r[i][0];
         new VeraDialog.Builder(a).title(L.s("Move ", "把 ") + paths.size() + L.s(" files to", " 个文件移动到")).items(names, new VeraDialog.OnPick() { @Override public void onPick(final int w) {
@@ -540,7 +541,7 @@ final class BlocksFiles {
     private File[] list(final String p) {
         File[] c = dirCache.get(p);
         if (c != null) return c;
-        if (!p.startsWith(Transfer.KINDLE)) { c = sorted(new File(p).listFiles()); dirCache.put(p, c); return c; }
+        if (!Transfer.onKobo(p)) { c = sorted(new File(p).listFiles()); dirCache.put(p, c); return c; }
         new Thread(new Runnable() { @Override public void run() {
             Ui.lowPriority();
             final File[] fs = sorted(new File(p).listFiles());

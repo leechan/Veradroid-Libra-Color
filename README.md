@@ -1,3 +1,9 @@
+<div align="center">
+
+**English** | [简体中文](README_zh-CN.md) | [繁體中文](README_zh-TW.md)
+
+</div>
+
 # VeraDroid for Kobo Libra Colour (N428) — Kobo OS 6 fork
 
 *An optimised Android 7.1.1 reading environment (VeraDroid port) for the **Kobo Libra Colour (N428 / N428B)**, updated for **Kobo OS 6** — NickelMenu + KOReader entries, true `mem` deep sleep, Kaleido 3 colour-aware rendering, fully offline upgrades, and an English / 中文 interface.*
@@ -19,6 +25,8 @@ This repository, [relabnz/Veradroid-Libra-Color-6](https://github.com/relabnz/Ve
   - `IDLE_CAP_MS=60000`: the CPU is capped at 1.5 GHz (`IDLE_CAP_KHZ=1500000`) after 60 s without input.
   - Reduced diagnostic logging (`DIAG_*` intervals in `models/libracolour.conf`).
 - **English-default bilingual UI** — the launcher, settings and Kobo-side messages (splash, progress, NickelMenu/KOReader output) are in English by default, with Chinese as the second language. Switch in **Settings → Language / 语言**; VeraHome restarts to apply it.
+- **Shakespeare's sonnets** — in English mode the boot screen and the home "Daily poem" card show Shakespeare's sonnets (Chinese mode keeps the classical Chinese poems).
+- **Safe self-updating upgrades** — the offline updater runs from a private copy, and upgrade packages ship it as `localupdate.sh.new`, so an older installed updater never overwrites itself mid-run.
 
 ## Credits
 
@@ -110,7 +118,7 @@ Download from this repository's **[Releases](https://github.com/relabnz/Veradroi
 
 - **Option A (recommended; verified automatically, rolled back on failure)**:
   1. Copy the `-upgrade.zip` into `.adds/Veradroid-LibraColour/update/`.
-  2. After ejecting USB, tap `Apply offline upgrade package` in KOReader, or just start VeraDroid; the SHA-256 is verified and the upgrade applied automatically.
+  2. After ejecting USB, tap `Apply offline update package` in KOReader, or just start VeraDroid; the SHA-256 is verified and the upgrade applied automatically.
 - **Option B (overwrite over USB)**:
   - Extract the `.adds` folder from the `-upgrade.zip` over the Kobo root folder (the upgrade package contains no `veradroid-sys.img` or `settings.conf`, so no personal data is removed).
 

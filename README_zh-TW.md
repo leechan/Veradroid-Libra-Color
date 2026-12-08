@@ -18,7 +18,7 @@ VeraDroid 讓 Android 7.1.1（32 位元 ARMv7）以**容器方式**執行在 Kob
 
 - **支援 Kobo OS 6** —— 適用韌體 **6.0.279225**，核心 **4.9.77**。
   - 新的啟動腳本附帶韌體預檢：[`host/kobo/boot/kobo-os6-test.sh`](host/kobo/boot/kobo-os6-test.sh) 會檢查韌體版本、Libra Colour 機型 ID、核心版本，以及能否建立私有掛載命名空間，把結果寫入 `logs/kobo-os6-preflight.log`，通過後才啟動 `boot/veradroid.sh home`。
-  - NickelMenu 選單項目（[`host/kobo/nm/Veradroid-LibraColour`](host/kobo/nm/Veradroid-LibraColour)）：**LibraColor (Android)** 經過預檢後啟動 Android；**LibraColor (Android preflight)** 只執行檢查並顯示結果。
+  - NickelMenu 選單項目（[`host/kobo/nm/Veradroid-LibraColour`](host/kobo/nm/Veradroid-LibraColour)）：只有一個 **LibraColor (Android)**，先預檢再啟動 Android；檢查未通過時不會啟動，原因寫在 `logs/kobo-os6-preflight.log`。如只想執行檢查，可透過 SSH / telnet 執行 `sh boot/kobo-os6-test.sh check`。
   - `boot/lib/*` 中針對 Kobo OS 6 的調整（容器、核心模組、框架、輸入等）；修補過的 `netd` 只有在兩個執行檔的雜湊值都與已知值相符時才會掛載。
 - **修正 MTK Wi-Fi 喚醒問題** —— 深度休眠後 `wlan0` 有時再也不會出現。執行 `echo mem` 時，核心的 `wmt_core_suspend` 會繞過 `wmt_chrdev_wifi` 直接關閉 Wi-Fi / 藍牙，之後再執行 `echo 1 > /dev/wmtWifi` 會被當成「已經開啟」而忽略。現在 Wi-Fi 開啟前會先重設 `wmt_chrdev_wifi` 的旗標（寫入 `0`），再像 Nickel / KOReader 一樣透過 `wmt_dbg` 的 LPBK 開關替晶片供電，最後寫入 `1`。此外，`mem` 休眠前會經由 `/dev/wmtWifi` 正式關閉 Wi-Fi；`wlan0` 消失時會重新供電，並在背景持續重試，而不是直接放棄。
 - **更省電**
@@ -92,7 +92,7 @@ Libra Colour 的硬體差異、改造重點與已知限制請見：[`docs/kobo-l
 
 請從本儲存庫的 **[Releases](https://github.com/relabnz/Veradroid-Libra-Color-6/releases/latest)** 下載：
 
-> 需要 Kobo Libra Colour (N428)，韌體 **6.0.279225**（核心 4.9.77）；使用 NickelMenu 入口需先安裝 NickelMenu（使用 KOReader 入口則需安裝 KOReader）。首次啟動前可先執行 **LibraColor (Android preflight)** 選單項目檢查裝置。
+> 需要 Kobo Libra Colour (N428)，韌體 **6.0.279225**（核心 4.9.77）；使用 NickelMenu 入口需先安裝 NickelMenu（使用 KOReader 入口則需安裝 KOReader）。**LibraColor (Android)** 每次啟動前都會先檢查裝置。
 
 - `Veradroid-LibraColour-<版本>-full.zip` —— 全新安裝的完整套件
 - `Veradroid-LibraColour-<版本>-upgrade.zip` —— 增量升級套件
@@ -110,7 +110,7 @@ Libra Colour 的硬體差異、改造重點與已知限制請見：[`docs/kobo-l
    ```
    如果之前安裝過舊版，建議先刪除舊的 `.adds/Veradroid-LibraColour` 再解壓縮，確保是乾淨的安裝。
 4. 安全退出 USB，從以下任一入口啟動：
-   - **NickelMenu**：右下角選單 → `LibraColor (Android)`（先執行 Kobo OS 6 預檢，再啟動 Android）。`LibraColor (Android preflight)` 只執行檢查並顯示結果。
+   - **NickelMenu**：右下角選單 → `LibraColor (Android)`（先執行 Kobo OS 6 預檢，再啟動 Android）。
    - **KOReader**：頂端選單 → 工具 → `Veradroid-LibraColour` → `Start Veradroid-LibraColour (Android)`（KOReader 為中文時顯示「启动 Veradroid-LibraColour (Android)」）
 5. 首次啟動會自動建立 2 GB 的 ext4 系統映像檔（約 1–2 分鐘，螢幕上會顯示進度，請勿關機），完成後會自動刪除暫存的 `rootfs.tar.gz` 並進入 Android 桌面。
 

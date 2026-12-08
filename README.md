@@ -16,7 +16,7 @@ This repository, [relabnz/Veradroid-Libra-Color-6](https://github.com/relabnz/Ve
 
 - **Kobo OS 6 support** — targets firmware **6.0.279225** with kernel **4.9.77**.
   - New launcher with a firmware preflight: [`host/kobo/boot/kobo-os6-test.sh`](host/kobo/boot/kobo-os6-test.sh) checks the firmware version, the Libra Colour model ID, the kernel version and that a private mount namespace can be created, writes the result to `logs/kobo-os6-preflight.log`, and only then starts `boot/veradroid.sh home`.
-  - NickelMenu entries ([`host/kobo/nm/Veradroid-LibraColour`](host/kobo/nm/Veradroid-LibraColour)): **LibraColor (Android)** starts Android through the preflight; **LibraColor (Android preflight)** only runs the checks and shows the result.
+  - One NickelMenu entry ([`host/kobo/nm/Veradroid-LibraColour`](host/kobo/nm/Veradroid-LibraColour)): **LibraColor (Android)** runs the preflight and then starts Android. If a check fails, Android is not started and the reason is in `logs/kobo-os6-preflight.log`. To run only the checks, use `sh boot/kobo-os6-test.sh check` over SSH or telnet.
   - Kobo OS 6 adjustments in `boot/lib/*` (container, kernel modules, framework, input, …); the patched `netd` is only bind-mounted when both binaries match known hashes.
 - **MTK Wi-Fi resume fix** — `wlan0` sometimes never came back after deep sleep. During `echo mem` the kernel's `wmt_core_suspend` powers Wi-Fi/BT off behind `wmt_chrdev_wifi`'s back, so a later `echo 1 > /dev/wmtWifi` was ignored as "already on". Wi-Fi power-on now resets the `wmt_chrdev_wifi` flag (writes `0`), powers the chip up with the `wmt_dbg` LPBK toggle the way Nickel/KOReader do, then writes `1`. Wi-Fi is also powered off through `/dev/wmtWifi` before `mem` suspend, re-powered when `wlan0` is missing, and retried in the background instead of giving up.
 - **Battery savings**
@@ -90,7 +90,7 @@ Libra Colour hardware differences, changes and known limitations: [`docs/kobo-li
 
 Download from this repository's **[Releases](https://github.com/relabnz/Veradroid-Libra-Color-6/releases/latest)**:
 
-> Requires a Kobo Libra Colour (N428) on Kobo firmware **6.0.279225** (kernel 4.9.77) with NickelMenu installed for the NickelMenu entry (or KOReader for the KOReader entry). The **LibraColor (Android preflight)** menu item checks your device before the first start.
+> Requires a Kobo Libra Colour (N428) on Kobo firmware **6.0.279225** (kernel 4.9.77) with NickelMenu installed for the NickelMenu entry (or KOReader for the KOReader entry). **LibraColor (Android)** checks your device each time before it starts Android.
 
 - `Veradroid-LibraColour-<version>-full.zip` — full package for a fresh install
 - `Veradroid-LibraColour-<version>-upgrade.zip` — incremental upgrade package
@@ -108,7 +108,7 @@ Download from this repository's **[Releases](https://github.com/relabnz/Veradroi
    ```
    If an older version was installed before, delete the old `.adds/Veradroid-LibraColour` first for a clean install.
 4. Safely eject USB and start from either entry:
-   - **NickelMenu**: menu at the bottom right → `LibraColor (Android)` (runs the Kobo OS 6 preflight, then starts Android). `LibraColor (Android preflight)` only runs the checks and shows the result.
+   - **NickelMenu**: menu at the bottom right → `LibraColor (Android)` (runs the Kobo OS 6 preflight, then starts Android).
    - **KOReader**: top menu → Tools → `Veradroid-LibraColour` → `Start Veradroid-LibraColour (Android)`
 5. The first start creates a 2 GB ext4 system image automatically (about 1–2 minutes, with progress on screen; do not power off). The temporary `rootfs.tar.gz` is then deleted and the Android launcher opens.
 

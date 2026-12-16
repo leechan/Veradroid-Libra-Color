@@ -93,6 +93,7 @@ mkdir -p "$WORK" "$OUT_DIR"
 # Required binaries (must all exist — no silent omissions)
 REQ_BINS="
 VeraHome.apk
+VeraIME.apk
 veradroid-epd
 veradroid-input
 pivot_init
@@ -233,7 +234,7 @@ EOF
               "$vd/bin/vdsqueeze" "$vd/bin/e2fsck" "$vd/bin/mke2fs" "$vd/bin/resize2fs" \
               "$vd/bin/fbink" "$vd/bin/fbdepth" "$vd/bin/fbink-img" "$vd/bin/fbink-png" "$vd/bin/kobo-sdcard"
     [ -f "$vd/bin/netd-patched" ] && chmod 755 "$vd/bin/netd-patched"
-    chmod 644 "$vd/bin/VeraHome.apk" "$vd/bin/hwcomposer.kindle.so" "$vd/bin/libkobo_madvise.so" \
+    chmod 644 "$vd/bin/VeraHome.apk" "$vd/bin/VeraIME.apk" "$vd/bin/hwcomposer.kindle.so" "$vd/bin/libkobo_madvise.so" \
               "$vd/bin/kobo-weread-opt.jar" "$vd/bin/ethernet-service-wifi.jar"
 
     # Root README for end users (ASCII filename avoids Windows/BusyBox unzip mojibake)
@@ -348,7 +349,7 @@ audit_stage() {
         exit 10
     fi
 
-    extra_apks=$(find "$root" -name '*.apk' ! -name 'VeraHome.apk' 2>/dev/null || true)
+    extra_apks=$(find "$root" -name '*.apk' ! -name 'VeraHome.apk' ! -name 'VeraIME.apk' 2>/dev/null || true)
     if [ -n "$extra_apks" ]; then
         echo "AUDIT FAILED ($label): unexpected APK(s) found:" >&2
         echo "$extra_apks" >&2

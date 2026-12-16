@@ -2,6 +2,7 @@
 package com.veradroid.home;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -10,6 +11,9 @@ import android.graphics.RectF;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Thin black line icons in the style of the Kobo's own toolbar (house, chevrons, gear, sun ...), drawn with a canvas
@@ -26,7 +30,37 @@ final class Icons {
         SPARKLE, RESTART, ANDROID, BROOM, EDIT, TRANSFER, SHUFFLE
     }
 
+    /** Rendered-icon cache: vector strokes are turned into one small ARGB bitmap per (icon, size, colour) so a
+        redrawn home/settings page only blits a bitmap instead of rebuilding Paint/Path/RectF and stroking every line. */
+    private static final int ICON_CACHE_MAX = 128;
+    private static final LinkedHashMap<Long, Bitmap> ICON_CACHE = new LinkedHashMap<Long, Bitmap>(160, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Long, Bitmap> eldest) { return size() > ICON_CACHE_MAX; }
+    };
+
     static void draw(Canvas c, Kind k, float size, int color) {
+        if (size <= 0.5f) return;
+        int px = Math.max(1, Math.round(size));
+        long key = ((long) k.ordinal() << 48) ^ ((long) px << 32) ^ (color & 0xffffffffL);
+        Bitmap b = null;
+        synchronized (ICON_CACHE) { b = ICON_CACHE.get(key); }
+        if (b == null || b.isRecycled()) {
+            try {
+                Bitmap nb = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+                drawVector(new Canvas(nb), k, px, color);
+                synchronized (ICON_CACHE) {
+                    Bitmap old = ICON_CACHE.get(key);
+                    if (old != null && !old.isRecycled()) b = old;
+                    else { ICON_CACHE.put(key, nb); b = nb; }
+                }
+            } catch (Throwable t) {
+                drawVector(c, k, size, color);
+                return;
+            }
+        }
+        c.drawBitmap(b, 0, 0, null);
+    }
+
+    private static void drawVector(Canvas c, Kind k, float size, int color) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(color);
         p.setStyle(Paint.Style.STROKE);

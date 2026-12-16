@@ -105,6 +105,12 @@ while [ -n "$sp" ] && [ "$sp" != "$$" ] && [ "$sp" != "$PPID" ] && kill -0 "$sp"
 done
 
 sh "$VD/boot/stop.sh" --stale >/dev/null 2>&1 || true
+# 新一次启动从干净的后台编译状态开始：$W 跨 Android 重启保留（stop.sh --stale 不清这些），
+# 旧版本/异常退出留下的 compile.stale、compile.invalid_done、compile.queue 会让升级后失效的
+# 应用 odex（尤其微信读书）被扫描跳过或队列丢失。每次都通过 compile_scan 重新判断/排队。
+rm -rf "$W"/compile.* "$W/aot.pid" "$W/aot.out" "$W/weread.prof.pid" "$W/booted" "$W/pkglist.stamp" \
+       "$W/ss.pid" "$W/weread.pid" "$W/weread.cpu" "$W/perf.min.ts" "$W/perf.io" \
+       "$W/wearead-prof.pid" "$W/sys-prof.pid" "$W/wifi.deep_resume" 2>/dev/null || true
 
 # 1. Auto-apply pending offline upgrade ZIP in $VD/update/ before booting
 if [ -z "${VERADROID_NO_AUTOUPDATE:-}" ] && [ -f "$VD/boot/lib/localupdate.sh" ]; then
@@ -184,6 +190,7 @@ fi
 rm -f "$SYS/settings.app" "$W/appprof.pkg"
 
 storage_mount || { t "storage_mount failed"; splash "VeraDroid：系统镜像挂载失败" 36; sleep 4; framework_paused && framework_start; exit 1; }
+loopdio_on
 kmod_load     || { t "kmod_load failed"; splash "VeraDroid：内核模块加载失败 ($(uname -r))" 34; sleep 4; framework_paused && framework_start; exit 1; }
 # settings.conf 在 veradroid-sys.img 里；上面那次 settings_load 发生在 storage_mount 之前，
 # 只会拿到默认值。挂载后必须再读一次，否则保存过的「屏幕旋转 / 翻页键互换」等设置

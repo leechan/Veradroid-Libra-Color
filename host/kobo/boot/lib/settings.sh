@@ -234,6 +234,7 @@ settings_apply() {
     touch "$SYS/settings.conf"
     dns_changed=0
     tf_changed=0
+    st_changed=0
     while IFS='=' read -r k v; do
         case "$k" in
             KFB_CONTRAST|KFB_DITHER|KFB_FLASH|KFB_INVERT|KFB_LIGHTF|KFB_DARKEN|KFB_MODE|KFB_SETTLE|KFB_HOLD|KFB_ANIM_MODE|KFB_ANIM_DIR|KFB_ANIM_STEPS|KFB_ANIM_MIN|KFB_IMG|KFB_SMOOTH|KFB_REAGL_MIN|KFB_SCROLLDU|KFB_GCN|KFB_NEWWIN|KFB_ECLIPSE|KFB_DARKCRUSH|KFB_HEAVY_FLASH|KFB_IMG_DITHER|KFB_SKIA_OPT|KFB_FONT_GAMMA|IDLE_CAP_MS|IDLE_CAP_KHZ|FL_TIMEOUT|KFB_GESTURES|KFB_ROTATE|KFB_AUTO_ROTATE|PAGE_KEYS_SWAP|KEY_NEXT_LONG|KEY_PREV_LONG|KEY_LONG_MS|RETURN_MODE|LOWMEM|DNS_MODE|G_TL|G_TR|G_BL|G_BR|G_EDGE_BACK|G_EDGE_PANEL|G_EDGE_LIGHT|G_EDGE_LIGHT_SWAP|G_EDGE_THIRDS|G_EB_L|G_EB_M|G_EB_R|G_EB_HOLD|G_EB_HOLD_MS|G_BACK_REVEAL|G_BACK_REVEAL_MS|G_TWO_TAP|G_TWO_LONG|G_TWO_BACK|G_TWO_SLIDE|G_EDGE_SENS|G_TWO_TAP_ACT|G_TWO_LONG_ACT|STORAGE_AUTO|USB_ASK|WIFI_PS|APP_COMPILE|TIME_12_24|GESTURE_HINT|BOOST_MS|BOOST_KHZ|KFB_SCROLLDELAY|KFB_SCROLLSTYLE|KFB_SCROLLWFM|FAST_DRAG|SLEEP_TIMEOUT)
@@ -242,7 +243,8 @@ settings_apply() {
                 [ "$v" = default ] || echo "$k=$v" >> "$sfile.conf"
                 mv -f "$sfile.conf" "$SYS/settings.conf"
                 [ "$k" = DNS_MODE ] && dns_changed=1
-                [ "$k" = TIME_12_24 ] && tf_changed=1 ;;
+                [ "$k" = TIME_12_24 ] && tf_changed=1
+                [ "$k" = SLEEP_TIMEOUT ] && st_changed=1 ;;
             SYSTEM_FONT)
                 case "$v" in
                     ''|default|none) v= ;;
@@ -271,6 +273,7 @@ settings_apply() {
     [ "$tf_changed" = 1 ] && type time_format_apply >/dev/null 2>&1 && ( time_format_apply ) </dev/null >>"$LOG" 2>&1 &
     rotate_apply
     status_write
+    [ "$st_changed" = 1 ] && [ -p "$W/power.fifo" ] && ( echo reload > "$W/power.fifo" ) &
 }
 
 epd_send_smooth() {

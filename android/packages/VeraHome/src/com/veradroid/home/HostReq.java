@@ -45,12 +45,14 @@ final class HostReq {
         } catch (Exception e) { tmp.delete(); return null; }
         HostLink.cmd("wa " + id);
         File out = new File(OUT + id + ".out");
-        long until = android.os.SystemClock.elapsedRealtime() + timeoutMs;
-        while (android.os.SystemClock.elapsedRealtime() < until) {
+        long t0 = android.os.SystemClock.elapsedRealtime(), until = t0 + timeoutMs;
+        for (;;) {
             if (out.isFile()) {
                 try { return read(out, 16 << 20); } catch (Exception e) { return null; }
             }
-            try { Thread.sleep(120); } catch (InterruptedException e) { break; }
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now >= until) break;
+            try { Thread.sleep(now - t0 < 250 ? 10 : 120); } catch (InterruptedException e) { break; }
         }
         req.delete();   // host never picked it up (not running / frozen): leave nothing behind
         return null;
@@ -78,9 +80,13 @@ final class HostReq {
         } finally { in.close(); }
     }
 
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
     static String hex(byte[] b) {
-        StringBuilder sb = new StringBuilder();
-        for (byte x : b) sb.append(String.format("%02x", x & 0xff));
-        return sb.toString();
+        char[] c = new char[b.length * 2];
+        for (int i = 0, j = 0; i < b.length; i++) {
+            int x = b[i] & 0xff;
+            c[j++] = HEX[x >>> 4]; c[j++] = HEX[x & 15];
+        }
+        return new String(c);
     }
 }

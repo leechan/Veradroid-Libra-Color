@@ -350,6 +350,8 @@ final class ColorHome {
     static final class Battery extends View {
         private int pct;
         private boolean charging;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r1 = new RectF(), r2 = new RectF(), r3 = new RectF();
         Battery(android.content.Context c, int pct, boolean charging) {
             super(c);
             this.pct = pct;
@@ -365,21 +367,21 @@ final class ColorHome {
             int w = getWidth(), h = getHeight();
             float pad = Math.max(1f, Ui.dp(getContext(), 1));
             float rr = (h - 2 * pad) / 2f;
-            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1.6f, Ui.dp(getContext(), 1)));
             paint.setColor(Palette.INK);
-            c.drawRoundRect(new RectF(pad, pad, w - pad * 3, h - pad), rr, rr, paint);
+            r1.set(pad, pad, w - pad * 3, h - pad);
+            c.drawRoundRect(r1, rr, rr, paint);
             float nubW = Math.max(2f, w * 0.08f), nubH = h * 0.38f;
-            c.drawRoundRect(new RectF(w - pad * 3, (h - nubH) / 2f, w - pad * 0.5f, (h + nubH) / 2f),
-                    nubW / 2f, nubW / 2f, paint);
+            r2.set(w - pad * 3, (h - nubH) / 2f, w - pad * 0.5f, (h + nubH) / 2f);
+            c.drawRoundRect(r2, nubW / 2f, nubW / 2f, paint);
             int v = pct < 0 ? 60 : pct;
             int col = charging ? Palette.TEAL : v <= 15 ? Palette.PLUM : v <= 30 ? Palette.AMBER : Palette.TEAL;
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(col);
             float inset = pad + Math.max(2f, h * 0.16f);
             float inner = Math.max(0, (w - pad * 3 - inset - pad) * v / 100f);
-            if (inner > 1) c.drawRoundRect(new RectF(inset, inset, inset + inner, h - inset), rr / 2f, rr / 2f, paint);
+            if (inner > 1) { r3.set(inset, inset, inset + inner, h - inset); c.drawRoundRect(r3, rr / 2f, rr / 2f, paint); }
         }
     }
 
@@ -387,12 +389,14 @@ final class ColorHome {
     /** 空状态的小图标：珊瑚色的“应用方块”笑脸 + 右上角琥珀色加号贴纸。 */
     static final class EmptyArt extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF box = new RectF();
+        private final Path smile = new Path();
         EmptyArt(android.content.Context c) { super(c); }
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
             float s = Math.min(w, h);
             float stroke = Math.max(2f, s * 0.045f);
-            RectF box = new RectF(w * 0.12f, h * 0.22f, w * 0.76f, h * 0.90f);
+            box.set(w * 0.12f, h * 0.22f, w * 0.76f, h * 0.90f);
             p.setStyle(Paint.Style.FILL);
             p.setColor(Palette.CORAL);
             c.drawRoundRect(box, s * 0.20f, s * 0.20f, p);
@@ -414,7 +418,7 @@ final class ColorHome {
             p.setStrokeWidth(stroke * 0.75f);
             p.setStrokeCap(Paint.Cap.ROUND);
             p.setColor(Palette.INK);
-            Path smile = new Path();
+            smile.reset();
             smile.moveTo(box.left + box.width() * 0.38f, ey + s * 0.09f);
             smile.quadTo(box.left + box.width() * 0.50f, ey + s * 0.16f,
                          box.left + box.width() * 0.62f, ey + s * 0.09f);
@@ -437,6 +441,7 @@ final class ColorHome {
     static final class Mascot extends View {
         private final int face;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path mouth = new Path();
         Mascot(android.content.Context c, int face) { super(c); this.face = face; }
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
@@ -462,7 +467,7 @@ final class ColorHome {
             paint.setStrokeWidth(Math.max(1.2f, r * 0.055f));
             paint.setColor(Palette.INK);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            android.graphics.Path mouth = new android.graphics.Path();
+            mouth.reset();
             mouth.moveTo(cx - r * 0.16f, cy + r * 0.24f);
             mouth.quadTo(cx, cy + r * 0.38f, cx + r * 0.16f, cy + r * 0.24f);
             c.drawPath(mouth, paint);

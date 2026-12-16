@@ -75,6 +75,11 @@ public class HostService extends Service {
     static volatile String fgAct;   // 现在前台的 activity（不算 PanelActivity），Panel 打开时记下
     private static int lastReaderMode = -1;
 
+    /** Single-Activity reader apps (e.g. Reeden's Flutter MainActivity) never expose a separate reading Activity:
+        mark the package as soft-reader mode 2; epd only animates frames that look like grayscale reading pages. */
+    static boolean isSoftReaderPackage(String pkg) {
+        return "app.reeden.eink".equals(pkg);
+    }
     static boolean isReaderActivity(String pkg, String cls) {
         if (pkg == null || cls == null || pkg.length() == 0 || cls.length() == 0) return false;
         if ("com.veradroid.home.PanelActivity".equals(cls)) return false;
@@ -164,7 +169,7 @@ public class HostService extends Service {
         if (!(pkg + "/" + cls).equals(lastFgAct)) {
             lastFgAct = pkg + "/" + cls; AppFont.forForeground(this, pkg, cls);
             if (!cls.equals("com.veradroid.home.PanelActivity")) fgAct = lastFgAct;
-            int rm = isReaderActivity(pkg, cls) ? 1 : 0;
+            int rm = isReaderActivity(pkg, cls) ? 1 : (isSoftReaderPackage(pkg) ? 2 : 0);
             if (rm != lastReaderMode) {
                 lastReaderMode = rm;
                 HostLink.epd("READER " + rm);
@@ -199,6 +204,10 @@ public class HostService extends Service {
             FileWriter w = new FileWriter(tmp);
             w.write(pkg + "\n");
             w.close();
+            // Android apps create files 0600 (Zygote umask 0077).  libkobo_madvise.so in WeRead's :seg
+            // process (uid 10010) reads this file to tell whether the app is in the foreground and
+            // must be able to read it; a 0600 file silently kept :seg at nice 19 (ANR while reading).
+            try { android.system.Os.chmod(tmp.getPath(), 0644); } catch (Throwable ignored) { }
             if (tmp.renameTo(new File(HostLink.KFB + "fg"))) lastFg = pkg;
         } catch (Exception ignored) { }
     }

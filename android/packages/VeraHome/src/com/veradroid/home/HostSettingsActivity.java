@@ -289,7 +289,11 @@ public class HostSettingsActivity extends Activity {
         String last = m.get("last");
         if (last != null && last.length() > 0) {
             String[] a = last.split(" ");
-            if (a.length >= 2) s += "\n上一个：" + appName(a[0]) + (a[1].equals("ok") ? " 完成" : " 失败") + (a.length >= 3 ? "（" + a[2] + " 秒）" : "");
+            if (a.length >= 2) {
+                String word = a[1].equals("ok") ? " 完成" : a[1].equals("aborted") ? " 被打断（已重新排队）"
+                        : a[1].equals("capped") ? " 部分完成" : " 失败";
+                s += "\n上一个：" + appName(a[0]) + word + (a.length >= 3 ? "（" + a[2] + " 秒）" : "");
+            }
         }
         compileView.setText(s);
     }

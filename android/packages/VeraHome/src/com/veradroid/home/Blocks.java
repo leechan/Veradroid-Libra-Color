@@ -77,6 +77,11 @@ final class Blocks {
      * 和 {@link Ui#fast} 一样抬手时才生效；动画选“完整”时，按下的那一刻把这个方块反色（墨水屏上是一次很快的小块 DU 刷新），
      * 抬手时还原，像 Kobo 原生的按下反馈。其余档位不画按下状态（少一次刷新）。
      */
+    private static final Paint INVERT_PAINT = new Paint();
+    static {
+        INVERT_PAINT.setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[] {
+            -1, 0, 0, 0, 255, 0, -1, 0, 0, 255, 0, 0, -1, 0, 255, 0, 0, 0, 1, 0 }));
+    }
     static void fast(final View v) {
         final int slop = android.view.ViewConfiguration.get(v.getContext()).getScaledTouchSlop();
         v.setOnTouchListener(new View.OnTouchListener() {
@@ -84,11 +89,7 @@ final class Blocks {
             private void invert(View view, boolean on) {
                 if (on == inverted) return;
                 inverted = on;
-                if (on) {
-                    Paint p = new Paint();
-                    p.setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[] { -1, 0, 0, 0, 255, 0, -1, 0, 0, 255, 0, 0, -1, 0, 255, 0, 0, 0, 1, 0 }));
-                    view.setLayerType(View.LAYER_TYPE_SOFTWARE, p);
-                } else view.setLayerType(View.LAYER_TYPE_NONE, null);
+                view.setLayerType(on ? View.LAYER_TYPE_SOFTWARE : View.LAYER_TYPE_NONE, on ? INVERT_PAINT : null);
             }
             @Override public boolean onTouch(View view, MotionEvent e) {
                 if (view.isLongClickable() || !view.isEnabled()) return false;
@@ -136,6 +137,7 @@ final class Blocks {
         private final int st, sh, inner, radius;
         private final boolean filled, colored;
         private final Context ctx;
+        private final android.graphics.RectF rr = new android.graphics.RectF();
         Frame(Context c, boolean shadow, boolean dbl, boolean filled) {
             ctx = c;
             st = stroke(c);
@@ -149,19 +151,22 @@ final class Blocks {
         @Override public void draw(Canvas c) {
             android.graphics.Rect b = getBounds();
             if (colored) {
-                float rr = radius;
+                float rad = radius;
                 if (filled) {
                     p.setStyle(Paint.Style.FILL);
                     p.setColor(Palette.TEAL);
-                    c.drawRoundRect(new android.graphics.RectF(b.left, b.top, b.right, b.bottom), rr, rr, p);
+                    rr.set(b.left, b.top, b.right, b.bottom);
+                    c.drawRoundRect(rr, rad, rad, p);
                 } else {
                     p.setStyle(Paint.Style.FILL);
                     p.setColor(Palette.PAPER);
-                    c.drawRoundRect(new android.graphics.RectF(b.left, b.top, b.right, b.bottom), rr, rr, p);
+                    rr.set(b.left, b.top, b.right, b.bottom);
+                    c.drawRoundRect(rr, rad, rad, p);
                     p.setStyle(Paint.Style.STROKE);
                     p.setStrokeWidth(Math.max(2, dp(ctx, 1)));
                     p.setColor(Palette.INK);
-                    c.drawRoundRect(new android.graphics.RectF(b.left + 1, b.top + 1, b.right - 1, b.bottom - 1), rr, rr, p);
+                    rr.set(b.left + 1, b.top + 1, b.right - 1, b.bottom - 1);
+                    c.drawRoundRect(rr, rad, rad, p);
                 }
                 return;
             }

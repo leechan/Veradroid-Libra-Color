@@ -387,6 +387,7 @@ final class LibraryPage {
         chrome.setVisibility(View.GONE);
         searchRow.setVisibility(View.VISIBLE);
         if (search.length() > 0) search.setText("");
+        if (a instanceof HomeActivity) ((HomeActivity) a).cancelPendingHideIme();
         render();
         search.requestFocus();
         InputMethodManager imm = (InputMethodManager) a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);

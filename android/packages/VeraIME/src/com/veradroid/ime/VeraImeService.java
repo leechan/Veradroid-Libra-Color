@@ -94,6 +94,35 @@ public class VeraImeService extends InputMethodService {
     private long clearArmed;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private boolean sfRepaintFallback;
+
+    /**
+     * Force SurfaceFlinger to compose every visible layer right now (transaction 1004 = "repaint everything").
+     * Called directly from this process: spawning `service call SurfaceFlinger 1004` through app_process took
+     * 0.5-1 s on the A53, so the first post-IME-hide composition only happened after the user had already
+     * started the next UI action. A binder transact from here is a few milliseconds. If it fails, the host
+     * fallback (SFREPAINT) is asked once.
+     */
+    private void sfRepaint() {
+        boolean ok = false;
+        try {
+            Object svc = Class.forName("android.os.ServiceManager").getMethod("getService", String.class)
+                .invoke(null, "SurfaceFlinger");
+            if (svc instanceof android.os.IBinder) {
+                android.os.Parcel data = android.os.Parcel.obtain();
+                android.os.Parcel reply = android.os.Parcel.obtain();
+                try {
+                    ok = ((android.os.IBinder) svc).transact(1004, data, reply, 0);
+                    if (ok) reply.readException();   // rethrows a server-side denial / error
+                } finally { data.recycle(); reply.recycle(); }
+            }
+        } catch (Throwable t) { Log.w(TAG, "sf repaint: " + t); }
+        if (!ok && !sfRepaintFallback) { sfRepaintFallback = true; toBridge("SFREPAINT\n"); }
+    }
+
+    private final Runnable sfRepaintTask = new Runnable() {
+        @Override public void run() { sfRepaint(); }
+    };
 
     @Override public void onCreate() {
         super.onCreate();
@@ -252,6 +281,12 @@ public class VeraImeService extends InputMethodService {
         super.onWindowHidden();
         saveUser();
         toBridge("HINT 2500 5\n");
+        // The IME window is hidden; make SurfaceFlinger compose the remaining layers right away so the bridge
+        // gets a keyboard-free frame immediately (twice: the window-manager visibility transaction may land a
+        // few ms after onWindowHidden). Both calls are cheap binder transactions inside this process.
+        ui.removeCallbacks(sfRepaintTask);
+        ui.postDelayed(sfRepaintTask, 35);
+        ui.postDelayed(sfRepaintTask, 160);
     }
 
     /**
@@ -262,6 +297,8 @@ public class VeraImeService extends InputMethodService {
      */
     @Override public void onWindowShown() {
         super.onWindowShown();
+        sfRepaintFallback = false;
+        ui.removeCallbacks(sfRepaintTask);
         toBridge("NOFLIP 2500\n");
     }
 

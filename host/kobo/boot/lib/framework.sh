@@ -17,7 +17,7 @@ kobo_find_ui_pids() {
     kpids=
     for d in /proc/[0-9]*; do
         p=${d#/proc/}
-        cmd=$(tr '\000' ' ' < "$d/cmdline" 2>/dev/null) || continue
+        cmd=$(tr '\000' ' ' 2>/dev/null < "$d/cmdline") || continue
         case "$cmd" in
             *luajit*reader.lua*|*/koreader/luajit*) kpids="$kpids $p" ;;
         esac
@@ -44,7 +44,7 @@ kobo_save_nickel_env() {
     envf=$FWD/nickel.env
     : > "$envf"
     if [ -n "$npid" ] && [ -r "/proc/$npid/environ" ]; then
-        tr '\000' '\n' < "/proc/$npid/environ" 2>/dev/null | while IFS='=' read -r k v; do
+        tr '\000' '\n' 2>/dev/null < "/proc/$npid/environ" | while IFS='=' read -r k v; do
             case "$k" in
                 DBUS_SESSION_BUS_ADDRESS|HOME|INTERFACE|LANG|LD_LIBRARY_PATH|NICKEL_HOME|PLATFORM|PRODUCT|QT_GSTREAMER_PLAYBIN_AUDIOSINK|QT_GSTREAMER_PLAYBIN_AUDIOSINK_DEVICE_PARAMETER|WIFI_MODULE|QWS_MOUSE_PROTO|QWS_KEYBOARD|QT_PLUGIN_PATH|QWS_DISPLAY)
                     sv=$(printf '%s' "$v" | sed "s/'/'\\\\''/g")

@@ -7,16 +7,12 @@ VD=${VD:-$(cd "$(dirname "$0")/.." && pwd)}
 W=/tmp/veradroid
 X=$W/kfb
 SYS=${SYS:-$VD/sys}
-[ -f "$VD/boot/lib/kobo.sh" ] && . "$VD/boot/lib/kobo.sh"
 
 AL=/tmp/veradroid-actions.log
 if [ "$1" != poke ]; then
     [ -f "$AL" ] && [ "$(wc -c < "$AL" 2>/dev/null || echo 0)" -gt 65536 ] && { tail -c 32768 "$AL" > "$AL.tmp" 2>/dev/null && mv -f "$AL.tmp" "$AL"; }
     echo "[$(date +%T)] action $1 $2" >> "$AL"
 fi
-[ -f "$SYS/settings.conf" ] && . "$SYS/settings.conf"
-_m=$(kobo_model); [ -f "$VD/models/$_m.conf" ] && . "$VD/models/$_m.conf"
-kobo_light_init
 
 send() { kill -0 "$(cat "$W/cmd.pid" 2>/dev/null)" 2>/dev/null || return 0; ( echo "$1" > "$X/ctl/cmd" ) & }
 power_send() { [ -p "$W/power.fifo" ] && ( echo "$1" > "$W/power.fifo" ) & }
@@ -41,6 +37,49 @@ watch_ctl() {
       esac
     ) </dev/null >/dev/null 2>&1 &
 }
+
+# Settings overrides are a small key=value file and are needed by the fast path below (GESTURE_HINT, WIFI_PS).
+[ -f "$SYS/settings.conf" ] && . "$SYS/settings.conf"
+
+# Fast path for the hot actions. These only create a ctl file (HostService watches it with inotify),
+# refresh the idle timestamp or toggle Wi-Fi PS. Skip sourcing the 55 KB kobo.sh and the model
+# profile for them: on a 2-core A53 that removes ~0.1 s from the gesture / touch-down response and
+# keeps the CPU free for the foreground app at the exact moment the user is waiting for it.
+case "$1" in
+    hint) exit 0 ;;
+    poke)
+        touch "$W/lastinput" "$X/lasttouch" 2>/dev/null || true
+        chmod 644 "$X/lasttouch" 2>/dev/null || true
+        if [ "${WIFI_PS:-auto}" = auto ] && [ ! -f "$W/wifi.ps" ] && [ ! -f "$W/sleeping" ] && [ ! -f "$W/saver_frozen" ] && [ -w /sys/module/8723ds/parameters/rtw_power_mgnt ]; then
+            ( echo 0 > /sys/module/8723ds/parameters/rtw_power_mgnt 2>/dev/null || true
+              iwpriv wlan0 pm_set "lps=0" >/dev/null 2>&1 || true
+              iwpriv wlan0 pm_set "ips=0" >/dev/null 2>&1 || true
+              touch "$W/wifi.ps" 2>/dev/null || true ) </dev/null >/dev/null 2>&1 &
+        fi
+        exit 0 ;;
+    eb|panel)
+        _act=
+        if [ "$1" = panel ]; then
+            POS=t; _act=panel
+        else
+            POS=b
+            case "$2" in
+                home|appopt|back|panel) _act=$2 ;;
+                switch) _act=switch; hint switch "SWITCH APPS|切换" ;;
+            esac
+        fi
+        if [ -n "$_act" ]; then
+            mkdir -p "$X/ctl" 2>/dev/null || true
+            # ">" guarantees FileObserver CLOSE_WRITE (same event HostService handles for touch)
+            : > "$X/ctl/act.$_act" 2>/dev/null || touch "$X/ctl/act.$_act"
+            watch_ctl "act.$_act"
+            exit 0
+        fi ;;
+esac
+
+[ -f "$VD/boot/lib/kobo.sh" ] && . "$VD/boot/lib/kobo.sh"
+_m=$(kobo_model); [ -f "$VD/models/$_m.conf" ] && . "$VD/models/$_m.conf"
+kobo_light_init
 
 frontlight() {
     cur=$(kobo_light_get)
@@ -122,13 +161,5 @@ case "$1" in
     power)  power_send toggle ;;
     sleep)  power_send sleep ;;
     wake)   power_send wake ;;
-    hint)   : ;;   # 输入层每次返回都会发 hint back（之前就是它画的 “BACK|返回” 按钮）：不再显示
-    poke)   touch "$W/lastinput" "$X/lasttouch" 2>/dev/null || true
-            chmod 644 "$X/lasttouch" 2>/dev/null || true
-            if [ "${WIFI_PS:-auto}" = auto ] && [ ! -f "$W/wifi.ps" ] && [ ! -f "$W/sleeping" ] && [ ! -f "$W/saver_frozen" ] && [ -w /sys/module/8723ds/parameters/rtw_power_mgnt ]; then
-                ( echo 0 > /sys/module/8723ds/parameters/rtw_power_mgnt 2>/dev/null || true
-                  iwpriv wlan0 pm_set "lps=0" >/dev/null 2>&1 || true
-                  iwpriv wlan0 pm_set "ips=0" >/dev/null 2>&1 || true
-                  touch "$W/wifi.ps" 2>/dev/null || true ) </dev/null >/dev/null 2>&1 &
-            fi ;;
+    hint)   : ;;   # vinput 在快速路径已经直接退出；保留给旧调用
 esac

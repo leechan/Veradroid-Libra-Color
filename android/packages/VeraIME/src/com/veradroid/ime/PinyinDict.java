@@ -20,11 +20,20 @@ final class PinyinDict {
     private final int oWords, oBiA, oBiOff, oBi;
     /** the trie index, copied out of the mapping (bulk copies): array reads are much cheaper than buffer reads,
      *  above all in the interpreter (legacy models run the IME without ahead-of-time compiled code) */
-    private final char[] nodeSyl;
-    private final int[] nodeChild, nodeWord;
+    final char[] nodeSyl;
+    final int[] nodeChild, nodeWord;
     /** syllable id -> letters, sorted */
     final char[][] syl;
-    private final int[] lenFirst, lenOff;
+    /** compact trie over the syllables: node*26 + letter -> child, terminal id, prefix id range */
+    final int[] sylNext, sylTerm, sylLoArr, sylHiArr;
+    /** bigram tables copied out of the mapping for fast (interpreter-safe) lookups */
+    final int[] biRowA, biOff, biE;
+    /** per-word metadata (length, unigram cost, backoff cost, context tail length) */
+    final byte[] wordLenA, wordCostA, wordBowA, wordTailA;
+    final int[] lenFirst, lenOff;
+    /** small direct-mapped cache of the formatted word text (immutable, so safe to share) */
+    private final int[] textKey = new int[1024];
+    private final String[] textVal = new String[1024];
     /** word id of "start of sentence" (context only) */
     final int start;
 
@@ -37,7 +46,8 @@ final class PinyinDict {
         int oNodeSyl = b.getInt(36), oNodeChild = b.getInt(40), oNodeWord = b.getInt(44);
         int oLen = b.getInt(48);
         oWords = b.getInt(52); oBiA = b.getInt(56); oBiOff = oBiA + 4 * nBiA; oBi = b.getInt(60);
-        if (oBi + 4L * nBi > b.capacity()) throw new IllegalArgumentException("dictionary truncated");
+        if (oBiA < 0 || oBiOff + 4L * (nBiA + 1) > b.capacity() || oBi + 4L * nBi > b.capacity())
+            throw new IllegalArgumentException("dictionary truncated");
         nodeSyl = new char[nNodes];
         nodeChild = new int[nNodes + 1];
         nodeWord = new int[nNodes + 1];
@@ -56,6 +66,78 @@ final class PinyinDict {
         lenOff = new int[maxLen + 2];
         for (int i = 0; i < maxLen + 2; i++) { lenFirst[i] = b.getInt(oLen + 8 * i); lenOff[i] = b.getInt(oLen + 8 * i + 4); }
         start = nWords;
+
+        // bigram table: row keys, row offsets, entries as plain int arrays
+        biRowA = new int[nBiA];
+        biOff = new int[nBiA + 1];
+        biE = new int[nBi];
+        if (nBiA > 0) {
+            v.position(oBiA); v.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(biRowA);
+            v.position(oBiOff); v.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(biOff);
+        }
+        if (nBi > 0) {
+            v.position(oBi); v.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(biE);
+        }
+
+        // syllable trie: insertion in sorted id order gives each prefix its contiguous id range
+        int cap = Math.max(64, nSyl * 8);
+        int[] nx = new int[cap * 26], term = new int[cap], loA = new int[cap], hiA = new int[cap];
+        java.util.Arrays.fill(nx, -1);
+        java.util.Arrays.fill(term, -1);
+        java.util.Arrays.fill(loA, nSyl);
+        java.util.Arrays.fill(hiA, 0);
+        int nodes = 1;
+        for (int sid = 0; sid < nSyl; sid++) {
+            int node = 0;
+            if (sid < loA[node]) loA[node] = sid;
+            hiA[node] = sid + 1;
+            char[] w = syl[sid];
+            for (int k = 0; k < w.length; k++) {
+                int ci = node * 26 + (w[k] - 'a');
+                int next = nx[ci];
+                if (next < 0) {
+                    if (nodes == cap) {
+                        int ncap = cap * 2;
+                        nx = java.util.Arrays.copyOf(nx, ncap * 26);
+                        java.util.Arrays.fill(nx, cap * 26, ncap * 26, -1);
+                        term = java.util.Arrays.copyOf(term, ncap);
+                        java.util.Arrays.fill(term, cap, ncap, -1);
+                        loA = java.util.Arrays.copyOf(loA, ncap);
+                        java.util.Arrays.fill(loA, cap, ncap, nSyl);
+                        hiA = java.util.Arrays.copyOf(hiA, ncap);
+                        java.util.Arrays.fill(hiA, cap, ncap, 0);
+                        cap = ncap;
+                    }
+                    next = nodes++;
+                    nx[ci] = next;
+                }
+                node = next;
+                if (sid < loA[node]) loA[node] = sid;
+                hiA[node] = sid + 1;
+            }
+            term[node] = sid;
+        }
+        sylNext = java.util.Arrays.copyOf(nx, nodes * 26);
+        sylTerm = java.util.Arrays.copyOf(term, nodes);
+        sylLoArr = java.util.Arrays.copyOf(loA, nodes);
+        sylHiArr = java.util.Arrays.copyOf(hiA, nodes);
+
+        wordLenA = new byte[nWords];
+        wordCostA = new byte[nWords];
+        wordBowA = new byte[nWords];
+        wordTailA = new byte[nWords];
+        for (int len = 1; len <= maxLen; len++) {
+            int from = lenFirst[len], to = lenFirst[len + 1];
+            int base = oWords + lenOff[len], recLen = 2 * len + 3;
+            for (int id = from; id < to; id++) {
+                int q = base + (id - from) * recLen + 2 * len;
+                wordLenA[id] = (byte) len;
+                wordCostA[id] = b.get(q);
+                wordBowA[id] = b.get(q + 1);
+                wordTailA[id] = b.get(q + 2);
+            }
+        }
+        java.util.Arrays.fill(textKey, Integer.MIN_VALUE);
     }
 
     // ---------------------------------------------------------------- syllables
@@ -119,8 +201,17 @@ final class PinyinDict {
     }
 
     int child(int node, int s) {
-        int c = childLower(node, s);
-        return c < childStart(node + 1) && nodeSyl(c) == s ? c : -1;
+        int lo = nodeChild[node], hi = nodeChild[node + 1];
+        if (lo >= hi) return -1;
+        int v = nodeSyl[lo];
+        if (v == s) return lo;
+        if (v > s || hi - lo == 1) return -1;
+        lo++;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (nodeSyl[mid] < s) lo = mid + 1; else hi = mid;
+        }
+        return lo < nodeChild[node + 1] && nodeSyl[lo] == s ? lo : -1;
     }
 
     int parent(int node) {
@@ -142,6 +233,7 @@ final class PinyinDict {
     // ---------------------------------------------------------------- words
 
     int wordLen(int id) {
+        if (id >= 0 && id < nWords) return wordLenA[id] & 0xff;
         int l = 1;
         while (l < maxLen && id >= lenFirst[l + 1]) l++;
         return l;
@@ -150,20 +242,23 @@ final class PinyinDict {
     private int rec(int id, int len) { return oWords + lenOff[len] + (id - lenFirst[len]) * (2 * len + 3); }
 
     String text(int id) {
+        int slot = ((id * 0x9E3779B1) >>> 22) & 1023;
+        if (textKey[slot] == id) return textVal[slot];
         int len = wordLen(id), o = rec(id, len);
         char[] c = new char[len];
         for (int i = 0; i < len; i++) c[i] = b.getChar(o + 2 * i);
-        return new String(c);
+        String s = new String(c);
+        textKey[slot] = id; textVal[slot] = s;
+        return s;
     }
 
-    int cost(int id, int len) { return b.get(rec(id, len) + 2 * len) & 0xff; }
-    int cost(int id) { return cost(id, wordLen(id)); }
+    int cost(int id, int len) { return wordCostA[id] & 0xff; }
+    int cost(int id) { return wordCostA[id] & 0xff; }
 
     /** backoff cost of a context word: added when the next word is not one of its listed followers */
     int backoff(int id) {
         if (id < 0 || id >= nWords) return 0;
-        int len = wordLen(id);
-        return b.get(rec(id, len) + 2 * len + 1) & 0xff;
+        return wordBowA[id] & 0xff;
     }
 
     /**
@@ -172,7 +267,7 @@ final class PinyinDict {
      */
     int context(int id) {
         if (id < 0 || id >= nWords) return id;
-        int len = wordLen(id), o = rec(id, len), tail = b.get(o + 2 * len + 2) & 0xff;
+        int len = wordLen(id), o = rec(id, len), tail = wordTailA[id] & 0xff;
         if (tail == 0 || tail >= len) return id;
         int[] p = path(nodeOf(id)), syls = new int[tail];
         char[] c = new char[tail];
@@ -218,23 +313,23 @@ final class PinyinDict {
         if (a < 0) return -1;
         int lo = 0, hi = nBiA - 1;
         while (lo <= hi) {
-            int mid = (lo + hi) >>> 1, v = b.getInt(oBiA + 4 * mid);
+            int mid = (lo + hi) >>> 1, v = biRowA[mid];
             if (v == a) return mid;
             if (v < a) lo = mid + 1; else hi = mid - 1;
         }
         return -1;
     }
 
-    int rowStart(int row) { return b.getInt(oBiOff + 4 * row); }
-    int rowEnd(int row) { return b.getInt(oBiOff + 4 * row + 4); }
+    int rowStart(int row) { return biOff[row]; }
+    int rowEnd(int row) { return biOff[row + 1]; }
     /** entry i of the bigram table: follower id << 8 | cost */
-    int entry(int i) { return b.getInt(oBi + 4 * i); }
+    int entry(int i) { return biE[i]; }
 
     /** first entry in [from, to) whose follower id is >= id */
     int entryLower(int from, int to, int id) {
         while (from < to) {
             int mid = (from + to) >>> 1;
-            if ((entry(mid) >>> 8) < id) from = mid + 1; else to = mid;
+            if ((biE[mid] >>> 8) < id) from = mid + 1; else to = mid;
         }
         return from;
     }
@@ -242,8 +337,8 @@ final class PinyinDict {
     /** cost of word w after the context row, or -1 when it is not listed */
     int follow(int row, int w) {
         if (row < 0) return -1;
-        int e = rowEnd(row), i = entryLower(rowStart(row), e, w);
-        if (i < e) { int v = entry(i); if ((v >>> 8) == w) return v & 0xff; }
+        int e = biOff[row + 1], i = entryLower(biOff[row], e, w);
+        if (i < e) { int v = biE[i]; if ((v >>> 8) == w) return v & 0xff; }
         return -1;
     }
 }

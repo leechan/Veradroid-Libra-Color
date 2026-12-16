@@ -291,6 +291,7 @@ img.shot{max-width:100%;max-height:75vh;border-radius:10px;border:1px solid var(
 
 <!-- ================================================================ 应用 -->
 <section id="s-apps" data-title="应用" hidden>
+ <div class="card" id="instCard" hidden><div class="h"><svg class="i" data-i="android"></svg>安装应用<span class="sp"></span><span class="badge acc" id="instBadge"><span class="spin"></span>进行中</span></div><div id="instSt" class="list"></div></div>
  <div class="card" id="compCard" hidden><div class="h"><svg class="i" data-i="zap"></svg>预编译<span class="sp"></span><button class="btn sm" id="compAll">全部优化</button></div><div id="compSt" class="sub"></div></div>
  <div class="card">
   <div class="h"><svg class="i" data-i="grid"></svg>应用<span class="badge" id="appN"></span><span class="sp"></span>
@@ -446,6 +447,8 @@ function fmt(n){n=+n;if(!(n>=0))return'—';if(n<1024)return n+' B';if(n<1048576
 function fmtK(k){return fmt(k*1024)}
 function pct(a,b){return b>0?Math.round(a*1000/b)/10:0}
 function dur(s){s=+s;if(!(s>=0))return'—';var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' 天 '+h+' 小时':h?h+' 小时 '+m+' 分':m+' 分钟'}
+function durS(s){s=Math.max(0,+s||0);return s<60?Math.floor(s)+' 秒':dur(s)}
+function instMsg(x){var m=x.msg||'正在安装…';return m+(x.elapsed&&m.indexOf('已用')<0?' · 已用 '+durS(x.elapsed):'')}
 function rel(t){if(!t)return'';var s=(Date.now()-t)/1000;if(s<60)return'刚刚';if(s<3600)return Math.floor(s/60)+' 分钟前';if(s<86400)return Math.floor(s/3600)+' 小时前';if(s<86400*7)return Math.floor(s/86400)+' 天前';return date(t).slice(0,10)}
 function date(t){var d=new Date(+t);function p(n){return(n<10?'0':'')+n}return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())}
 function q(o){return Object.keys(o).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(o[k])}).join('&')}
@@ -508,7 +511,7 @@ function show(t){if(!$('s-'+t))t='ov';cur=t;var secs=document.querySelectorAll('
  var bs=document.querySelectorAll('.nav[data-go],#tabbar button[data-go]');for(i=0;i<bs.length;i++)bs[i].classList.toggle('on',bs[i].getAttribute('data-go')===t);
  $('moreTab')&&$('moreTab').classList.toggle('on',TABS.indexOf(t)<0);
  try{history.replaceState(null,'','#'+t)}catch(e){}
- stopTimers();every('tasks',3000,pollTasks);
+ stopTimers();every('tasks',3000,pollTasks);pollTasks();
  ({ov:function(){loadOv();every('ov',8000,loadOv)},files:function(){fsOpen(FS.root,FS.path)},apps:function(){loadApps();loadCompile();every('comp',4000,loadCompile)},
    run:function(){loadRun();every('run',5000,function(){if($('runAuto').checked)loadRun()})},log:function(){loadLog()},ssh:function(){loadSsh();loadAdb()},bt:loadBt,storage:loadStorage,sys:loadSys,theme:loadTheme,fonts:loadFonts}[t]||function(){})();
  window.scrollTo(0,0)}
@@ -567,11 +570,14 @@ function qPump(){while(QACT<QMAX){var it=Q.filter(function(x){return x.state==='
 function qStart(it){QACT++;it.state='run';it.t0=Date.now();it.lastT=it.t0;it.lastL=0;it.speed=0;
  var go=function(url){var fd=new FormData();fd.append('file',it.file,it.file.name);var x=new XMLHttpRequest();it.xhr=x;x.open('POST',url);x.setRequestHeader('X-VD-Token',TOKEN);
   x.upload.onprogress=function(e){if(!e.lengthComputable)return;it.loaded=e.loaded;it.total=e.total;var now=Date.now();if(now-it.lastT>700){it.speed=(e.loaded-it.lastL)*1000/(now-it.lastT);it.lastT=now;it.lastL=e.loaded}qRenderSoon()};
-  x.onload=function(){var j={};try{j=JSON.parse(x.responseText)}catch(e){}QACT--;
+  x.onload=function(){var j={};try{j=JSON.parse(x.responseText)}catch(e){}QACT--;var r=(j.results&&j.results[0])||{};
    if(x.status==401){it.state='err';it.msg='登录过期';sessionExpired()}
    else if(x.status==403&&j.csrf){refreshToken().then(function(){it.state='wait';qPump()});return}
-   else if(j.ok&&!(j.results&&j.results[0]&&j.results[0].ok===false)){var r=(j.results&&j.results[0])||{};it.state='done';it.msg=r.msg||'完成';it.loaded=it.total}
-   else{var r2=(j.results&&j.results[0])||{};it.state='err';it.msg=r2.msg||j.msg||('HTTP '+x.status)}
+   else if(j.ok&&r.ok!==false){
+    if(r.state==='running'&&r.task){it.state='installing';it.taskId=r.task;it.pkg=r.pkg||'';it.msg=r.msg||'正在安装…';it.elapsed=0;it.loaded=it.total;pollTasksSoon()}
+    else{it.state='done';it.msg=r.msg||'完成';it.loaded=it.total}
+   }
+   else{it.state='err';it.msg=r.msg||j.msg||('HTTP '+x.status)}
    if(it.after)it.after(it);qRender();qPump()};
   x.onerror=function(){QACT--;it.state='err';it.msg='网络中断（空间不够或传输被关时也会这样）';qRender();qPump()};
   x.onabort=function(){QACT--;it.state='cancel';it.msg='已取消';qRender();qPump()};
@@ -579,20 +585,20 @@ function qStart(it){QACT++;it.state='run';it.t0=Date.now();it.lastT=it.t0;it.las
  if(it.prep)it.prep().then(go,function(e){QACT--;it.state='err';it.msg=e.message||'失败';qRender();qPump()});else go(it.url)}
 var qT;function qRenderSoon(){if(!qT)qT=setTimeout(function(){qT=null;qRender()},250)}
 function qRender(){if(!Q.length){$('queue').hidden=true;return}$('queue').hidden=false;
- var run=Q.filter(function(x){return x.state==='run'||x.state==='wait'}).length,done=Q.filter(function(x){return x.state==='done'}).length,bad=Q.filter(function(x){return x.state==='err'}).length;
- $('qTitle').textContent=run?'正在上传 '+(Q.length-run)+' / '+Q.length:'上传完成 '+done+(bad?'，失败 '+bad:'');
+ var uploading=Q.filter(function(x){return x.state==='run'||x.state==='wait'}).length,installing=Q.filter(function(x){return x.state==='installing'}).length,busy=uploading+installing,done=Q.filter(function(x){return x.state==='done'}).length,bad=Q.filter(function(x){return x.state==='err'}).length;
+ $('qTitle').textContent=busy?(installing&&!uploading?'正在安装 ':'正在上传 ')+(Q.length-busy)+' / '+Q.length:'上传完成 '+done+(bad?'，失败 '+bad:'');
  var h='';Q.slice().reverse().slice(0,200).forEach(function(it){var p=it.total?pct(it.loaded,it.total):0;
-  var info=it.state==='run'?fmt(it.loaded)+' / '+fmt(it.total)+(it.speed?' · '+fmt(it.speed)+'/s'+(it.speed>0?' · 还要 '+dur((it.total-it.loaded)/it.speed):''):''):it.state==='wait'?'排队中 · '+fmt(it.total):esc(it.msg||'');
-  h+='<div class="qi"><div class="btns" style="flex-wrap:nowrap"><span class="grow ell" title="'+esc(it.label)+'">'+(it.state==='done'?'<span style="color:var(--ok)">'+svg('check')+'</span> ':it.state==='err'?'<span style="color:var(--err)">'+svg('x')+'</span> ':'')+esc(it.label)+'</span>'
+  var info=it.state==='run'?fmt(it.loaded)+' / '+fmt(it.total)+(it.speed?' · '+fmt(it.speed)+'/s'+(it.speed>0?' · 还要 '+dur((it.total-it.loaded)/it.speed):''):''):it.state==='wait'?'排队中 · '+fmt(it.total):it.state==='installing'?esc(instMsg(it)):esc(it.msg||'');
+  h+='<div class="qi"><div class="btns" style="flex-wrap:nowrap"><span class="grow ell" title="'+esc(it.label)+'">'+(it.state==='done'?'<span style="color:var(--ok)">'+svg('check')+'</span> ':it.state==='err'?'<span style="color:var(--err)">'+svg('x')+'</span> ':it.state==='installing'?'<span class="spin" style="color:var(--acc);margin-right:4px"></span>':'')+esc(it.label)+'</span>'
   +(it.state==='run'||it.state==='wait'?'<button class="btn sm ghost" data-qc="'+it.id+'">取消</button>':'')+(it.state==='err'||it.state==='cancel'?'<button class="btn sm ghost" data-qr="'+it.id+'">重试</button>':'')+'</div>'
   +(it.state==='run'||it.state==='wait'?meter(p):'')+'<div class="sub'+(it.state==='err'?'" style="color:var(--err)':'')+'">'+info+'</div></div>'});
  $('qList').innerHTML=h}
 $('qList').onclick=function(e){var c=e.target.getAttribute('data-qc'),r=e.target.getAttribute('data-qr');
- if(c){var it=Q.filter(function(x){return x.id==c})[0];if(!it)return;if(it.state==='run'&&it.xhr)it.xhr.abort();else{it.state='cancel';it.msg='已取消';qRender()}}
+ if(c){var it=Q.filter(function(x){return x.id==c})[0];if(!it)return;if(it.state==='run'&&it.xhr)it.xhr.abort();else if(it.state!=='installing'){it.state='cancel';it.msg='已取消';qRender()}}
  if(r){var it2=Q.filter(function(x){return x.id==r})[0];if(it2){it2.state='wait';it2.loaded=0;qPump()}}};
-$('qClear').onclick=function(){Q=Q.filter(function(x){return x.state==='run'||x.state==='wait'});qRender()};
+$('qClear').onclick=function(){Q=Q.filter(function(x){return x.state==='run'||x.state==='wait'||x.state==='installing'});qRender()};
 $('qMin').onclick=function(){$('queue').classList.toggle('min')};
-window.addEventListener('beforeunload',function(e){if(Q.some(function(x){return x.state==='run'||x.state==='wait'})){e.preventDefault();e.returnValue='还有文件在上传'}});
+window.addEventListener('beforeunload',function(e){if(Q.some(function(x){return x.state==='run'||x.state==='wait'||x.state==='installing'})){e.preventDefault();e.returnValue='还有文件在上传或安装'}});
 function bindDrop(el,fn,hot){var n=0;el.addEventListener('dragenter',function(e){if(!hasFiles(e))return;e.preventDefault();n++;(hot||el).classList.add('hot')});
  el.addEventListener('dragover',function(e){if(hasFiles(e))e.preventDefault()});
  el.addEventListener('dragleave',function(){if(--n<=0){n=0;(hot||el).classList.remove('hot')}});
@@ -613,10 +619,36 @@ function loadFonts(){api('/api/fonts').then(function(j){
 $('fontPick').onclick=function(){$('fontFile').click()};
 $('fontFile').onchange=function(){fontUpload(this.files);this.value=''};
 bindDrop($('fontDrop'),function(dt){fontUpload(dt.files)});
-function pollTasks(){api('/api/tasks').then(function(j){var t=(j.tasks||[]).slice().reverse(),h='',running=0;t.forEach(function(x){
- var k=x.kind==='install'?'安装':x.kind==='download'?'下载':'接收';if(x.state==='running')running++;
- h+='<div class="item"><span class="badge '+(x.state==='error'?'err':x.state==='done'?'ok':'acc')+'">'+k+'</span><div class="grow"><div class="ell">'+esc(x.name)+'</div><div class="sub">'+(x.state==='running'&&x.total>0?Math.floor(x.done*100/x.total)+'% · ':'')+esc(x.msg)+'</div></div></div>'});
- setHTML('tlist',h?'<div class="list">'+h+'</div>':'还没有任务');var nb=$('nb-up');if(nb){nb.hidden=!running;nb.textContent=running}}).catch(function(){})}
+var TASKS=[],INST_ING={},INST_PREV={},pollSoonT=0;
+function pollTasksSoon(){if(pollSoonT)return;pollSoonT=setTimeout(function(){pollSoonT=0;pollTasks()},400)}
+function renderInst(){var card=$('instCard');if(!card)return;
+ var runs=TASKS.filter(function(x){return x.kind==='install'&&x.state==='running'}),latest=null;
+ TASKS.forEach(function(x){if(x.kind==='install'&&(!latest||x.id>latest.id))latest=x});
+ var h='',shown=false;
+ if(runs.length){shown=true;$('instBadge').innerHTML='<span class="spin"></span>安装中';$('instBadge').className='badge acc';
+  h=runs.map(function(x){return '<div class="item"><span class="badge acc"><span class="spin"></span>安装中</span><div class="grow"><b class="ell">'+esc(x.name)+'</b><div class="sub ell">'+(x.pkg?esc(x.pkg)+' · ':'')+esc(instMsg(x))+'</div></div></div>'}).join('')}
+ else if(latest&&latest.state!=='running'&&latest.age>=0&&latest.age<300){shown=true;var ok=latest.state==='done';$('instBadge').innerHTML=ok?'安装完成':'安装失败';$('instBadge').className='badge '+(ok?'ok':'err');
+  h+='<div class="item"><span class="badge '+(ok?'ok':'err')+'">'+(ok?'已安装':(latest.state==='error'?'安装失败':'已结束'))+'</span><div class="grow"><b class="ell">'+esc(latest.name)+'</b><div class="sub ell">'+esc(latest.msg||'')+(latest.elapsed?' · 用时 '+durS(latest.elapsed):'')+'</div></div></div>'}
+ card.hidden=!shown;$('instSt').innerHTML=h}
+function pollTasks(){api('/api/tasks').then(function(j){
+ var t=(j.tasks||[]).slice(),byId={},changed=false,justDone=[];
+ t.forEach(function(x){byId[x.id]=x;if(x.kind!=='install')return;
+  var pv=INST_PREV[x.id];if(pv==='running'&&x.state!=='running')justDone.push(x);
+  if(pv!==x.state)changed=true;INST_PREV[x.id]=x.state;});
+ TASKS=t;
+ var qchg=false;
+ Q.forEach(function(it){if(it.state!=='installing'||!it.taskId)return;var k=byId[it.taskId];if(!k)return;
+  it.msg=k.msg||it.msg;it.elapsed=k.elapsed;it.pkg=k.pkg||it.pkg;
+  if(k.state==='done'){it.state='done';it.msg=k.msg||'已安装';it.loaded=it.total;qchg=true}
+  else if(k.state==='error'){it.state='err';it.msg=k.msg||'安装失败';qchg=true}
+  else qchg=true});
+ if(qchg)qRender();
+ var ing={};t.forEach(function(x){if(x.kind==='install'&&x.state==='running'&&x.pkg)ing[x.pkg]=x});
+ INST_ING=ing;
+ if(cur==='apps'&&changed)renderApps();
+ renderInst();
+ if(justDone.length){justDone.forEach(function(x){toast((x.state==='done'?'已安装 ':'安装失败 ')+x.name,x.state==='done'?'ok':'err')});if(cur==='apps'){loadApps();loadCompile()}}
+}).catch(function(){})}
 
 function fontUpload(files){var fs=Array.prototype.filter.call(files,function(f){return /\.(ttf|otf|ttc)$/i.test(f.name)});
  if(!fs.length){toast('这里只收 TTF / OTF / TTC 字体文件','err');return}
@@ -871,10 +903,10 @@ function renderApps(){var qq=$('appQ').value.trim().toLowerCase(),s=$('appSort')
  var l=APPS.filter(function(a){return!qq||a.label.toLowerCase().indexOf(qq)>=0||a.pkg.toLowerCase().indexOf(qq)>=0});
  l.sort(function(a,b){if(s==='size')return((b.apk||0)+(b.data||0)+(b.cache||0))-((a.apk||0)+(a.data||0)+(a.cache||0));if(s==='updated')return(b.updated||0)-(a.updated||0);if(s==='running'&&a.running!==b.running)return a.running?-1:1;return a.label.localeCompare(b.label,'zh-CN')});
  $('appN').textContent=APPS.length+' 个';var h='';
- l.forEach(function(a){var p=esc(a.pkg),tot=(a.apk||0)+(a.data||0)+(a.cache||0),comp=COMP.pkg===a.pkg&&COMP.state==='running';
+ l.forEach(function(a){var p=esc(a.pkg),tot=(a.apk||0)+(a.data||0)+(a.cache||0),comp=COMP.pkg===a.pkg&&COMP.state==='running',inst=INST_ING&&INST_ING[a.pkg];
   h+='<div class="item">'+(!a.system&&!a.self?'<input type="checkbox" data-s="'+p+'"'+(ASEL[a.pkg]?' checked':'')+' aria-label="选择">':'<span style="width:16px"></span>')
   +'<img class="appic" loading="lazy" src="/api/icon?pkg='+encodeURIComponent(a.pkg)+'" alt=""><div class="grow"><div class="btns" style="gap:6px"><b class="ell">'+esc(a.label)+'</b>'
-  +(a.running?'<span class="badge ok"><span class="dot"></span>运行中</span>':'')+(comp?'<span class="badge acc"><span class="spin"></span>正在优化</span>':'')+(a.system?'<span class="badge">系统</span>':'')+(a.enabled?'':'<span class="badge warn">已停用</span>')+(a.ownIcon?'<span class="badge acc">自定义图标</span>':'')+'</div>'
+  +(a.running?'<span class="badge ok"><span class="dot"></span>运行中</span>':'')+(inst?'<span class="badge acc"><span class="spin"></span>安装中</span>':'')+(comp?'<span class="badge acc"><span class="spin"></span>正在优化</span>':'')+(a.system?'<span class="badge">系统</span>':'')+(a.enabled?'':'<span class="badge warn">已停用</span>')+(a.ownIcon?'<span class="badge acc">自定义图标</span>':'')+'</div>'
   +'<div class="sub ell">'+p+' · '+esc(a.version)+(a.updated?' · '+rel(a.updated)+'更新':'')+'</div>'
   +'<div class="sub">'+(tot?'共 '+fmt(tot)+'（安装包 '+fmt(a.apk||0)+' · 数据 '+fmt(a.data||0)+' · 缓存 '+fmt(a.cache||0)+'）':'')+'</div></div>'
   +'<span class="btns" style="justify-content:flex-end">'+(a.launch&&!a.self?'<button class="btn sm pri" data-a="open" data-p="'+p+'">'+svg('open')+'打开</button>':'')
@@ -900,7 +932,7 @@ $('compAll').onclick=function(){post('/api/app/compile',{pkg:'all'}).then(functi
 function loadCompile(){api('/api/compile').then(function(j){var was=COMP.state==='running'?COMP.pkg:null;COMP=j;var on=j.state&&j.state!=='idle';$('compCard').hidden=!on&&!j.last;
  var R={battery:'电量低',memory:'内存不够',frozen:'Android 冻结中',off:'已关闭'};
  var s=j.state==='running'?'<span class="badge acc"><span class="spin"></span>正在优化</span> '+esc(j.label||j.pkg||'')+(j.total?'（'+j.index+' / '+j.total+'）':''):j.state==='waiting'||j.state==='paused'?'<span class="badge warn">等待中</span> '+esc(j.msg||R[j.reason]||j.reason||''):'<span class="badge ok">空闲</span>'+(j.msg?' '+esc(j.msg):'');
- if(j.last){var l=j.last.split(' ');s+='<span class="sub"> · 上一个：'+esc(l[0])+' '+(l[1]==='ok'?'完成':'失败')+(l[2]?'，'+l[2]+' 秒':'')+'</span>'}
+ if(j.last){var l=j.last.split(' ');s+='<span class="sub"> · 上一个：'+esc(l[0])+' '+(l[1]==='ok'?'完成':l[1]==='aborted'?'被打断（已重新排队）':l[1]==='capped'?'部分完成':'失败')+(l[2]?'，'+l[2]+' 秒':'')+'</span>'}
  setHTML('compSt',s+'<div class="sub" style="margin-top:6px">装好的应用会在后台自动编译成更快的版本（只在充电或电量充足、内存够的时候做）。</div>');
  if(cur==='apps'&&was&&was!==j.pkg)renderApps()}).catch(function(){})}
 

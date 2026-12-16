@@ -127,10 +127,16 @@ final class Transfer {
     private Transfer(Context c) { ctx = c; }
 
     static class Task {
-        int id; String kind, name, state = "running", msg = ""; long done, total;
+        int id; String kind, name, state = "running", msg = "", pkg; long done, total, start = System.currentTimeMillis(), end;
         JSONObject json() {
             JSONObject o = new JSONObject();
-            try { o.put("id", id); o.put("kind", kind); o.put("name", name); o.put("state", state); o.put("msg", msg); o.put("done", done); o.put("total", total); } catch (Exception ignored) { }
+            try {
+                long now = System.currentTimeMillis();
+                o.put("id", id); o.put("kind", kind); o.put("name", name); o.put("state", state); o.put("msg", msg); o.put("done", done); o.put("total", total);
+                o.put("elapsed", Math.max(0L, ((end > 0 ? end : now) - start) / 1000L));
+                o.put("age", end > 0 ? Math.max(0L, (now - end) / 1000L) : -1L);
+                if (pkg != null) o.put("pkg", pkg);
+            } catch (Exception ignored) { }
             return o;
         }
     }
@@ -704,22 +710,30 @@ final class Transfer {
     }
 
     private void install(final File apk, final Task t) {
+        // 先把状态改成“安装中”再返回上传响应：否则响应里还是 upload/running 的旧快照，网页会显示“完成”，
+        // 而后台其实还在等 cmd package install（大应用 / 更新后可能要好几分钟）。
+        final android.content.pm.PackageInfo want = apkInfo(ctx, apk);
+        if (want != null && want.packageName != null) t.pkg = want.packageName;
+        t.kind = "install"; t.state = "running"; t.msg = "正在安装…"; t.start = System.currentTimeMillis(); t.end = 0;
         pool.execute(new Runnable() {
             @Override public void run() {
                 synchronized (installLock) {
-                    t.kind = "install"; t.state = "running"; t.msg = "正在安装…（大应用可能要好几分钟）";
-                    String safe = "up" + t.id + "-" + (System.currentTimeMillis() & 0xfffffL) + ".apk";
-                    File staged = new File(tmpDir(), safe);
-                    if (!apk.renameTo(staged)) { t.state = "error"; t.msg = "安装失败：不能整理安装包"; return; }
-                    staged.setReadable(true, false);
-                    android.content.pm.PackageInfo want = apkInfo(ctx, staged);
-                    String out = hostInstall(staged, new InstallProgress() {
-                        @Override public void minutes(int n) { t.msg = "正在安装… 已用 " + n + " 分钟"; }
-                    });
-                    if (out != null && out.contains("Success")) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
-                    else if (out != null) { t.state = "error"; t.msg = "安装失败：" + out; staged.delete(); }
-                    else if (installedNow(ctx, want)) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
-                    else { t.state = "error"; t.msg = "安装 " + (INSTALL_WAIT_MS / 60000) + " 分钟还没有结果（系统是不是被冻结了？稍后可以在应用列表里看是否已装上）"; }
+                    try {
+                        t.msg = "正在安装…（大应用可能要好几分钟）";
+                        String safe = "up" + t.id + "-" + (System.currentTimeMillis() & 0xfffffL) + ".apk";
+                        File staged = new File(tmpDir(), safe);
+                        if (!apk.renameTo(staged)) { t.state = "error"; t.msg = "安装失败：不能整理安装包"; return; }
+                        staged.setReadable(true, false);
+                        String out = hostInstall(staged, new InstallProgress() {
+                            @Override public void minutes(int n) { t.msg = "正在安装… 已用 " + n + " 分钟"; }
+                        });
+                        if (out != null && out.contains("Success")) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
+                        else if (out != null) { t.state = "error"; t.msg = "安装失败：" + out; staged.delete(); }
+                        else if (installedNow(ctx, want)) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
+                        else { t.state = "error"; t.msg = "安装 " + (INSTALL_WAIT_MS / 60000) + " 分钟还没有结果（系统是不是被冻结了？稍后可以在应用列表里看是否已装上）"; }
+                    } finally {
+                        t.end = System.currentTimeMillis();
+                    }
                 }
             }
         });
@@ -841,7 +855,8 @@ final class Transfer {
                 t.state = t.msg.startsWith("导入失败") || t.msg.startsWith("不认识") || t.msg.contains("没有可用") ? "error" : "done";
             } else if (folder != null) { received++; dest.setReadable(true, false); t.state = "done"; t.msg = "已保存到 " + dest.getName(); }
             else afterFile(dest, t);
-            results.put(obj("name", dest.getName(), "task", t.id, "state", t.state, "msg", t.msg));
+            results.put(obj("ok", !"error".equals(t.state), "name", dest.getName(), "task", t.id, "kind", t.kind, "state", t.state,
+                "pkg", t.pkg == null ? "" : t.pkg, "msg", t.msg));
         }
         json(out, 200, obj("ok", true, "results", results));
     }

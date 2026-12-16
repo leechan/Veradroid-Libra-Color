@@ -22,20 +22,25 @@ trust_unlock() {
 # 编一次约 10 秒（Voyage 模拟器 dex2oat，odex 3 MB），换了镜像（升级）以后开机 dexopt 会把它打回 verify-profile，所以每次开机看一眼
 # dalvik-cache 里 odex 的过滤器（直接读 OAT 头，不起 JVM），不是 speed 就在开机 90 秒后低优先级编一次。冻结 / 屏保时不编。
 home_aot() {
+    _need_retry=0
+    _hcpu=$(ls -d /sys/devices/system/cpu/cpu[0-9]* 2>/dev/null | wc -l | tr -d ' ')
     for ap in VeraHome:com.veradroid.home VeraIME:com.veradroid.ime; do
-        # 2 核机器：微信读书等应用在前台、或用户刚摸过屏时不要跑 dex2oat。
-        # 以前只在内存紧张时停，实测开机 90 秒后在读微信读书时编桌面 38-64 秒，
-        # 前台应用被抢 CPU 直接 TIME_TICK ANR。用户空闲 / 在桌面时才编。
         _fg=$(cat "$X/fg" 2>/dev/null)
         case "$_fg" in
             ''|com.veradroid.home) ;;
-            *) t "aot: ${ap#*:} skipped (foreground $_fg)"; continue ;;
+            # 别的应用在前台（尤其微信读书）：不跑 dex2oat，让调用方稍后再试。
+            # 开机 90 秒实测在读微信读书时编桌面 38-64 秒，前台被抢 CPU 直接 TIME_TICK ANR。
+            *) return 1 ;;
         esac
-        if [ -f "$W/lastinput" ]; then
+        [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ] && return 1
+        # 单核机型：用户刚摸过屏时继续等空闲；1 GB 双核在桌面/空闲时可直接 2 线程 nice19 编
+        # （全新安装 VeraHome 被更新清掉 odex 后，用户一直在设置页点按，以前永远等不到空闲，
+        #  整个首次使用会话桌面都跑解释执行 + JIT）。
+        if [ "${_hcpu:-1}" -lt 2 ] && [ -f "$W/lastinput" ]; then
             _li=$(stat -c %Y "$W/lastinput" 2>/dev/null || echo 0)
             _nw=$(date +%s)
             if [ "$_li" -gt 0 ] && [ $((_nw - _li)) -lt 300 ]; then
-                t "aot: ${ap#*:} skipped (user active)"; continue
+                _need_retry=1; continue
             fi
         fi
         o=$SYS/data/dalvik-cache/arm/system@priv-app@${ap%%:*}@${ap%%:*}.apk@classes.dex
@@ -49,6 +54,7 @@ home_aot() {
         # 预编译的工作进程看到就先不开始下一个。
         hw=0
         while pidof dex2oat >/dev/null 2>&1 || [ "$(sed -n 's/^state=//p' $X/ctl/compile.status 2>/dev/null)" = running ] || [ -f $W/frozen ] || [ -f $W/saver_frozen ]; do
+            [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ] && return 1
             hw=$((hw + 1)); [ $hw -gt 180 ] && { t "aot: ${ap#*:} skipped (compiler busy for 30 min)"; return 0; }
             sleep 10
         done
@@ -72,7 +78,9 @@ home_aot() {
         wait $ac; kill "$_aotmon" 2>/dev/null; rm -f $W/aot.pid
         r=$(tr -d '\r' < $W/aot.out | tail -1)
         t "aot: ${ap#*:} ${f:-?} -> speed: $r ($(awk -v a=$a0 -v b=$(cut -d' ' -f1 /proc/uptime) 'BEGIN{printf "%.0f", b-a}') s)"
+        case "$r" in *Success*) ;; *) _need_retry=1 ;; esac
     done
+    return $_need_retry
 }
 adb_sh() {
     # Refresh into a live container; never run host sh if vd_in fails (empty prefix).
@@ -407,7 +415,8 @@ RDME
         t "after_boot: VeraIME enabled"
     fi
     [ -n "$AB_ONCE" ] && [ -n "$ABV" ] && echo "$ABV" > $ABM
-    ( sleep 90; home_aot ) </dev/null >>$LOG 2>&1 &
+    # 开机 90 秒后编桌面/输入法；前台有别的应用、冻结或单核用户活跃时每 30 秒重试（最多 30 分钟）
+    ( sleep 90; ha_i=0; while [ $ha_i -lt 60 ]; do home_aot && break; ha_i=$((ha_i + 1)); sleep 30; done ) </dev/null >>$LOG 2>&1 &
     ( sleep 30; weread_boot_prefetch ) </dev/null >>$LOG 2>&1 &
     # 可选 DNS：settings.conf 里的 DNS_MODE 在开机后重新应用到 netd（DHCP 会把它改回自动）
     dns_apply

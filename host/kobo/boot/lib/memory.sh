@@ -54,6 +54,14 @@ heap_fix() {
     _prop ro.product.model "VeraDroid on ${MODEL_NAME:-Kobo}"
     _prop ro.product.board "${MODEL_ID:-libra2}"
     _prop ro.config.low_ram "${ANDROID_LOW_RAM:-true}"
+    # dex2oat 线程数固定在系统属性里，开机前由安装器/守护进程读取（installer 运行中再 setprop
+    # 对已开始的 dex2oat 无效：2026-12-16 微信读书全新安装后 speed 仍在 291s）。
+    # 1 GB 双核给 2 线程；512 MB / 单核保持 1，避免内存峰值和前台争抢。
+    _dt_cpus=$(ls -d /sys/devices/system/cpu/cpu[0-9]* 2>/dev/null | wc -l | tr -d ' ')
+    _dt_mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)
+    _dt=1
+    [ "${_dt_cpus:-0}" -ge 2 ] && [ "${_dt_mt:-0}" -ge 850000 ] && _dt=2
+    _prop dalvik.vm.dex2oat-threads "${DEX2OAT_THREADS:-$_dt}"
     t "memory: heap ${HEAP_START:-8m}/$hg/$hs (${HEAP_MINFREE:-2m}-${HEAP_MAXFREE:-8m}) + ro.config.low_ram=${ANDROID_LOW_RAM:-true}"
 }
 
@@ -167,6 +175,55 @@ readahead_restore() {
         [ -w "$b/queue/read_ahead_kb" ] && echo "$old" > "$b/queue/read_ahead_kb" 2>/dev/null || true
     done < "$W/readahead.saved"
     rm -f "$W/readahead.saved"
+}
+
+# ---- veradroid-sys.img loop direct I/O (system-wide cache / I/O path) --------------------------
+# Linux 4.9 loop supports LOOP_SET_DIRECT_IO and vfat has fat_direct_IO, so ext4-on-loop can read/write
+# the image without keeping a second page-cache copy inside the FAT backing file. That cuts memory
+# pressure and redundant I/O for every app (cold starts, app switches, shared libraries, odex).
+# Failure (kernel refuses / backing file cannot do direct I/O) is harmless and logged; behavior stays
+# buffered as before. Restored before undoing the mount in storage_umount().
+loopdio_dev() {
+    awk -v m="$SYS" '$2 == m { print $1; exit }' /proc/mounts 2>/dev/null
+}
+loopdio_on() {
+    [ "${LOOP_DIO:-1}" = 1 ] || return 0
+    [ -x "$VD/bin/vdloopdio" ] || return 0
+    dev=$(loopdio_dev)
+    case "$dev" in /dev/loop*) ;; *)
+        # /proc/mounts path can differ (bind/symlink); find the loop whose backing file is our sys image.
+        dev=
+        for lb in /sys/class/block/loop*; do
+            [ -d "$lb/loop" ] || continue
+            case "$(cat "$lb/loop/backing_file" 2>/dev/null)" in
+                *"${SYSTEM_IMG##*/}"*) dev=/dev/${lb##*/}; break ;;
+            esac
+        done ;;
+    esac
+    case "$dev" in /dev/loop*) ;; *) return 0 ;; esac
+    bf=$(cat "/sys/class/block/${dev##*/}/loop/backing_file" 2>/dev/null)
+    case "$bf" in *"${SYSTEM_IMG##*/}"*) ;; *) return 0 ;; esac
+    [ -f "$W/loopdio.dev" ] && [ "$(cat "$W/loopdio.dev" 2>/dev/null)" = "$dev" ] && return 0
+    out=$("$VD/bin/vdloopdio" "$dev" 1 2>&1); rc=$?
+    if [ "$rc" = 0 ]; then
+        echo "$dev" > "$W/loopdio.dev"
+        t "io: loop direct I/O on $dev (single page cache for ${SYSTEM_IMG##*/})"
+    else
+        t "io: loop direct I/O on $dev unavailable (rc=$rc: ${out:-?}); keeping buffered cache"
+    fi
+    return 0
+}
+loopdio_restore() {
+    if [ -f "$W/loopdio.dev" ]; then
+        dev=$(cat "$W/loopdio.dev" 2>/dev/null)
+        case "$dev" in /dev/loop*) ;; *) dev= ;; esac
+        if [ -n "$dev" ] && [ -x "$VD/bin/vdloopdio" ]; then
+            bf=$(cat "/sys/class/block/${dev##*/}/loop/backing_file" 2>/dev/null)
+            case "$bf" in *"${SYSTEM_IMG##*/}"*) "$VD/bin/vdloopdio" "$dev" 0 >/dev/null 2>&1 || true ;; esac
+        fi
+        rm -f "$W/loopdio.dev"
+    fi
+    return 0
 }
 
 TUNE_VM="vfs_cache_pressure:VM_VFS_CACHE_PRESSURE min_free_kbytes:VM_MIN_FREE_KB dirty_background_ratio:VM_DIRTY_BG dirty_ratio:VM_DIRTY_RATIO dirty_writeback_centisecs:VM_DIRTY_WB dirty_expire_centisecs:VM_DIRTY_EXPIRE \

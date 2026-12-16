@@ -418,6 +418,12 @@ public class HomeActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
+    private Runnable hideImeTask;
+    /** A dialog / input opened before the delayed home hide runs: cancel it so the first tap keeps its keyboard. */
+    void cancelPendingHideIme() {
+        if (hideImeTask != null) { handler.removeCallbacks(hideImeTask); hideImeTask = null; }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         // 方块风格的“继续阅读”：刚离开的第三方应用最后的画面，趁主页还没画先从显示缓冲里取一张缩略图
@@ -432,12 +438,18 @@ public class HomeActivity extends Activity {
         // 放到后台线程去发（窗口本来就是 SOFT_INPUT_STATE_ALWAYS_HIDDEN，这只是保险）
         final InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         final android.os.IBinder tok = getWindow().getDecorView().getWindowToken();
-        // 晚一秒再发：不和主页这一帧的排版 / 画完通知（同样要进 system_server 的窗口锁）挤在一起
-        if (imm != null && tok != null) handler.postDelayed(new Runnable() { @Override public void run() {
-            new Thread(new Runnable() { @Override public void run() {
-                try { imm.hideSoftInputFromWindow(tok, 0); } catch (Throwable ignored) { }
-            } }, "hide-ime").start();
-        } }, 1000);
+        // 晚一秒再发：不和主页这一帧的排版 / 画完通知（同样要进 system_server 的窗口锁）挤在一起。
+        // 用一个可取消的任务：用户回来后 1 秒内点开“我的 → 编辑”名弹窗时，不能被它把刚弹出的键盘收掉。
+        cancelPendingHideIme();
+        if (imm != null && tok != null) {
+            hideImeTask = new Runnable() { @Override public void run() {
+                hideImeTask = null;
+                new Thread(new Runnable() { @Override public void run() {
+                    try { imm.hideSoftInputFromWindow(tok, 0); } catch (Throwable ignored) { }
+                } }, "hide-ime").start();
+            } };
+            handler.postDelayed(hideImeTask, 1000);
+        }
         StatusBarService.setSuppressed(true);
         StatusBarService.refresh(this);
         HostLink.cmd("status");
@@ -508,6 +520,7 @@ public class HomeActivity extends Activity {
         handler.removeCallbacks(tick);
         handler.removeCallbacks(themeCheck);
         handler.removeCallbacks(homeRedraw);
+        cancelPendingHideIme();
         if (statusWatch != null) { CtlWatch.remove(statusWatch); statusWatch = null; }
         if (timeReceiverOn) { try { unregisterReceiver(timeReceiver); } catch (Throwable ignored) { } timeReceiverOn = false; }
         if (!ReaderActivity.opening) {   // 打开自带阅读器时由阅读器在第一页画出来时放出状态栏

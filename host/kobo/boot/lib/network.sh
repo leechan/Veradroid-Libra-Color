@@ -163,7 +163,11 @@ wifi_resume_body() {
     wst=$(wpa_cli -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p')
     t "wifi: after wake iface=$dev oper=${st:-?} ip=${ip:-none} wpa=${wst:-none}"
     _deep=0
+    _dage=0
     if [ -f "$W/wifi.deep_resume" ]; then
+        _dts=$(cat "$W/wifi.deep_resume" 2>/dev/null)
+        case "$_dts" in ''|*[!0-9]*) _dts=0 ;; esac
+        [ "$_dts" -gt 0 ] && _dage=$(( $(date +%s) - _dts ))
         rm -f "$W/wifi.deep_resume" 2>/dev/null
         _deep=1
     fi
@@ -189,6 +193,39 @@ wifi_resume_body() {
         type status_write >/dev/null 2>&1 && status_write
         # 不在干净唤醒时立刻跑 net_selfcheck：freeze 后 Android 还没稳，会误判并触发射频循环。
         return 0
+    fi
+    # 短 freeze 唤醒时 supplicant 常还停在 SCANNING/ASSOCIATING/ASSOCIATED，自己就能在 1–3 秒内
+    # 恢复关联并续租；以前一看到非 COMPLETED 就立刻做 7 秒 WMT 射频循环，把本来能续上的连接打断，
+    # 唤醒后 Wi-Fi 反而要十几秒才恢复。这里只在“睡着了 ≤2 分钟且 supplicant 仍活跃”时先推一下
+    # reassociate、最多等 4 秒；拿到网就跳过射频循环。长休眠仍直接走下面的干净射频复位。
+    if [ "$_deep" = 1 ] && [ "$_dage" -le 120 ] && [ -n "$wst" ] \
+       && [ "$wst" != DISCONNECTED ] && [ "$wst" != INACTIVE ] \
+       && [ "$wst" != INTERFACE_DISABLED ] && [ "$wst" != UNINITIALIZED ]; then
+        _wi=0; _dhcp_try=0
+        while [ "$_wi" -lt 4 ]; do
+            _ws=$(kobo_wpa -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p')
+            case "$_ws" in
+                ASSOCIATED|COMPLETED)
+                    if [ -z "$(kobo_wifi_ip)" ] && [ "$_dhcp_try" = 0 ]; then
+                        _dhcp_try=1
+                        if [ -x /sbin/dhcpcd ]; then /sbin/dhcpcd -t 4 "$dev" >/dev/null 2>&1 || true
+                        else udhcpc -S -i "$dev" -b -q -t 2 >/dev/null 2>&1 || true; fi
+                    fi ;;
+                SCANNING|ASSOCIATING)
+                    [ "$_wi" -eq 0 ] && wpa_cli -i "$dev" reassociate >/dev/null 2>&1 || true ;;
+            esac
+            [ -n "$(kobo_wifi_ip)" ] && break
+            sleep 1; _wi=$((_wi + 1))
+        done
+        if [ -n "$(kobo_wifi_ip)" ] && wifi_net_ok; then
+            t "wifi: deep resume association recovered in ${_wi}s (no radio reset)"
+            hostnet_write 2>/dev/null || true
+            type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
+            type status_write >/dev/null 2>&1 && status_write
+            return 0
+        fi
+        wst=$(kobo_wpa -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p')
+        t "wifi: deep resume fast path no network after ${_wi}s (oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null) ip=$(kobo_wifi_ip) wpa=${wst:-?})"
     fi
     # 深度休眠醒来且连接没续上：先做一次不卸模块的 WMT 射频循环，再碰 wlan0。
     # 半死的 MTK 固件直接 ifconfig up 会让 Android 的 netd 卡在 100% CPU，
@@ -399,7 +436,37 @@ net_selfcheck() {
     fi
     trap 'rmdir "$_lk" 2>/dev/null' 0
     if ! wifi_net_ok; then
-        t "net: selfcheck: host gateway check failed (ip=$(kobo_wifi_ip) gw=$(ip route 2>/dev/null | awk '$1=="default" { for (i=1;i<NF;i++) if ($i=="via") { print $(i+1); exit } }'))"
+        dev=$(kobo_wifi_if)
+        _ip=$(kobo_wifi_ip)
+        _oper=$(cat "/sys/class/net/$dev/operstate" 2>/dev/null)
+        _wst=$(kobo_wpa -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p')
+        _gw=$(ip route 2>/dev/null | awk '$1=="default" { for (i=1;i<NF;i++) if ($i=="via") { print $(i+1); exit } }')
+        t "net: selfcheck: host gateway check failed (ip=${_ip:-none} oper=${_oper:-?} wpa=${_wst:-?} gw=${_gw:-none})"
+        # 用户是在用（传书/安装/编译）时只记现场，不动当前连接
+        if [ -f "$W/fwd.id" ] || alive "$W/installing" || [ -f "$W/compile.lock" ]; then return 0; fi
+        # 轻度恢复（不做 WMT 射频复位，避免试探性循环）：续租或重关联，再刷新 hostnet/DNS
+        if [ -n "$_ip" ] && [ "$_wst" = COMPLETED ]; then
+            _dh=
+            type kobo_wifi_dhcp >/dev/null 2>&1 && _dh=$(kobo_wifi_dhcp)
+            [ -n "$_dh" ] && t "net: selfcheck: dhcp=$_dh"
+        else
+            kobo_wpa -i "$dev" reconnect >/dev/null 2>&1 || true
+            kobo_wpa -i "$dev" reassociate >/dev/null 2>&1 || true
+            sleep 2
+            if [ -z "$(kobo_wifi_ip)" ]; then
+                _dh=
+                type kobo_wifi_dhcp >/dev/null 2>&1 && _dh=$(kobo_wifi_dhcp)
+                [ -n "$_dh" ] && t "net: selfcheck: dhcp=$_dh"
+            fi
+        fi
+        type hostnet_write >/dev/null 2>&1 && hostnet_write 2>/dev/null || true
+        type dns_apply >/dev/null 2>&1 && dns_apply 2>/dev/null || true
+        if wifi_net_ok; then
+            t "net: selfcheck: network recovered (ip=$(kobo_wifi_ip) wpa=$(kobo_wpa -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p'))"
+            type status_write >/dev/null 2>&1 && status_write
+        else
+            t "net: selfcheck: network still down (ip=$(kobo_wifi_ip) oper=$(cat /sys/class/net/$dev/operstate 2>/dev/null) wpa=$(kobo_wpa -i "$dev" status 2>/dev/null | sed -n 's/^wpa_state=//p'))"
+        fi
         return 0
     fi
     type hostnet_fix_rules >/dev/null 2>&1 && hostnet_fix_rules 2>/dev/null || true
@@ -453,6 +520,22 @@ net_selfcheck() {
     else
         t "net: fixed after reconnect"
     fi
+}
+
+# 醒着的时候每 120 秒做一次网络自检（以前只在唤醒后做 net_selfcheck）：静默掉网/丢 DNS 时
+# 下载会一直卡到超时（微信读书 2026-12-16 17:17–17:21 真实日志：UnknownHost/SocketTimeout/
+# No route to host 连续 2.5 分钟，开机后没人发现）。后台子 shell 跑，不阻塞看门狗。
+net_watch_tick() {
+    [ -f "$SYS/wifi.off" ] && return 0
+    [ -f "$W/sleeping" ] || [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ] && return 0
+    [ -d "/sys/class/net/$(kobo_wifi_if)" ] || return 0
+    _nw=$(date +%s 2>/dev/null || echo 0)
+    _nl=$(cat "$W/net.watch.ts" 2>/dev/null)
+    case "$_nl" in ''|*[!0-9]*) _nl=0 ;; esac
+    [ $((_nw - _nl)) -ge "${NET_WATCH_S:-120}" ] || return 0
+    echo "$_nw" > "$W/net.watch.ts" 2>/dev/null || true
+    ( net_selfcheck ) </dev/null >>"$LOG" 2>&1 &
+    return 0
 }
 
 # 进 Android 后把 Wi-Fi 拉起来：接口在、已有地址就直接用；接口没了只做 WMT 上电，

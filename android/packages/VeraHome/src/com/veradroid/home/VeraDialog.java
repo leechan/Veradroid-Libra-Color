@@ -3,14 +3,17 @@ package com.veradroid.home;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -87,7 +90,32 @@ final class VeraDialog {
                 body.addView(m);
             }
             if (extra != null) {
-                if (extra instanceof EditText) ((EditText) extra).setCursorVisible(false);
+                if (extra instanceof EditText) {
+                    final EditText et = (EditText) extra;
+                    et.setCursorVisible(false);
+                    et.setOnTouchListener(new View.OnTouchListener() {
+                        @Override public boolean onTouch(final View v, MotionEvent e) {
+                            int a = e.getActionMasked();
+                            if (a == MotionEvent.ACTION_DOWN) {
+                                v.requestFocus();
+                            } else if (a == MotionEvent.ACTION_UP) {
+                                // First tap after boot: the IME process may still be starting, or the
+                                // activity's delayed hide-ime may race with this tap. Ask explicitly and
+                                // retry briefly while the field is still on screen; otherwise the first
+                                // tap focuses the field but no keyboard ever appears.
+                                final Runnable show = new Runnable() {
+                                    @Override public void run() { showSoftInput(v); }
+                                };
+                                v.post(show);
+                                v.postDelayed(show, 120);
+                                v.postDelayed(show, 320);
+                                v.postDelayed(show, 700);
+                                v.postDelayed(show, 1100);
+                            }
+                            return false;
+                        }
+                    });
+                }
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.bottomMargin = dp(10);
                 body.addView(extra, lp);
@@ -144,6 +172,7 @@ final class VeraDialog {
             root.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             root.addView(box, new FrameLayout.LayoutParams(boxW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
             d.setContentView(root);
+            if (a instanceof HomeActivity) ((HomeActivity) a).cancelPendingHideIme();
             d.show();
             Window w = d.getWindow();
             if (w != null) {
@@ -158,5 +187,15 @@ final class VeraDialog {
         }
 
         private int dp(int v) { return Ui.dp(a, v); }
+    }
+
+    /** Make sure a focused EditText shows the IME, even when the service was cold or a focus event was missed. */
+    private static void showSoftInput(View v) {
+        if (v == null || !v.isAttachedToWindow() || !v.isShown()) return;
+        v.requestFocus();
+        try {
+            InputMethodManager imm = (InputMethodManager) v.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT);
+        } catch (Throwable ignored) { }
     }
 }

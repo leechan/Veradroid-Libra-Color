@@ -275,7 +275,8 @@ perf_snapshot() {
             [ -d "$c/cpufreq" ] || continue
             echo "cpu${c##*cpu} cur=$(cat "$c/cpufreq/scaling_cur_freq" 2>/dev/null) max=$(cat "$c/cpufreq/scaling_max_freq" 2>/dev/null) gov=$(cat "$c/cpufreq/scaling_governor" 2>/dev/null)"
         done
-        awk '/^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
+        awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
+        [ -r /proc/vmstat ] && awk '/^(pgpgin|pgpgout|workingset_refault_file|pgsteal_direct|pgscan_direct) /{printf "%s=%s ", $1, $2} END{if (NR) print ""}' /proc/vmstat
         [ -r /sys/block/zram0/mm_stat ] && echo "zram algo=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null) $(cat /sys/block/zram0/mm_stat)"
         awk '/^(Dirty|Writeback|SwapCached|Active\(file\)|Inactive\(file\)):/{printf "%s=%dMB ", substr($1,1,length($1)-1), int($2/1024)} END{print ""}' /proc/meminfo
         [ -f /proc/pressure/cpu ] && cat /proc/pressure/cpu 2>/dev/null
@@ -304,6 +305,7 @@ perf_minute() {
     echo "$_now" > "$W/perf.min.ts"
     _fg=$(cat "$X/fg" 2>/dev/null)
     _av=$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
+    _bf=$(awk '/^Buffers:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)
     _sw=$(awk '/^SwapFree:/{f=$2} /^SwapTotal:/{t=$2} END{printf "%d/%d", (t-f)/1024, t/1024}' /proc/meminfo 2>/dev/null)
     _zr=$(awk '{printf "%d/%d", $1/1048576, $2/1048576}' /sys/block/zram0/mm_stat 2>/dev/null)
     _load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)
@@ -335,10 +337,12 @@ perf_minute() {
         echo "${_st:-0}" > "$W/weread.cpu"
         _w="weread pid=$_wp rss=${_rss:-?}M swap=${_wsw:-?}M adj=${_adj:-?}${_wcpu:+ cpu=$_wcpu%}"
     fi
-    echo "$(date '+%F %T') fg=${_fg:-?} avail=${_av:-?}M swap=${_sw:-?}M zram=${_zr:-?} load=${_load:-?}${_iop:+ iowait=$_iop%} ${_w}" >> "$VD/logs/perf.log" 2>/dev/null
+    echo "$(date '+%F %T') fg=${_fg:-?} avail=${_av:-?}M buffers=${_bf:-?}M swap=${_sw:-?}M zram=${_zr:-?} load=${_load:-?}${_iop:+ iowait=$_iop%} ${_w}" >> "$VD/logs/perf.log" 2>/dev/null
     _l1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)
     case "$_l1" in ''|*[!0-9.]*) _l1=0 ;; esac
-    awk -v v="$_l1" 'BEGIN { exit !(v >= 8) }' 2>/dev/null && type cpu_snapshot >/dev/null 2>&1 && cpu_snapshot
+    # baseline load is ~9-11 from the permanently D-state hwtcon threads; only take the 2 s
+    # per-process CPU snapshot during real heavy activity, not every idle reading minute.
+    awk -v v="$_l1" 'BEGIN { exit !(v >= 13) }' 2>/dev/null && type cpu_snapshot >/dev/null 2>&1 && cpu_snapshot
 }
 
 # ANR 现场：/data/anr/ 里的 traces 是判断“主线程卡在哪”的唯一直接证据（logcat 只有一行原因）。
@@ -358,10 +362,15 @@ anr_collect() {
     ls -t "$VD"/logs/anr-*.txt 2>/dev/null | tail -n +7 2>/dev/null | while read -r _o; do rm -f "$_o"; done
 }
 
-# 微信读书在前台时每 20 秒记一行：主进程 / :seg 的线程状态、wchan（在等什么）、adj、nice、可用内存、load。
+# 微信读书在前台时每 60 秒记一行：主进程 / :seg 的线程状态、wchan（在等什么）、adj、nice、可用内存、load。
 # 被 ANR 杀掉以后回看这几行，能区分“CPU 抢不到 / 等 binder / 等 IO / 等锁”。
 weread_health() {
     [ "$(cat "$X/fg" 2>/dev/null)" = "com.tencent.weread.eink" ] || return 0
+    _whn=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+    _whl=$(cat "$W/weread.health.ts" 2>/dev/null || echo 0)
+    case "$_whl" in ''|*[!0-9]*) _whl=0 ;; esac
+    [ $((_whn - _whl)) -ge 60 ] || return 0
+    echo "$_whn" > "$W/weread.health.ts" 2>/dev/null || true
     _f="$VD/logs/weread-health.log"
     [ -f "$_f" ] && [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -gt 262144 ] && mv -f "$_f" "$_f.1" 2>/dev/null || true
     _mp=$(pidof com.tencent.weread.eink 2>/dev/null | awk '{print $1}')
@@ -428,12 +437,18 @@ cpu_snapshot() {
     }' /proc/[0-9]*/stat 2>/dev/null > "$_cs2"
     _f="$VD/logs/load.log"
     [ -f "$_f" ] && [ "$(wc -c < "$_f" 2>/dev/null || echo 0)" -gt 262144 ] && mv -f "$_f" "$_f.1" 2>/dev/null || true
+    _cs0="$W/cpu0.$$"
     {
         echo "=== $(date '+%F %T') load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null) avail=$(awk '/^MemAvailable:/{printf "%d",$2/1024}' /proc/meminfo 2>/dev/null)M"
+        # A pid that did not exist in the first sample (new thread/process, or pid reused) would look like
+        # its whole lifetime CPU happened in these 2 s (bogus 1000%+ rows). Skip absent pids and clamp a
+        # single entry to the 2-core / 2-second physical ceiling (400 jiffies at HZ=100).
         awk -F'\t' 'NR==FNR { u[$1]=$4; s[$1]=$5; next }
-            { d=($4-u[$1])+($5-s[$1]); if (d > 0) printf "%s %s %s %.1f\n", $1, $2, $3, d/2 }' "$_cs1" "$_cs2"             | sort -k4 -nr | head -12 | while read -r _p _c _st _pc; do
-                printf "  cpu=%5s%% pid=%-6s state=%s %s\n" "$_pc" "$_p" "$_st" "$_c"
-            done
+            !($1 in u) { next }
+            { d=($4-u[$1])+($5-s[$1]); if (d > 0) { if (d > 400) d=400; printf "%s\t%s\t%s\t%.1f\n", $1, $2, $3, d/2 } }' "$_cs1" "$_cs2" > "$_cs0"
+        sort -k4 -nr "$_cs0" | head -12 | while IFS="$(printf '\t')" read -r _p _c _st _pc; do
+            printf "  cpu=%5s%% pid=%-6s state=%s %s\n" "$_pc" "$_p" "$_st" "$_c"
+        done
         _d=0
         for _p in $(awk -F'\t' '$3=="D" { print $1 }' "$_cs2" 2>/dev/null | head -12); do
             _c=$(awk -F'\t' -v p="$_p" '$1==p {print $2; exit}' "$_cs2" 2>/dev/null)
@@ -442,7 +457,7 @@ cpu_snapshot() {
         done
         echo "  D-state=$_d"
     } >> "$_f" 2>/dev/null
-    rm -f "$_cs1" "$_cs2"
+    rm -f "$_cs1" "$_cs2" "$_cs0"
 }
 
 weread_events() { # $1 = old pid  $2 = new pid（空 = 没了）
@@ -468,6 +483,42 @@ weread_events() { # $1 = old pid  $2 = new pid（空 = 没了）
         adb_sh 'logcat -d -b system -t 4000' 2>/dev/null | tr -d '\r' | grep -a -A 60 'ANR in ' | tail -240
         echo
     } >> "$f" 2>/dev/null
+}
+
+# One-shot simpleperf profile of WeRead when $VD/weread-profile marker is present (diagnostic).
+wearead_profile_once() {
+    [ -f "$VD/weread-profile" ] || return 0
+    [ "$(cat "$X/fg" 2>/dev/null)" = "com.tencent.weread.eink" ] || return 0
+    [ -f "$W/wearead-prof.pid" ] && alive "$W/wearead-prof.pid" && return 0
+    rm -f "$VD/weread-profile"
+    (
+        _wp=$(pidof com.tencent.weread.eink 2>/dev/null | awk '{print $1}')
+        [ -n "$_wp" ] || exit 0
+        adb_sh "/system/xbin/simpleperf record -p $_wp -f 99 -o /data/local/tmp/wearead.perf & sp=\$!; sleep 8; kill -INT \$sp 2>/dev/null; wait \$sp 2>/dev/null; /system/xbin/simpleperf report -i /data/local/tmp/wearead.perf -n --sort comm,dso,symbol > /data/local/tmp/wearead-report.txt 2>&1" >/dev/null 2>&1
+        cp -f "$SYS/data/local/tmp/wearead.perf" "$VD/logs/wearead.perf" 2>/dev/null || true
+        cp -f "$SYS/data/local/tmp/wearead-report.txt" "$VD/logs/wearead-report.txt" 2>/dev/null || true
+        rm -f "$SYS/data/local/tmp/wearead.perf" "$SYS/data/local/tmp/wearead-report.txt" 2>/dev/null || true
+    ) </dev/null >>"$LOG" 2>&1 &
+    echo $! > "$W/wearead-prof.pid"
+    t "profile: WeRead simpleperf 8s started"
+}
+
+# One-shot system-wide simpleperf profile when $VD/sys-profile exists and an app is in front
+# (diagnostic: covers SurfaceFlinger, veradroid-epd, system_server and every app in one report).
+sys_profile_once() {
+    [ -f "$VD/sys-profile" ] || return 0
+    _sfg=$(cat "$X/fg" 2>/dev/null)
+    [ -n "$_sfg" ] && [ "$_sfg" != "com.veradroid.home" ] || return 0
+    [ -f "$W/sys-prof.pid" ] && alive "$W/sys-prof.pid" && return 0
+    rm -f "$VD/sys-profile"
+    (
+        adb_sh "/system/xbin/simpleperf record -a -f 99 -o /data/local/tmp/sys.perf & sp=\$!; sleep 4; kill -INT \$sp 2>/dev/null; wait \$sp 2>/dev/null; /system/xbin/simpleperf report -i /data/local/tmp/sys.perf -n --sort comm,dso,symbol > /data/local/tmp/sys-report.txt 2>&1" >/dev/null 2>&1
+        cp -f "$SYS/data/local/tmp/sys-report.txt" "$VD/logs/sys-profile-report.txt" 2>/dev/null || true
+        cp -f "$SYS/data/local/tmp/sys.perf" "$VD/logs/sys-profile.perf" 2>/dev/null || true
+        rm -f "$SYS/data/local/tmp/sys.perf" "$SYS/data/local/tmp/sys-report.txt" 2>/dev/null || true
+    ) </dev/null >>"$LOG" 2>&1 &
+    echo $! > "$W/sys-prof.pid"
+    t "profile: system-wide simpleperf 4s started"
 }
 
 weread_watch() {
@@ -532,10 +583,13 @@ watchdog() {
         # Wi-Fi 省电（network.sh）、新装 / 更新的应用排队预编译（compile.sh）、电量记录（energy.sh）
         if [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ]; then
             type wifi_ps_tick >/dev/null 2>&1 && wifi_ps_tick
+            [ -f $W/booted ] && type net_watch_tick >/dev/null 2>&1 && net_watch_tick   # 醒着定时网络自检/恢复
             [ -f $W/booted ] && type bgnice_tick >/dev/null 2>&1 && bgnice_tick     # 后台应用降优先级（bgnice.sh）
             type anr_watch >/dev/null 2>&1 && anr_watch
             type weread_health >/dev/null 2>&1 && weread_health
             type weread_watch >/dev/null 2>&1 && weread_watch
+            type wearead_profile_once >/dev/null 2>&1 && wearead_profile_once
+            type sys_profile_once >/dev/null 2>&1 && sys_profile_once
             type perf_minute >/dev/null 2>&1 && perf_minute
             [ -f $W/booted ] && type compile_watch >/dev/null 2>&1 && compile_watch
             cur_st_bat=$(kobo_battery 2>/dev/null)

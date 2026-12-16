@@ -174,7 +174,7 @@ wifi_connect() {
     else
         kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || { wifi_connect_finish "$hex" create; return 0; }
     fi
-    WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+    WIFI_LOG_MARK=$(wc -l 2>/dev/null < /var/log/messages || echo 0)
     r=$(kobo_wifi_wait_assoc 8)
     t "wifi: connect $want assoc=$r"
 
@@ -190,7 +190,7 @@ wifi_connect() {
         if [ -n "$psk" ]; then kobo_wifi_connect_new "$want" "$psk" || kobo_wifi_select "$want" || true
         else kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || true
         fi
-        WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+        WIFI_LOG_MARK=$(wc -l 2>/dev/null < /var/log/messages || echo 0)
         r=$(kobo_wifi_wait_assoc 6)
         t "wifi: connect $want retry assoc=$r"
     fi
@@ -203,7 +203,7 @@ wifi_connect() {
             if [ -n "$psk" ]; then kobo_wifi_connect_new "$want" "$psk" || kobo_wifi_select "$want" || true
             else kobo_wifi_select "$want" || kobo_wifi_connect_new "$want" "" || true
             fi
-            WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+            WIFI_LOG_MARK=$(wc -l 2>/dev/null < /var/log/messages || echo 0)
             r=$(kobo_wifi_wait_assoc 10)
             t "wifi: connect $want final assoc=$r"
         fi
@@ -283,6 +283,7 @@ cmd_listen() {
         sleep)   [ -p "$W/power.fifo" ] && ( echo sleep > "$W/power.fifo" ) & ;;
         diag)    ( diag_save; touch "$X/ctl/diag.done"; chmod 644 "$X/ctl/diag.done" 2>/dev/null ) & ;;
         clear)   epd_send FULL ;;
+        sfrepaint) ( _r=$(adb_sh 'service call SurfaceFlinger 1004' 2>&1 | tr '\n' ' ' | tail -c 140); t "cmd: sfrepaint (SurfaceFlinger 1004) ${_r}" ) </dev/null >>"$LOG" 2>&1 & ;;
         # HostService 被 LMK 杀掉/冻结时 ctl/act.* 没人消费：手势兜底用系统键/直接启动面板。
         home)    ( adb_sh 'input keyevent KEYCODE_HOME' ) </dev/null >>"$LOG" 2>&1 & ;;
         back)    ( adb_sh 'input keyevent KEYCODE_BACK' ) </dev/null >>"$LOG" 2>&1 & ;;
@@ -336,6 +337,7 @@ cmd_listen() {
                 grep -v "^SLEEP_TIMEOUT=" "$SYS/settings.conf" > "$SYS/settings.conf.tmp" 2>/dev/null || true
                 echo "SLEEP_TIMEOUT=$a" >> "$SYS/settings.conf.tmp"; mv -f "$SYS/settings.conf.tmp" "$SYS/settings.conf"
                 SLEEP_TIMEOUT=$a; status_write
+                [ -p "$W/power.fifo" ] && ( echo reload > "$W/power.fifo" ) &
             fi ;;
         fwd)     numeric "$a" && fwd_on "$a" ;;
         fwdoff)  fwd_off ;;

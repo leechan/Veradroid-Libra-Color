@@ -798,7 +798,7 @@ kobo_wifi_up() {
 kobo_wifi_scan_wait() { # $1 = 最多等几秒
     dev=$(kobo_wifi_if)
     command -v wpa_cli >/dev/null 2>&1 || return 1
-    _lm=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+    _lm=$(wc -l 2>/dev/null < /var/log/messages || echo 0)
     _k=0
     while [ "$_k" -lt 3 ]; do
         _o=$(kobo_wpa -i "$dev" scan 2>&1)
@@ -877,7 +877,7 @@ wifi_autoconnect() {
         t "wifi: autoconnect: no saved network in range, reconnect"
         kobo_wpa -i "$dev" reconnect >/dev/null 2>&1 || true
     fi
-    WIFI_LOG_MARK=$(wc -l < /var/log/messages 2>/dev/null || echo 0)
+    WIFI_LOG_MARK=$(wc -l 2>/dev/null < /var/log/messages || echo 0)
     r=$(kobo_wifi_wait_assoc 18)
     [ "$r" = completed ] || { t "wifi: autoconnect: assoc=$r"; return 1; }
     dh=$(kobo_wifi_dhcp)

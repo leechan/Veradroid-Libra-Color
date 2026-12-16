@@ -42,6 +42,20 @@ public class DecoderTest {
         // syllables
         check(d.syllable("zhuang") >= 0 && d.syllable("lve") >= 0 && d.syllable("nv") >= 0, "syllable table");
         check(d.syllable("zh") < 0 && d.syllable("v") < 0, "zh / v are no syllables");
+        // syllable trie gives the same exact ids and prefix ranges as the binary-search reference
+        for (int sid = 0; sid < d.nSyl; sid++) {
+            String w = new String(d.syl[sid]);
+            int tn = 0;
+            for (int len = 1; len <= w.length(); len++) {
+                tn = d.sylNext[tn * 26 + (w.charAt(len - 1) - 'a')];
+                char[] pre = w.substring(0, len).toCharArray();
+                int exact = d.syllable(pre, 0, len);
+                if (tn < 0 || d.sylTerm[tn] != exact || d.sylLoArr[tn] != d.syllableLower(pre, 0, len)
+                        || d.sylHiArr[tn] != d.syllableUpper(pre, 0, len)) {
+                    check(false, "syllable trie " + w.substring(0, len)); break;
+                }
+            }
+        }
         // whole sentences
         String[][] sent = {
             { "nihao", "你好" }, { "nihaoshijie", "你好世界" }, { "jintiantianqibucuo", "今天天气不错" },
@@ -140,6 +154,33 @@ public class DecoderTest {
             // the letter row and the shift row share the edges of z..m with q..p shifted by 1.5 keys only where the arithmetic says so;
             // the same weights always give the same edges
             check(java.util.Arrays.equals(KeyGrid.edges(inner, rows[0]), KeyGrid.edges(inner, rows[0])), "deterministic " + width);
+        }
+
+        // memoised decodes (same raw + context + user revision) must return the exact same lazy candidate stream,
+        // including candidates requested past the cached prefix
+        {
+            PinyinDecoder da = new PinyinDecoder(d), db = new PinyinDecoder(d);
+            da.setUser(new UserDict(d)); db.setUser(new UserDict(d));
+            for (String py : new String[] { "nihao", "nihaoshijie", "zgr", "wxds", "chuangqianmingyueguang", "woxiangkanyibenxiaoshuo" }) {
+                da.decode(py, -1);
+                for (int k = 0; k < 5 && da.has(k); k++) da.get(k);
+                da.decode(py, -1);                       // second call restores from the memo
+                db.decode(py, -1);                       // fresh reference decode
+                for (int k = 0; k < 200; k++) {
+                    boolean ha = da.has(k), hb = db.has(k);
+                    if (ha != hb) { check(false, "cache has " + py + " @" + k); break; }
+                    if (!ha) break;
+                    PinyinDecoder.Cand ca = da.get(k), cb = db.get(k);
+                    if (!ca.text.equals(cb.text) || ca.end != cb.end || ca.cost != cb.cost || ca.partial != cb.partial
+                            || ca.lastId() != cb.lastId() || !java.util.Arrays.equals(ca.ids, cb.ids)) {
+                        check(false, "cache cand " + py + " @" + k + " " + ca.text + " vs " + cb.text); break;
+                    }
+                }
+            }
+            // learning changes the user revision, so the old memo must not be reused
+            da.decode("nihao", -1); da.get(0);
+            da.setUser(new UserDict(d)); da.decode("nihao", -1);
+            check(da.get(0).text.equals("你好"), "cache cleared on setUser");
         }
 
         // time: every prefix of the test sentences, as typed

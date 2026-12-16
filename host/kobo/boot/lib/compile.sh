@@ -77,7 +77,12 @@ compile_mode() {
     esac
 }
 compile_done_filter() {
-    case "$1" in speed|speed-profile|everything) return 0 ;; esac
+    case "$1" in
+        speed|everything) return 0 ;;
+        # 1 GB 机型不要 speed-profile：它只编档案里的热点方法，书城/打开书这些路径落到 ART 解释器 + 运行时 JIT
+        # （16:01 真机 simpleperf：解释器约 17%、JIT/代码缓存约 7%）。只在小内存机型保留 compact profile。
+        speed-profile) lowmem_ram && return 0; return 1 ;;
+    esac
     [ -n "$1" ] && [ "$1" = "$(compile_mode)" ] && return 0
     return 1
 }
@@ -120,6 +125,11 @@ compile_enqueue() { # pkg [force]
     case "$1" in ''|*[!A-Za-z0-9._]*) return 1 ;; esac
     compile_needed "$1" "$2" || return 1
     grep -q "^$1\( \|\$\)" $CQ 2>/dev/null && return 0
+    # 正在编译同一个包：不要重复入队（用户连点“立即优化”、安装后 compile_scan 都会打到）。
+    # compile.abort 存在说明正在中止让路（安装/前台），这时要允许重新排队。
+    if [ "$(cat $W/compile.current 2>/dev/null)" = "$1" ] && alive $W/compile.pid && [ ! -f $W/compile.abort ]; then
+        return 0
+    fi
     echo "$1${2:+ $2}" >> $CQ
     echo $(( $(cat $W/compile.total 2>/dev/null || echo 0) + 1 )) > $W/compile.total
     t "compile: queued $1${2:+ ($2)}"
@@ -140,7 +150,11 @@ compile_stale_pkgs() {
         /path: \/data\/app\// { flush(); p = $2; sub(/^\/data\/app\//, "", p); sub(/-[0-9]+\/.*$/, "", p); next }
         /path:/ || /^ *\[/ { flush(); next }
         p != "" { l = $0; gsub(/[ \t]/, "", l); b = b l }
-        END { flush() }' | sort -u
+        END { flush() }' | sort -u | awk '
+        # 微信读书排最前：升级后它最常被打开，先编它再编其他；其余顺序不变
+        $1 == "com.tencent.weread.eink" { w = $0; next }
+        { a[++n] = $0 }
+        END { if (w != "") print w; for (i = 1; i <= n; i++) print a[i] }'
 }
 # 完全没有可用 odex 的应用（dumpsys 里 "status: invalid[]"：以前 dex2oat 根本起不来时装的应用、编译被打断留下的半截 odex）：
 # 不等充电，开机后马上在后台补一个 interpret-only（PW4 模拟器上微信读书 107 秒），每次开机最多一次。speed 照旧只在充电时编。
@@ -199,8 +213,10 @@ compile_watch() {
        [ "$(cut -d. -f1 /proc/uptime)" -ge "$(cat $W/compile.retry_at 2>/dev/null || echo 0)" ]; then
         rm -f $W/compile.retry_at; compile_kick
     fi
-    # Charging + idle (>=120s): refresh WeRead speed-profile AOT when live JIT profile grew >=2KB (at most once/24h)
-    if [ -x "$VD/boot/weread-speed-profile.sh" ] && ! alive $W/compile.pid && ! alive $W/weread.prof.pid \
+    # Charging + idle (>=120s): compact speed-profile refresh ONLY on low-memory devices.
+    # On 1 GB models it replaced the full 161 MB speed odex with an 80.9 MB speed-profile odex that
+    # missed the bookshelf / open-book paths and left them in ART interpreter + JIT.
+    if [ -x "$VD/boot/weread-speed-profile.sh" ] && lowmem_ram && ! alive $W/compile.pid && ! alive $W/weread.prof.pid \
         && type kobo_is_charging >/dev/null 2>&1 && kobo_is_charging \
         && [ "$(compile_idle_s)" -ge 120 ]; then
         wp_cur=$SYS/data/misc/profiles/cur/0/com.tencent.weread.eink/primary.prof
@@ -208,8 +224,8 @@ compile_watch() {
         wp_st=$SYS/data/local/tmp/kobo-weread-prof.stamp
         wp_now=$(date +%s 2>/dev/null || echo 0)
         wp_last=$(stat -c %Y "$wp_st" 2>/dev/null || echo 0)
-        wp_csz=$(wc -c < "$wp_cur" 2>/dev/null || echo 0)
-        wp_rsz=$(wc -c < "$wp_ref" 2>/dev/null || echo 0)
+        wp_csz=$(wc -c 2>/dev/null < "$wp_cur" || echo 0)
+        wp_rsz=$(wc -c 2>/dev/null < "$wp_ref" || echo 0)
         if [ $((wp_now - wp_last)) -ge 86400 ] && [ "$wp_csz" -ge $((wp_rsz + 2048)) ]; then
             t "compile: charging+idle WeRead speed-profile refresh (cur=${wp_csz}B ref=${wp_rsz}B)"
             ( nice -n 19 sh "$VD/boot/weread-speed-profile.sh" >>"$LOG" 2>&1 && touch "$wp_st" || true; rm -f "$W/weread.prof.pid" ) </dev/null &
@@ -396,10 +412,20 @@ compile_babysit_stop() { # 原因 包 日志
 # dex2oat 线程调成 nice 19 + IO 空闲（ionice -c3；没有 ionice 就只调 nice）。内存低到危险时直接杀掉 dex2oat：
 # 编译失败只是应用继续用解释执行，总比让 lowmemorykiller 杀前台应用或让机器换页卡死好。
 compile_babysit() { # cmd 的 pid [包]
-    killed=; cbs_miss=; t0=$(cut -d. -f1 /proc/uptime)
+    killed=; cbs_miss=; t0=$(cut -d. -f1 /proc/uptime); cbs_last=$t0
     # 没有能用代码的应用（compile_nocode，开始编之前判断：-f 一开始就把旧 odex 删了）：到了前台 / 起了进程也不停
     nocode=; [ -n "$2" ] && [ -f $W/compile.nocode_now ] && nocode=1
     while kill -0 "$1" 2>/dev/null; do
+        cbs_now=$(cut -d. -f1 /proc/uptime)
+        # 休眠/冻结时 dex2oat 和这个看守一起停住，但 /proc/uptime（CLOCK_MONOTONIC）冻结期间照样走。
+        # 真机：开始编多看 3 秒后睡眠 531 秒，醒来立刻被 COMPILE_MAX_S 当成 543 秒超时杀掉。
+        # 两次循环之间至少隔了 sleep 2；超过 15 秒的跳变是冻结，把这段时间从超时时钟里扣掉。
+        if [ $((cbs_now - cbs_last)) -gt 15 ]; then
+            cbs_gap=$((cbs_now - cbs_last - 2))
+            t0=$((t0 + cbs_gap))
+            t "compile: host frozen $((cbs_now - cbs_last))s during dexopt, timeout clock paused"
+        fi
+        cbs_last=$cbs_now
         # 已经决定停：cmd 还没返回时每一轮都再停一次这个包的 dex2oat / patchoat，不记日志
         [ -n "$2" ] && [ -n "$killed" ] && [ "$killed" != memory ] && compile_preempt_pkg "$2"
         # 正在编的应用被打开到了前台：停掉，等它离开前台再编（compile_one 重新排队）
@@ -415,7 +441,7 @@ compile_babysit() { # cmd 的 pid [包]
             compile_babysit_stop busy "$2" "compile: device in use and only $(mem_avail_mb) MB available, stopping dexopt of $2 (will retry when idle)"
         fi
         # 自己的超时（默认 540 秒，小于 PackageManager 10 分钟看门狗）：超时后无论前面有没有停过都强杀
-        if [ $(( $(cut -d. -f1 /proc/uptime) - t0 )) -ge ${COMPILE_MAX_S:-540} ]; then
+        if [ $((cbs_now - t0)) -ge ${COMPILE_MAX_S:-540} ]; then
             cbs_k=
             for p in $(pgrep dex2oat 2>/dev/null) $(pgrep patchoat 2>/dev/null); do kill -9 "$p" 2>/dev/null && cbs_k=1; done
             if [ -z "$killed" ]; then
@@ -518,7 +544,7 @@ compile_keep_cleanup() {
 }
 compile_dex2oat_for() { # pkg
     for p in $(pgrep dex2oat 2>/dev/null) $(pgrep patchoat 2>/dev/null); do
-        tr '\0' '\n' < /proc/$p/cmdline 2>/dev/null | grep -q "/data/app/$1-[0-9]*/" && return 0
+        tr '\0' '\n' 2>/dev/null < /proc/$p/cmdline | grep -q "/data/app/$1-[0-9]*/" && return 0
     done
     return 1
 }
@@ -562,7 +588,18 @@ compile_one() { # pkg mode force
     # 不和前台抢 CPU）；512 MB 机型一律单线程。COMPILE_THREADS 可以强制指定。编完恢复。
     thr=${COMPILE_THREADS:-}
     if [ -z "$thr" ]; then
-        if lowmem_ram || compile_user_active || ! compile_charging; then thr=1; fi
+        # 512 MB：始终单线程。1 GB 双核：桌面/空闲下用 2 线程（不看用户是否刚摸过屏；
+        # 2026-12-16 真机单线程 speed 编微信读书 291s）；前台是别的应用时仍单线程。
+        if lowmem_ram; then
+            thr=1
+        else
+            case "$(compile_fg)" in
+                ''|com.veradroid.home)
+                    _ncpu=$(ls -d /sys/devices/system/cpu/cpu[0-9]* 2>/dev/null | wc -l | tr -d ' ')
+                    [ "${_ncpu:-0}" -ge 2 ] && thr=2 || thr=1 ;;
+                *) thr=1 ;;
+            esac
+        fi
     fi
     othr=$(adb_sh "getprop dalvik.vm.dex2oat-threads" 2>/dev/null | tr -d '\r\n')
     [ -n "$thr" ] && adb_sh "setprop dalvik.vm.dex2oat-threads $thr" >/dev/null 2>&1
@@ -587,7 +624,8 @@ compile_one() { # pkg mode force
     else r=fail; fi
     case "$oflags" in *--no-watch-dog*) ;; *) adb_sh "setprop dalvik.vm.dex2oat-flags '$oflags'" >/dev/null 2>&1 ;; esac
     if { [ $r = fail ] || [ $r = timeout ]; } && ! compile_held && { [ -n "$nocode" ] || ! compile_app_running "$pkg"; } &&
-       { [ -z "$f" ] || { [ $r = timeout ] && [ "$f" != speed-profile ] && [ -s "$SYS/data/misc/profiles/cur/0/$pkg/primary.prof" ]; }; }; then
+       { [ -z "$f" ] || { [ $r = timeout ] && [ "$f" != speed-profile ] &&
+         { [ -n "$nocode" ] || [ -s "$SYS/data/misc/profiles/cur/0/$pkg/primary.prof" ]; }; }; }; then
         compile_light "$pkg" $r
         t "compile: $pkg restored to $(odex_filter "$pkg") ($rf)"
     fi
@@ -597,7 +635,14 @@ compile_one() { # pkg mode force
     [ -n "$thr" ] && adb_sh "setprop dalvik.vm.dex2oat-threads '$othr'" >/dev/null 2>&1
     [ $r = ok ] && rm -f $W/compile.nocode.$pkg
     t "compile: $pkg -m $mode -> $r$( [ -f $W/compile.nocode_now ] && echo " (had no usable code: compiled while in use)") (filter=${f:-none}, ${sec}s, rc=$rc$( [ -f $W/compile.abort ] && echo ", aborted: $(cat $W/compile.abort)"): $(tr '\n' ' ' < $W/compile.out | cut -c1-120))"
+    if [ "$r" = ok ] && [ "$pkg" = "com.tencent.weread.eink" ]; then
+        # 开机 30 秒的 weread_boot_prefetch 在 stale odex 重编之前就跑过了；新 odex 刚写盘，
+        # 马上低优先级预热一次（该函数自身会在前台已是微信读书或内存不足时跳过）。
+        type weread_boot_prefetch >/dev/null 2>&1 && weread_boot_prefetch
+    fi
     { tail -n 199 $CLOG 2>/dev/null; echo "$pkg $dir $r $mode ${sec}s $(date +%Y%m%d-%H%M%S)"; } > $CLOG.tmp 2>/dev/null && mv -f $CLOG.tmp $CLOG
+    # 让路给安装/前台的 interrupted 不是“失败”（马上会重新排队）：记成 aborted 便于界面区分，
+    # 但保留真实失败的 fail。
     echo "$pkg $r $sec" > $W/compile.last
     [ $r = ok ] || case "$ab" in
         foreground|running|busy)
@@ -616,7 +661,7 @@ compile_nap() { # 秒
     return 0
 }
 compile_worker() {
-    trap 'rm -f $W/compile.pid; rm -rf $W/compile.lock' EXIT
+    trap 'rm -f $W/compile.pid $W/compile.current; rm -rf $W/compile.lock' EXIT
     compile_keep_cleanup
     idx=$(cat $W/compile.index 2>/dev/null || echo 0); gaveup=
     while [ -s $CQ ]; do
@@ -635,11 +680,20 @@ compile_worker() {
         # 用户正开着别的应用（读书 / 漫画 / 网页）时不开始新的 AOT：dex2oat 再 nice 19 也会占一个核和 eMMC，
         # 微信读书的 :seg 分词被拖慢就会连带主线程 ANR（ANR 线程栈：main 卡在 getAllUrl 的 binder 里）。
         # 回到桌面 / 空闲后再编，应用的 AOT 晚一点不影响使用。
-        case "$(compile_fg)" in
+        # 例外：前台应用自己就没有可用 odex（升级后 stale，compile.nocode.<包> 已置位，compile_nocode 为真）：
+        # 它现在本来就是解释执行，2026-12-15 升级后用户一开机就打开微信读书，顶层闸门让 speed 编译
+        # 一直排不进去，整场读书都停留在解释执行。只编前台这个包（不碰别的后台包），编译期间内存保护照旧。
+        fg=$(compile_fg)
+        case "$fg" in
             ''|com.veradroid.home) ;;
-            *) compile_status state=waiting reason=你在用应用，回桌面后再优化 code=busy "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last" "msg=你在用应用，回桌面后再优化"; compile_nap 30 || break; continue ;;
+            *)
+                if grep -qx "$fg force" $CQ 2>/dev/null && compile_nocode "$fg"; then
+                    :
+                else
+                    compile_status state=waiting reason=你在用应用，回桌面后再优化 code=busy "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last" "msg=你在用应用，回桌面后再优化"; compile_nap 30 || break; continue
+                fi ;;
         esac
-        fg=$(compile_fg); line=; crun=
+        line=; crun=
         while read -r cl_p cl_f; do
             [ -n "$cl_p" ] || continue
             if [ "$cl_p" = "$fg" ] || compile_app_running "$cl_p"; then
@@ -683,7 +737,9 @@ compile_worker() {
         compile_user_active || rm -f $W/compile.needidle
         idx=$((idx + 1)); echo $idx > $W/compile.index
         compile_status state=running "pkg=$pkg" "index=$idx" "total=$tot" "last=$last"
+        echo "$pkg" > $W/compile.current
         compile_one "$pkg" "$(compile_pkg_mode "$pkg" "$mode")"
+        rm -f $W/compile.current
     done
     [ -n "$gaveup" ] && return 0
     compile_status state=idle "last=$(cat $W/compile.last 2>/dev/null)" "done=$idx"

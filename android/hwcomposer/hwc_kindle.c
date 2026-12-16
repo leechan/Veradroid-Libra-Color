@@ -254,6 +254,21 @@ static inline uint32_t blend_px(uint32_t s, uint32_t d)
     return s + (rb | ag);                 /* premultiplied source over destination */
 }
 
+#ifdef __ARM_NEON__
+/* 4 premultiplied pixels: same integer arithmetic as blend_px, exact byte for byte */
+static inline uint32x4_t blend4_neon(uint32x4_t s, uint32x4_t d)
+{
+    uint32x4_t v255 = vdupq_n_u32(255), vmask = vdupq_n_u32(0x00ff00ffu);
+    uint32x4_t vround = vdupq_n_u32(0x00800080u), vgmask = vdupq_n_u32(0xff00ff00u);
+    uint32x4_t ia = vsubq_u32(v255, vshrq_n_u32(s, 24));
+    uint32x4_t rb = vaddq_u32(vmulq_u32(vandq_u32(d, vmask), ia), vround);
+    rb = vandq_u32(vshrq_n_u32(vaddq_u32(rb, vandq_u32(vshrq_n_u32(rb, 8), vmask)), 8), vmask);
+    uint32x4_t ag = vaddq_u32(vmulq_u32(vandq_u32(vshrq_n_u32(d, 8), vmask), ia), vround);
+    ag = vandq_u32(vaddq_u32(ag, vandq_u32(vshrq_n_u32(ag, 8), vmask)), vgmask);
+    return vaddq_u32(s, vorrq_u32(rb, ag));
+}
+#endif
+
 /* planeAlpha is always 255 on a 1.1 HWC (see the header); kept in the min() for a 1.2 build */
 static inline int dim_alpha(const struct ctx *c, const hwc_layer_1_t *l)
 {
@@ -275,7 +290,12 @@ static void row_layer(const struct ctx *c, uint32_t *row, const hwc_layer_1_t *l
         uint32_t a = (uint32_t)dim_alpha(c, l);
         if (a == 0) return;
         uint32_t px = a << 24;
-        for (int x = 0; x < w; x++) d[x] = blend_px(px, d[x]);
+        int x = 0;
+#ifdef __ARM_NEON__
+        uint32x4_t vpx = vdupq_n_u32(px);
+        for (; x + 4 <= w; x += 4) vst1q_u32(d + x, blend4_neon(vpx, vld1q_u32(d + x)));
+#endif
+        for (; x < w; x++) d[x] = blend_px(px, d[x]);
         return;
     }
     sx += l->sourceCropi.left;                              /* crop offset (windows with surface insets) */
@@ -283,7 +303,20 @@ static void row_layer(const struct ctx *c, uint32_t *row, const hwc_layer_1_t *l
     if (bpp == 2) { row565(d, (const uint16_t *)((const uint8_t *)(uintptr_t)h->base + (sy * stride + sx) * 2), w); return; }
     const uint32_t *s = (const uint32_t *)((const uint8_t *)(uintptr_t)h->base + (sy * stride + sx) * 4);
     if (l->blending == HWC_BLENDING_NONE) { memcpy(d, s, (size_t)w * 4); return; }
-    for (int x = 0; x < w; x++) {
+    int x = 0;
+#ifdef __ARM_NEON__
+    {
+        uint32x4_t v255 = vdupq_n_u32(255), vzero = vdupq_n_u32(0);
+        for (; x + 4 <= w; x += 4) {
+            uint32x4_t pv = vld1q_u32(s + x), dv = vld1q_u32(d + x);
+            uint32x4_t r = blend4_neon(pv, dv);
+            r = vbslq_u32(vceqq_u32(pv, vzero), dv, r);              /* p == 0: leave destination */
+            r = vbslq_u32(vceqq_u32(vshrq_n_u32(pv, 24), v255), pv, r); /* alpha 255: opaque source */
+            vst1q_u32(d + x, r);
+        }
+    }
+#endif
+    for (; x < w; x++) {
         uint32_t p = s[x];
         uint32_t a = p >> 24;
         if (a == 255) d[x] = p;

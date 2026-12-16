@@ -89,14 +89,14 @@ storage_mount() {
 sys_holders_kill() {
     sk_anc=" $$ "; sk_p=$$
     while [ -n "$sk_p" ] && [ "$sk_p" -gt 1 ] 2>/dev/null; do
-        read -r sk_l < /proc/$sk_p/stat 2>/dev/null || break
+        read -r sk_l 2>/dev/null < /proc/$sk_p/stat || break
         sk_l=${sk_l##*) }; set -- $sk_l; sk_p=$2; sk_anc="$sk_anc$sk_p "
     done
     sk_k=
     for sk_d in /proc/[0-9]*; do
         sk_p=${sk_d#/proc/}
         case "$sk_anc" in *" $sk_p "*) continue ;; esac
-        sk_c=$(tr '\000' ' ' < $sk_d/cmdline 2>/dev/null) || continue
+        sk_c=$(tr '\000' ' ' 2>/dev/null < $sk_d/cmdline) || continue
         case "$sk_c" in *"$VD/boot/"*|sleep\ *|usleep\ *|/bin/sleep\ *) ;; *) continue ;; esac
         ls -l $sk_d/cwd $sk_d/root $sk_d/fd 2>/dev/null | grep -q -- "-> $SYS\(/\|\$\)" || continue
         kill -9 "$sk_p" 2>/dev/null && sk_k="$sk_k $sk_p:$(echo "$sk_c" | cut -c1-60)"
@@ -106,6 +106,8 @@ sys_holders_kill() {
 }
 
 storage_umount() {
+    # If the sys-image loop was switched to direct I/O at start, put it back before detaching.
+    type loopdio_restore >/dev/null 2>&1 && loopdio_restore
     awk -v d="$SYS" 'index($2, d "/") == 1 {print length($2), $2}' /proc/mounts | sort -rn | while read _ m; do
         umount -l "$m" 2>/dev/null || true
     done

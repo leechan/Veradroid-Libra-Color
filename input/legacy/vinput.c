@@ -128,7 +128,9 @@ static int G_TAP = 1, G_TAP_KEY = KEY_VOLUMEDOWN;   /* bezel double tap (gesture
 static int tapfd = -1;
 static int BOOST_MS = 150, BOOST_KHZ = 0, SCROLL_PX = 20, PASS_PX = 12;   /* touch boost / scroll hints, see the header */
 #define BOOST_HOLD_MAX_MS 1500                               /* hard cap on scaling_min_freq hold during long press / dropped lift */
-static int TAP_PX = 28;       /* gconf TAP_PX: tap dead zone (px on a 1272 px wide panel, scaled), see dz_forward; 0 = off */
+static int TAP_PX = 36;       /* gconf TAP_PX: tap dead zone (px on a 1272 px wide panel, scaled), see dz_forward; 0 = off.
+                                36 (~3 mm at 300 dpi): Android's touch slop is ~15 px, so a 28 px zone still turned
+                                a thumb-rolling tap into a drag/jump that cancelled the click. */
 static int HELD_REPLAY = 0;   /* gconf HELD_REPLAY=1: replay held frames raw instead of compacting to one down (+ lift) */
 static int IDLE_CAP_MS = 10000, IDLE_CAP_KHZ = 792000;       /* reading idle CPU max freq cap (ms, kHz; 0 = off) */
 static int FL_TIMEOUT = 0;                                   /* independent frontlight auto-off timeout (seconds; 0 = off) */
@@ -137,13 +139,18 @@ static int FAST_DRAG = 1;
    nice 0 on a single-core Kindle (PW2 / PW3 / PW4) a touch frame waited behind Android's UI and render threads (nice -4 /
    -10) and the bridge's conversion. If the kernel refuses, nice -10 instead (what Android gives its own InputReader is
    -8, urgent display). 0 = leave the priority alone. */
+#ifndef SCHED_RESET_ON_FORK
+#define SCHED_RESET_ON_FORK 0x40000000
+#endif
 static int RT_PRIO = 0;
 static void logf_(const char *fmt, ...);
 static void rt_setup(void)
 {
     if (RT_PRIO <= 0) return;
     struct sched_param sp; memset(&sp, 0, sizeof(sp)); sp.sched_priority = RT_PRIO > 20 ? 20 : RT_PRIO;
-    if (sched_setscheduler(0, SCHED_FIFO, &sp) == 0) { logf_("priority: SCHED_FIFO %d", sp.sched_priority); return; }
+    /* SCHED_RESET_ON_FORK: action.sh and its helpers must not inherit SCHED_FIFO; otherwise a slow
+       helper (55 KB kobo.sh parse, log commands) runs ahead of UI/input on this 2-core device. */
+    if (sched_setscheduler(0, SCHED_FIFO | SCHED_RESET_ON_FORK, &sp) == 0) { logf_("priority: SCHED_FIFO %d", sp.sched_priority); return; }
     int e = errno;
     if (setpriority(PRIO_PROCESS, 0, -10) == 0) logf_("priority: SCHED_FIFO refused (%s), nice -10", strerror(e));
     else logf_("priority: unchanged (%s)", strerror(errno));
@@ -220,7 +227,7 @@ static void gconf_load(void)
     gconf_sig = sig;
     G_EDGE_BACK = G_EDGE_PANEL = G_EDGE_LIGHT = G_TWO_TAP = G_TWO_LONG = G_TWO_BACK = G_TWO_SLIDE = 1; G_EDGE_LIGHT_SWAP = 0; G_EDGE_SENS = 1; G_EDGE_HOME = 0; G_BACK_EXCLUDE[0] = 0;
     G_TAP = 1; G_TAP_KEY = KEY_VOLUMEDOWN; snprintf(G_CORNERS, sizeof(G_CORNERS), "all");
-    BOOST_MS = 150; BOOST_KHZ = 0; SCROLL_PX = 20; PASS_PX = 12; FAST_DRAG = 1; HELD_REPLAY = 0; TAP_PX = 28;
+    BOOST_MS = 150; BOOST_KHZ = 0; SCROLL_PX = 20; PASS_PX = 12; FAST_DRAG = 1; HELD_REPLAY = 0; TAP_PX = 36;
     IDLE_CAP_MS = 10000; IDLE_CAP_KHZ = 792000; FL_TIMEOUT = 0;
     G_EDGE_THIRDS = 0; G_EB_HOLD_MS = 500; G_BACK_REVEAL = 1; G_BACK_REVEAL_MS = 4000; back_armed_until = 0;
     G_AUTO_ROTATE = 0; KEY_SWAP = KEY_SWAP_CLI;
@@ -264,7 +271,7 @@ static void gconf_load(void)
             else if (!strcmp(line, "FAST_DRAG")) FAST_DRAG = b;
             else if (!strcmp(line, "PASS_PX")) { PASS_PX = atoi(v); if (PASS_PX < 0 || PASS_PX > 400) PASS_PX = 12; }
             else if (!strcmp(line, "HELD_REPLAY")) HELD_REPLAY = b;
-            else if (!strcmp(line, "TAP_PX")) { TAP_PX = atoi(v); if (TAP_PX < 0 || TAP_PX > 200) TAP_PX = 28; }
+            else if (!strcmp(line, "TAP_PX")) { TAP_PX = atoi(v); if (TAP_PX < 0 || TAP_PX > 200) TAP_PX = 36; }
             else if (!strcmp(line, "SCROLL_PX")) { SCROLL_PX = atoi(v); if (SCROLL_PX < 0 || SCROLL_PX > 400) SCROLL_PX = 20; }
             else if (!strcmp(line, "G_TAP_KEY")) {
                 if (!strcmp(v, "pageup")) G_TAP_KEY = KEY_PAGEUP;
@@ -428,6 +435,7 @@ static void action(const char *name, const char *arg)
     pid_t p = fork();
     if (p == 0) {
         setsid();
+        setpriority(PRIO_PROCESS, 0, 0);   /* also drop the nice -10 fallback priority for helpers */
         execlp("sh", "sh", ACT, name, arg ? arg : "", (char *)NULL);
         _exit(127);
     }
@@ -562,15 +570,21 @@ static int EDGE_HOLD_TOP = -1;         /* top edge (pull-down panel) hold; -1 = 
 static int edge_hold(int md) { return (md == EDGE_T && EDGE_HOLD_TOP >= 0) ? EDGE_HOLD_TOP : EDGE_HOLD_MS; }
 static int EDGE_SWIPE_TOP = -1;        /* top edge pull-down distance; -1 = same as EDGE_SWIPE (a short pull is easier) */
 static int edge_swipe_th(int md) { return (md == EDGE_T && EDGE_SWIPE_TOP > 0) ? EDGE_SWIPE_TOP : EDGE_SWIPE; }
-/* 顶边：手指是否已经动过（>6px）。没动 = 点击，可以早点交给应用；动了 = 下拉，继续按住等面板 */
+/* 顶边 / 底边：手指是否已经动过。顶边动过（>16px）= 下拉，继续按住等面板；
+   底边只有“向上且更偏竖直”的移动才算潜在上滑，这时必须继续扣住事件，不能在 60 ms 后透传给 Android
+   （否则慢一点的上滑会先让页面滚动，再被取消）；横滑 / 下滑仍立即交给应用。 */
+static int edge_move_slop(void) { int s = 12 * (PW ? PW : W) / 1272; return s < 8 ? 8 : s; }
 static int edge_moved(int md) {
-    if (md != EDGE_T) return 0;
+    if (md != EDGE_T && md != EDGE_B) return 0;
     int s = 0;
     for (int i = 0; i < MAXSLOT; i++) if (sl[i].active) { s = i; break; }
     if (!sl[s].active) return 0;
     int sx = sl[s].sx >= 0 ? sl[s].sx : sl[s].x;
     int sy = sl[s].sy >= 0 ? sl[s].sy : sl[s].y;
-    return abs(sl[s].x - sx) > 16 || abs(sl[s].y - sy) > 16;   /* 点击时的轻微漂移不算“下拉” */
+    int dx = sl[s].x - sx, dy = sl[s].y - sy;
+    if (md == EDGE_T) return abs(dx) > 16 || abs(dy) > 16;   /* 点击时的轻微漂移不算“下拉” */
+    int sl = edge_move_slop();
+    return dy < -sl && abs(dy) > abs(dx);
 }
 static int EDGE_SWIPE = 80;            /* vertical distance that turns an edge touch into back / panel */
 static struct input_event held[MAXEV];
@@ -610,6 +624,8 @@ static void forward(const struct input_event *e)
    turns micro-jitter during hold into a high-velocity fake swipe. Handles Kobo Elan repeated tracking IDs. */
 static unsigned long n_compact = 0;
 static int dz_on = 0, dz_slot = 0, dz_x = 0, dz_y = 0;
+static int dz_xthr = 0, dz_ythr = 0;
+static int tap_origin = 0;     /* compact the held touch to a tap at its original touch-down point */
 static unsigned long n_dz_taps = 0, n_dz_drops = 0;
 static int dz_thr(void) { int t = TAP_PX * (PW ? PW : W) / 1272; return t < 22 ? 22 : t; }
 static void mkev_(struct input_event *e, int type, int code, int value) { memset(e, 0, sizeof(*e)); e->type = type; e->code = code; e->value = value; }
@@ -617,9 +633,10 @@ static void dz_forward(const struct input_event *fr, int n)
 {
     if (!dz_on) { for (int i = 0; i < n; i++) forward(&fr[i]); return; }
     struct slot *z = &sl[dz_slot];
-    int thr = dz_thr();
+    int xthr = dz_xthr > 0 ? dz_xthr : dz_thr();
+    int ythr = dz_ythr > 0 ? dz_ythr : xthr;
     int lifted = !z->active;
-    int leave = !lifted && (count_active() != 1 || abs(z->x - dz_x) > thr || abs(z->y - dz_y) > thr);
+    int leave = !lifted && (count_active() != 1 || abs(z->x - dz_x) > xthr || abs(z->y - dz_y) > ythr);
     int cs = dz_slot;
     for (int i = 0; i < n; i++) {
         const struct input_event *e = &fr[i];
@@ -636,7 +653,7 @@ static void dz_forward(const struct input_event *fr, int n)
         }
         forward(e);
     }
-    if (lifted) { n_dz_taps++; dz_on = 0; if (TOUCH_DEBUG) logf_("tap dead zone: lifted inside (%d px)", thr); }
+    if (lifted) { n_dz_taps++; dz_on = 0; if (TOUCH_DEBUG) logf_("tap dead zone: lifted inside (%d px)", xthr); }
     else if (leave) { dz_on = 0; if (TOUCH_DEBUG) logf_("tap dead zone: left at %d,%d", z->x, z->y); }
 }
 static void flush_held(void)
@@ -701,7 +718,12 @@ static void flush_held(void)
         mkev_(&e, EV_ABS, ABS_MT_SLOT, i); forward(&e);
         mkev_(&e, EV_ABS, ABS_MT_TRACKING_ID, tid[i]); forward(&e);
         for (int c = ABS_MT_SLOT + 1; c < NA; c++)
-            if (c != ABS_MT_TRACKING_ID && has[i][c - ABS_MT_SLOT]) { mkev_(&e, EV_ABS, c, last[i][c - ABS_MT_SLOT]); forward(&e); }
+            if (c != ABS_MT_TRACKING_ID && has[i][c - ABS_MT_SLOT]) {
+                int v = last[i][c - ABS_MT_SLOT];
+                if (tap_origin && c == ABS_MT_POSITION_X && sl[i].sx >= 0) v = sl[i].sx;
+                if (tap_origin && c == ABS_MT_POSITION_Y && sl[i].sy >= 0) v = sl[i].sy;
+                mkev_(&e, EV_ABS, c, v); forward(&e);
+            }
     }
     for (int c = 0; c < ABS_MT_SLOT; c++) if (ghas[c]) { mkev_(&e, EV_ABS, c, gabs[c]); forward(&e); }
     for (int c = 0; c < (int)(sizeof(key) / sizeof(key[0])); c++) if (khas[c] && key[c]) { mkev_(&e, EV_KEY, c, key[c]); forward(&e); }
@@ -727,6 +749,15 @@ static void flush_held(void)
             dz_slot = i;
             dz_x = has[i][ABS_MT_POSITION_X - ABS_MT_SLOT] ? last[i][ABS_MT_POSITION_X - ABS_MT_SLOT] : sl[i].x;
             dz_y = has[i][ABS_MT_POSITION_Y - ABS_MT_SLOT] ? last[i][ABS_MT_POSITION_Y - ABS_MT_SLOT] : sl[i].y;
+            if (tap_origin && sl[i].sx >= 0) dz_x = sl[i].sx;
+            if (tap_origin && sl[i].sy >= 0) dz_y = sl[i].sy;
+            dz_xthr = dz_thr();
+            dz_ythr = dz_xthr;
+            /* A touch that started in a bottom/top edge strip is a potential edge gesture:
+               ignore jitter up to the swipe threshold along that axis so a slightly rolling
+               fingertip still reaches the app as a clean tap, not as a cancelled drag. */
+            if (md == EDGE_B && EDGE_SWIPE > dz_ythr) dz_ythr = EDGE_SWIPE;
+            else if (md == EDGE_T) { int ty = edge_swipe_th(EDGE_T); if (ty > dz_ythr) dz_ythr = ty; }
             dz_on = 1;
         }
     }
@@ -1448,7 +1479,9 @@ static void handle_frame(struct input_event *fr, int n)
                 if (md == EDGE_B) eb_swipe(1); else action("panel", NULL);
             } else if (!corner_fired) {     /* a tap: deliver the held press and this release to Android */
                 for (int i = 0; i < n && nheld < MAXEV; i++) held[nheld++] = fr[i];
+                tap_origin = (md == EDGE_B || md == EDGE_T);   /* a short edge touch with jitter is still a tap */
                 flush_held();
+                tap_origin = 0;
                 if (md == EDGE_B) logf_("bottom edge: tap flushed (%lld ms)", now_ms() - t_down);
                 else if (md == EDGE_T) logf_("top edge: tap flushed on lift (%lld ms)", now_ms() - t_down);
             }
@@ -1462,6 +1495,28 @@ static void handle_frame(struct input_event *fr, int n)
                 action("panel", NULL);
             }
         } else if (!corner_fired) {
+            if (md == EDGE_B) {
+                int sl = edge_move_slop();
+                int up = (dy < -sl && abs(dy) > abs(dx));
+                int other = !up && (abs(dx) > sl || dy > sl);   /* 横滑 / 下滑：普通触摸，立即交给应用 */
+                if (up) {
+                    /* 潜在的下边上滑：一直扣住，绝不先透传给 Android（页面才不会跟着滚）。
+                       留 8 个事件空位，万一下滑不够阈值、松手时要原样 flush 给应用。 */
+                    if (nheld + n <= MAXEV - 8) for (int i = 0; i < n; i++) held[nheld++] = fr[i];
+                    break;
+                }
+                if (nheld + n <= MAXEV) for (int i = 0; i < n; i++) held[nheld++] = fr[i];
+                if (other || now_ms() - t_down >= edge_hold(md) || nheld >= MAXEV - 8) {
+                    /* deliver the held press at its original touch-down point so jitter during the hold does not
+                       shift the tap target (and is already folded into one down + the swipe thresholds in dz_forward) */
+                    tap_origin = 1;
+                    flush_held();              /* 点击 / 长按 / 横向或向下拖动：按原行为交给 Android */
+                    tap_origin = 0;
+                    edge_kind = md;
+                    md = EDGE_FWD;
+                }
+                break;
+            }
             for (int i = 0; i < n && nheld < MAXEV; i++) held[nheld++] = fr[i];
             /* 顶边往上滑 / 横向滑明显不是“下拉面板”：立刻交给应用去滚，别按住不放；
                没动过的点击到时间就交给应用（键盘/搜索框照常），动过的下拉继续按住等面板 */
@@ -1471,7 +1526,9 @@ static void handle_frame(struct input_event *fr, int n)
             if (up_top || tap_ok || nheld >= MAXEV - 8) {
                 if (md == EDGE_T) logf_("top edge: %s forwarded (dx=%d dy=%d %lld ms)",
                                         up_top ? "up/horizontal" : "tap", dx, dy, now_ms() - t_down);
+                tap_origin = 1;
                 flush_held();              /* not a gesture (yet): Android gets the press, the rest of the touch is forwarded */
+                tap_origin = 0;
                 edge_kind = md;
                 md = EDGE_FWD;
             }
@@ -2260,9 +2317,9 @@ int main(int argc, char **argv)
         int pto = -1;
         long long dl = -1;
         if (md == PENDING) dl = t_down + WINDOW_MS;
-        else if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1) dl = t_down + edge_hold(md);
+        else if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1 && !edge_moved(md)) dl = t_down + edge_hold(md);
         else if (md == EDGE_L && !el_active && count_active() == 1) dl = el_t0 + EL_HOLD_MS;
-        else if (md == EDGE_ARM) dl = now_t + 10;
+        else if (md == EDGE_ARM) dl = arm_t + G_EB_HOLD_MS;
         else if (md == TWO && !two_done && G_TWO_LONG) dl = two_t0 + 2000;
         else if ((md == PASS || md == EDGE_FWD) && !corner_fired && CORNER_MS > 0 && count_active() == 1) dl = t_down + CORNER_MS;
         if (dl >= 0) {

@@ -161,6 +161,10 @@ final class Palette {
         private final int fill;
         private final int[] colors;
         private final float radius, stroke;
+        private final RectF r = new RectF();
+        private SweepGradient sg;
+        private int[] ring;
+        private float lastL = Float.NaN, lastT, lastR, lastB;
         GradientBorder(Context c, int fill, int[] colors, int strokeDp, int radiusDp) {
             this.fill = fill;
             this.colors = colors;
@@ -172,15 +176,21 @@ final class Palette {
         }
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
-            RectF r = new RectF(b.left + stroke / 2f, b.top + stroke / 2f, b.right - stroke / 2f, b.bottom - stroke / 2f);
+            float l = b.left + stroke / 2f, t = b.top + stroke / 2f, rr = b.right - stroke / 2f, bb = b.bottom - stroke / 2f;
+            r.set(l, t, rr, bb);
+            if (sg == null || l != lastL || t != lastT || rr != lastR || bb != lastB) {
+                int n = colors.length;
+                if (ring == null || ring.length != n + 1) {
+                    ring = new int[n + 1];
+                    System.arraycopy(colors, 0, ring, 0, n);
+                    ring[n] = colors[0];
+                }
+                sg = new SweepGradient(r.centerX(), r.centerY(), ring, null);
+                lastL = l; lastT = t; lastR = rr; lastB = bb;
+            }
             fillP.setStyle(Paint.Style.FILL);
             fillP.setColor(fill);
             c.drawRoundRect(r, radius, radius, fillP);
-            int n = colors.length;
-            int[] ring = new int[n + 1];
-            System.arraycopy(colors, 0, ring, 0, n);
-            ring[n] = colors[0];
-            SweepGradient sg = new SweepGradient(r.centerX(), r.centerY(), ring, null);
             strokeP.setShader(sg);
             c.drawRoundRect(r, radius, radius, strokeP);
             strokeP.setShader(null);
@@ -385,6 +395,10 @@ final class Palette {
         private final int fill;
         private final int[] colors;
         private final float radius, stroke;
+        private final RectF r = new RectF();
+        private SweepGradient sg;
+        private int[] ring;
+        private float lastL = Float.NaN, lastT, lastR, lastB;
         private final float[] dash;
         DashedBorder(Context c, int fill, int[] colors, int strokeDp, int radiusDp, int dashDp, int gapDp) {
             this.fill = fill;

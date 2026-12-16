@@ -65,7 +65,13 @@ while [ -n "$ps" ] && [ $i -lt 10 ]; do
 done
 for p in $ps; do kill -9 "$p" 2>/dev/null || true; done
 for f in watchdog guard sleep cmd boot afterboot compile diagboot; do rm -f "$W/$f.pid"; done
-rm -rf "$W/compile.quit" "$W/compile.guard" "$W/compile.lock" "$W/compile.queue" "$W/booted" "$W/pkglist.stamp" "$W/wifi.rx" "$W/wifi.busy"
+# 编译会话标记全部清掉：$W（/tmp）在“返回 Kobo 再启动”之间不会丢；以前只删 compile.queue，
+# 留下的 compile.stale / compile.invalid_done 会让下一次启动的扫描认为“这些包已经处理过”，
+# 刚在升级后失效的微信读书 odex 就一直没重编（真机 2026-12-15 20:23 重启后微信读书整场解释执行）。
+rm -rf "$W"/compile.* "$W/aot.pid" "$W/aot.out" "$W/weread.prof.pid" \
+       "$W/booted" "$W/pkglist.stamp" "$W/wifi.rx" "$W/wifi.busy" \
+       "$W/ss.pid" "$W/weread.pid" "$W/weread.cpu" "$W/perf.min.ts" "$W/perf.io" \
+       "$W/wearead-prof.pid" "$W/sys-prof.pid" "$W/wifi.deep_resume" 2>/dev/null || true
 
 croot=$(chroot_root)
 input_stop
@@ -77,6 +83,11 @@ if [ -f "$W/sleep.fl" ]; then
     rm -f "$W/sleep.fl"
 fi
 
+# Keep the display bridge log (capped to 256 KB) for post-session diagnosis of refresh/IME issues.
+if [ -f "$W/epd.log" ]; then
+    mkdir -p "$VD/logs" 2>/dev/null || true
+    cp -f "$W/epd.log" "$VD/logs/epd.log" 2>/dev/null || true
+fi
 rm -f "$W/fwd.id" "$W/epd.log" "$W/pid" "$W/frozen" "$W/saver_frozen" "$W/saver_nofreeze" "$W/sleeping" "$W/fl.dimmed" "$W/resolv.conf" "$W/input.log" "$W/input.err" "$W/power.fifo"
 
 # Kill all Android container processes sharing the rootfs mount
@@ -121,6 +132,12 @@ fi
 
 rm -rf "$W/kfb"
 sys_holders_kill
+# WeRead runtime hook status (libkobo_madvise Canvas.drawText style hook) for post-session inspection.
+# Must run while veradroid-sys.img ($SYS) is still mounted (storage_umount is next).
+if [ -f "$SYS/data/data/com.tencent.weread.eink/kobo-paint-hook.log" ]; then
+    cp -f "$SYS/data/data/com.tencent.weread.eink/kobo-paint-hook.log" "$VD/logs/weread-hooks.log" 2>/dev/null || true
+    rm -f "$SYS/data/data/com.tencent.weread.eink/kobo-paint-hook.log" 2>/dev/null || true
+fi
 storage_umount
 [ -z "$RS" ] && userstore_check stop || true
 echo stopped

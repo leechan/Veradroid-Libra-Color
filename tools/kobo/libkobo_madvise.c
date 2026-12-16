@@ -23,6 +23,7 @@ extern int ioctl(int, unsigned long, ...);
 extern int *__errno(void);
 extern void *dlopen(const char *, int);
 extern void *dlsym(void *, const char *);
+extern long write(int, const void *, size_t);
 extern int getpid(void);
 extern unsigned int getuid(void);
 extern int usleep(unsigned int);
@@ -367,10 +368,38 @@ static int read_mem_available_kb(void)
     return 999999;
 }
 
+static int read_mem_total_kb(void)
+{
+    char buf[1024];
+    int n = read_small_file("/proc/meminfo", buf, sizeof(buf));
+    if (n <= 0) return 0;
+    const char *p = buf;
+    while (*p) {
+        if (str_starts(p, "MemTotal:")) {
+            p += 9;
+            while (*p == ' ' || *p == '\t') p++;
+            return parse_uint(p);
+        }
+        while (*p && *p != '\n') p++;
+        if (*p == '\n') p++;
+    }
+    return 0;
+}
+
+/* KoboWeReadOpt (OpenBoost) creates this in the app files dir while a non-reader Activity
+   (书城/书架/我的/详情) is resumed, so downloads and cover loads do not stay at nice 10. */
+static int weread_ui_mode(void)
+{
+    int fd = open("/data/data/com.tencent.weread.eink/files/.kobo_nonreader", 0);
+    if (fd < 0) return 0;
+    close(fd);
+    return 1;
+}
 static void tune_weread_threads(void)
 {
     void *d = opendir("/proc/self/task");
     if (!d) return;
+    int ui_mode = weread_ui_mode();
     struct kobo_dirent *ent;
     char path[64], comm[32];
     while ((ent = (struct kobo_dirent *)readdir(d)) != NULL) {
@@ -387,13 +416,19 @@ static void tune_weread_threads(void)
             continue;
         unsigned int tid = (unsigned int)parse_uint(ent->d_name);
         if (tid == 0) continue;
-        if (str_starts(comm, "WRCommonPool") ||
-            str_starts(comm, "WRNetworkPool")) {
-            /* Put WRCommonPool & WRNetworkPool at nice 10: yields 90% CPU to main (nice 0)
+        if (str_starts(comm, "WRCommonPool")) {
+            /* Put WRCommonPool at nice 10: yields 90% CPU to main (nice 0)
                and 99.6% to TypeSetting (nice -6), yet stays strictly above :seg (nice 19)
                so a stop-the-world MS GC or SQLiteConnectionPool lock held by WRCommonPool
                is never starved by :seg dictionary loading. Never touch Bugly-ThreadMonitor0. */
             setpriority(PRIO_PROCESS, tid, 10);
+        } else if (str_starts(comm, "WRNetworkPool")) {
+            /* Reading: nice 10 like WRCommonPool. On 书城/书架/我的 (ui_mode) keep network threads at
+               normal priority so book downloads and cover loads are not starved to ~10% CPU weight. */
+            setpriority(PRIO_PROCESS, tid, ui_mode ? 0 : 10);
+        } else if (ui_mode && (str_starts(comm, "OkHttp") || str_starts(comm, "MPool"))) {
+            /* OpenBoost's reader restore leaves these at nice 10; give them back while downloading/browsing */
+            setpriority(PRIO_PROCESS, tid, 0);
         } else if (str_starts(comm, "TypeSetting")) {
             /* Give chapter typesetting near-UI priority (-6) so TOC chapter jumps
                win the single Cortex-A9 core over background pools. */
@@ -564,6 +599,147 @@ static const char *load_weread_opt_jar(JNIEnvPtr e, jobj app, const char *proc_n
     return "loaded";
 }
 
+/* ---- WeRead text rendering hook (Canvas.drawText style mapping) -----------------------------
+ * WeRead's e-ink layout (CharElement.drawText) sets every one-character TextPaint to
+ *   Style.FILL_AND_STROKE + StrokeWidth = ReaderSetting.fontWeight (default 0.5)
+ * and then calls Canvas.drawText() for ONE character at a time. Skia cannot use its cached
+ * A8 glyph mask blitter for stroked text, so every glyph goes through path rasterization
+ * several hundred times per page (our NEON Skia glyph blitter never runs for body text).
+ *
+ * libkobo_madvise is loaded before libhwui/libandroid_runtime, so we interpose the exported
+ * C++ entry point android::Canvas::drawText(const uint16_t*, int, int, int, float, float,
+ * int, const Paint&, Typeface*). libandroid_runtime's JNI drawText resolves its undefined
+ * symbol to us. System-wide (every app process, uid >= 10000), if the incoming paint is
+ * FILL_AND_STROKE with a small stroke width (<= 0.75: the default font weight 0.5, preserving
+ * stronger user bold settings > 0.75), we temporarily clear the SkPaint style bits (offset 0x40
+ * bits 22..23, verified against this device's libskia.so) to FILL for the duration of that
+ * drawText call and restore them immediately afterwards. Non-text drawing (drawLine for
+ * underlines, etc.) and copied paints (DrawInfo.getStrokeLineTextPaint) still see the original
+ * FILL_AND_STROKE state, because nothing is left modified after the call and no JNI Paint
+ * methods are replaced. Opt out with /data/local/tmp/kobo-no-drawtext-hook.
+ * If anything fails to resolve, we simply forward to the original function. */
+
+typedef void (*canvas_drawtext_fn)(void *thiz, const uint16_t *text, int start, int count,
+    int contextCount, float x, float y, int bidiFlags, const void *origPaint, void *typeface);
+
+static canvas_drawtext_fn k_real_canvas_drawtext;
+static volatile int k_drawtext_logged_interposed;
+static volatile int k_drawtext_logged_mapped;
+static volatile int k_drawtext_logged_missing;
+static int k_drawtext_disabled = -1;   /* -1 unknown, 0 enabled, 1 disabled by marker file */
+
+#define KOBO_CANVAS_DRAWTEXT_SYM "_ZN7android6Canvas8drawTextEPKtiiiffiRKNS_5PaintEPNS_8TypefaceE"
+
+static void kobo_hook_log(const char *msg)
+{
+    int fd = open("/data/data/com.tencent.weread.eink/kobo-paint-hook.log", 1089, 0644);
+    if (fd < 0) return;
+    size_t n = 0;
+    while (msg[n]) n++;
+    write(fd, msg, n);
+    close(fd);
+}
+
+/* The public C identifier is emitted under the mangled C++ symbol name. Its parameter list
+ * matches android::Canvas::drawText on ARM (implicit this in r0, then declared arguments;
+ * softfp floats passed in core registers/stack exactly like the rest of this soft-float lib). */
+void kobo_canvas_drawtext(void *thiz, const uint16_t *text, int start, int count,
+    int contextCount, float x, float y, int bidiFlags, const void *origPaint, void *typeface)
+    __asm__(KOBO_CANVAS_DRAWTEXT_SYM);
+
+static void *kobo_resolve_canvas_drawtext(void)
+{
+    void *h = dlopen("/system/lib/libhwui.so", RTLD_LAZY);
+    if (!h) h = dlopen("libhwui.so", RTLD_LAZY);
+    void *p = h ? dlsym(h, KOBO_CANVAS_DRAWTEXT_SYM) : NULL;
+    if (!p) {
+        /* RTLD_NEXT on Bionic is (void *)-1: search libraries loaded after us. */
+        p = dlsym((void *)-1L, KOBO_CANVAS_DRAWTEXT_SYM);
+    }
+    if (p == (void *)&kobo_canvas_drawtext) p = NULL;
+    return p;
+}
+
+static int kobo_drawtext_is_disabled(void)
+{
+    int d = k_drawtext_disabled;
+    if (d >= 0) return d;
+    int fd = open("/data/local/tmp/kobo-no-drawtext-hook", 0);
+    if (fd >= 0) close(fd);
+    d = (fd >= 0);
+    k_drawtext_disabled = d;
+    return d;
+}
+
+static void kobo_drawtext_warm(int (*say)(int, const char *, const char *, ...))
+{
+    canvas_drawtext_fn fn = k_real_canvas_drawtext;
+    if (!fn) {
+        fn = (canvas_drawtext_fn)kobo_resolve_canvas_drawtext();
+        if (fn) {
+            k_real_canvas_drawtext = fn;
+            __sync_synchronize();
+        }
+    }
+    if (say) say(4, "KoboWeRead", "DRAWTEXT_HOOK %s", fn ? "ready" : "symbol_missing");
+    kobo_hook_log(fn ? "paint-hook: interposed\n" : "paint-hook: symbol_missing\n");
+}
+
+void kobo_canvas_drawtext(void *thiz, const uint16_t *text, int start, int count,
+    int contextCount, float x, float y, int bidiFlags, const void *origPaint, void *typeface)
+{
+    canvas_drawtext_fn fn = k_real_canvas_drawtext;
+    if (!fn) {
+        fn = (canvas_drawtext_fn)kobo_resolve_canvas_drawtext();
+        if (!fn) {
+            if (!k_drawtext_logged_missing) {
+                k_drawtext_logged_missing = 1;
+                kobo_hook_log("paint-hook: forward_symbol_missing\n");
+            }
+            return;
+        }
+        k_real_canvas_drawtext = fn;
+        __sync_synchronize();
+    }
+    uint32_t *bits = NULL;
+    uint32_t saved_bits = 0;
+    if (origPaint) {
+        int pid = getpid();
+        static volatile int dt_pid, dt_on;
+        int on = dt_on;
+        if (dt_pid != pid) {
+            /* every app process (uid >= 10000); not root/zygote/system_server/display daemons */
+            on = getuid() >= 10000;
+            dt_on = on;
+            dt_pid = pid;
+        }
+        if (on && !kobo_drawtext_is_disabled()) {
+            if (!k_drawtext_logged_interposed) {
+                k_drawtext_logged_interposed = 1;
+                kobo_hook_log("paint-hook: drawtext_enter\n");
+            }
+            /* Skia 7.1 SkPaint layout from this libskia.so:
+             *   +0x38 float fWidth (stroke width)
+             *   +0x40 uint32 bitfield word; style is 2 bits at bit 22 (0=Fill,1=Stroke,2=StrokeAndFill) */
+            uint32_t *bf = (uint32_t *)((char *)origPaint + 0x40);
+            const float *sw = (const float *)((const char *)origPaint + 0x38);
+            float w = *sw;
+            unsigned style = ((*bf) >> 22) & 3u;
+            if (style == 2u && w >= 0.0f && w <= 0.75f) {
+                saved_bits = *bf;
+                *bf = saved_bits & ~(3u << 22);   /* temporarily FILL: cached glyph masks */
+                bits = bf;
+                if (!k_drawtext_logged_mapped) {
+                    k_drawtext_logged_mapped = 1;
+                    kobo_hook_log("paint-hook: mapped style2->fill\n");
+                }
+            }
+        }
+    }
+    fn(thiz, text, start, count, contextCount, x, y, bidiFlags, origPaint, typeface);
+    if (bits) *bits = saved_bits;
+}
+
 static void configure_weread_art_heap(const char *proc, int (*say)(int, const char *, const char *, ...));
 
 static void *weread_seg_opt_thread(void *unused)
@@ -589,6 +765,7 @@ static void *weread_seg_opt_thread(void *unused)
     if (get_vms && get_vms(&vm, 1, &nvms) == 0 && nvms >= 1 && vm) {
         int (*attach)(JavaVMPtr, void **, void *) = (int (*)(JavaVMPtr, void **, void *))((*vm)[7]);
         if (attach(vm, (void **)&env, NULL) == 0 && env) {
+            kobo_drawtext_warm(say);
             jobj (*find_cls)(JNIEnvPtr, const char *) = (jobj (*)(JNIEnvPtr, const char *))((*env)[6]);
             jobj (*get_smid)(JNIEnvPtr, jobj, const char *, const char *) = (jobj (*)(JNIEnvPtr, jobj, const char *, const char *))((*env)[113]);
             jobj (*call_sobj)(JNIEnvPtr, jobj, jobj, ...) = (jobj (*)(JNIEnvPtr, jobj, jobj, ...))((*env)[114]);
@@ -991,10 +1168,16 @@ static void configure_weread_art_heap(const char *proc, int (*say)(int, const ch
            and InputDispatcher ANRs whenever GC overlapped with eMMC page faults / typesetting.
            With CMS + 4m-12m free window (0.75 util), heap stays lean (~42 MB) while UI pauses
            stay under ~30 ms. */
+        /* 1 GB Libra Colour has ~300-600 MB available while reading; allow a larger free window in
+           the main process so a page-turn bitmap allocation does not trigger a GC every page.
+           Keep :seg (and 512 MB devices) at 12 MB. */
+        uint32_t maxfree = 12u << 20;
+        if (str_eq(proc, "main") && read_mem_total_kb() >= (850 * 1024))
+            maxfree = 24u << 20;
         heap[0x2d8 / 4] = 4u << 20;       /* min_free_ = 4 MB */
-        heap[0x2dc / 4] = 12u << 20;      /* max_free_ = 12 MB */
+        heap[0x2dc / 4] = maxfree;        /* max_free_ = 12 MB (24 MB main on 1 GB) */
         if (set_util) set_util(heap, 0.75f);
-        if (say) say(4, "KoboWeRead", "ART_HEAP proc=%s gctype=CMS minfree=4m maxfree=12m growth=96m", proc);
+        if (say) say(4, "KoboWeRead", "ART_HEAP proc=%s gctype=CMS minfree=4m maxfree=%um growth=96m", proc, maxfree >> 20);
     } else if (say) {
         say(4, "KoboWeRead", "ART_HEAP proc=%s skipped cap=%u growth=%u fg=%u",
             proc, heap[0xec / 4], heap[0xf0 / 4], heap[0x5c / 4]);
@@ -1046,8 +1229,11 @@ static void *weread_opt_thread(void *unused)
         int (*set_cnt)(int) = (int (*)(int))dlsym(skia, "_ZN10SkGraphics22SetFontCacheCountLimitEi");
         unsigned (*get_lim)(void) = (unsigned (*)(void))dlsym(skia, "_ZN10SkGraphics17GetFontCacheLimitEv");
         int (*get_cnt)(void) = (int (*)(void))dlsym(skia, "_ZN10SkGraphics22GetFontCacheCountLimitEv");
-        if (set_lim) set_lim(16u << 20);
-        if (set_cnt) set_cnt(16384);
+        /* CJK glyphs at 300 ppi are large; 1 GB devices can keep two chapters worth of glyphs
+           cached (32 MB / 32768), 512 MB devices keep the proven 16 MB / 16384. */
+        int big_ram = read_mem_total_kb() >= (850 * 1024);
+        if (set_lim) set_lim(big_ram ? (32u << 20) : (16u << 20));
+        if (set_cnt) set_cnt(big_ram ? 32768 : 16384);
         if (say && get_lim && get_cnt)
             say(4, "KoboWeRead", "SKIA_FONT_CACHE limit=%u count_limit=%d", get_lim(), get_cnt());
     }
@@ -1066,6 +1252,7 @@ static void *weread_opt_thread(void *unused)
     if (get_vms && get_vms(&vm, 1, &nvms) == 0 && nvms >= 1 && vm) {
         int (*attach)(JavaVMPtr, void **, void *) = (int (*)(JavaVMPtr, void **, void *))((*vm)[7]);
         if (attach(vm, (void **)&env, NULL) == 0 && env) {
+            kobo_drawtext_warm(say);
             jobj (*find_cls)(JNIEnvPtr, const char *) = (jobj (*)(JNIEnvPtr, const char *))((*env)[6]);
             jobj (*get_smid)(JNIEnvPtr, jobj, const char *, const char *) = (jobj (*)(JNIEnvPtr, jobj, const char *, const char *))((*env)[113]);
             jobj (*call_sobj)(JNIEnvPtr, jobj, jobj, ...) = (jobj (*)(JNIEnvPtr, jobj, jobj, ...))((*env)[114]);

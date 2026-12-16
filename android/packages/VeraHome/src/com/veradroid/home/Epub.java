@@ -579,7 +579,9 @@ final class Epub {
             }
             if (e == null) return null;
             InputStream in = z.getInputStream(e);
-            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            long sz = e.getSize();
+            int est = sz > 0 && sz <= MAX_ENTRY ? (int) sz + 16 : 2048;
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(est);
             byte[] b = new byte[8192];
             int n;
             while ((n = in.read(b)) > 0) { bo.write(b, 0, n); if (bo.size() > MAX_ENTRY) break; }
@@ -621,21 +623,38 @@ final class Epub {
         return sb.toString();
     }
 
+    private static boolean htmlSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == 0x0b; }
+    /** attribute value, case-insensitive, same as the old regexes: double-quoted match first, then single-quoted */
     static String attr(String tag, String name, String attrName) {
-        if (tag.indexOf(attrName.charAt(0)) < 0 && tag.indexOf(Character.toUpperCase(attrName.charAt(0))) < 0) return null;
-        Pattern[] ps;
-        synchronized (ATTR) {
-            ps = ATTR.get(attrName);
-            if (ps == null) {
-                ps = new Pattern[] { Pattern.compile("(?is)" + Pattern.quote(attrName) + "\\s*=\\s*\"([^\"]*)\""),
-                    Pattern.compile("(?is)" + Pattern.quote(attrName) + "\\s*=\\s*'([^']*)'") };
-                ATTR.put(attrName, ps);
+        if (tag == null) return null;
+        int n = tag.length(), al = attrName.length();
+        if (al == 0 || n < al + 2) return null;
+        char first = attrName.charAt(0);
+        char fl = Character.toLowerCase(first), fu = Character.toUpperCase(first);
+        if (tag.indexOf(fl) < 0 && (fu == fl || tag.indexOf(fu) < 0)) return null;
+        for (int qi = 0; qi < 2; qi++) {
+            char quote = qi == 0 ? '"' : '\'';
+            int from = 0;
+            while (from + al < n) {
+                int p1 = tag.indexOf(fl, from), p2 = fu == fl ? -1 : tag.indexOf(fu, from);
+                int from2;
+                if (p1 < 0) from2 = p2; else if (p2 < 0) from2 = p1; else from2 = Math.min(p1, p2);
+                if (from2 < 0) break;
+                from = from2;
+                if (!tag.regionMatches(true, from, attrName, 0, al)) { from++; continue; }
+                int i = from + al;
+                while (i < n && htmlSpace(tag.charAt(i))) i++;
+                if (i < n && tag.charAt(i) == '=') {
+                    i++;
+                    while (i < n && htmlSpace(tag.charAt(i))) i++;
+                    if (i < n && tag.charAt(i) == quote) {
+                        int s = i + 1, e = tag.indexOf(quote, s);
+                        if (e >= 0) return tag.substring(s, e);
+                    }
+                }
+                from++;
             }
         }
-        Matcher m = ps[0].matcher(tag);
-        if (m.find()) return m.group(1);
-        m = ps[1].matcher(tag);
-        if (m.find()) return m.group(1);
         return null;
     }
     static String attr(String tag, String attrName) { return attr(tag, null, attrName); }
@@ -656,9 +675,10 @@ final class Epub {
         Chapter c = new Chapter();
         c.entry = entry;
         String s = html;
-        s = P_STRIP0.matcher(s).replaceAll(" ");
-        s = P_STRIP1.matcher(s).replaceAll(" ");
-        s = P_STRIP2.matcher(s).replaceAll(" ");
+        int sm = stripMask(s);
+        if ((sm & SM_HEAD) != 0) s = P_STRIP0.matcher(s).replaceAll(" ");
+        if ((sm & SM_SCRIPT) != 0) s = P_STRIP1.matcher(s).replaceAll(" ");
+        if ((sm & SM_STYLE) != 0) s = P_STRIP2.matcher(s).replaceAll(" ");
         if (s.indexOf(MK) >= 0 || s.indexOf(MK_END) >= 0) { s = s.replace(MK, ' ').replace(MK_END, ' '); }
         List<int[]> tags = new ArrayList<int[]>();          // {起, 止, 是闭合标签 1/0}
         List<String> names = new ArrayList<String>(), attrsL = new ArrayList<String>();
@@ -1000,21 +1020,45 @@ final class Epub {
         return new Note(s, more);
     }
 
+    private static final int SM_HEAD = 1, SM_SCRIPT = 2, SM_STYLE = 4, SM_BR = 8, SM_P = 16, SM_DIV = 32,
+            SM_H = 64, SM_LI = 128, SM_LT = 256;
+    /** one pass over the HTML to see which strip patterns can possibly match (all regexes case-insensitive) */
+    private static int stripMask(String s) {
+        int mask = 0;
+        for (int i = 0, n = s.length(); i < n; i++) {
+            char c = s.charAt(i);
+            if (c != '<') continue;
+            mask |= SM_LT;
+            if (s.regionMatches(true, i, "<head", 0, 5)) mask |= SM_HEAD;
+            else if (s.regionMatches(true, i, "<script", 0, 7)) mask |= SM_SCRIPT;
+            else if (s.regionMatches(true, i, "<style", 0, 6)) mask |= SM_STYLE;
+            else if (s.regionMatches(true, i, "<br", 0, 3)) mask |= SM_BR;
+            else if (s.regionMatches(true, i, "</p", 0, 3)) mask |= SM_P;
+            else if (s.regionMatches(true, i, "</div", 0, 5)) mask |= SM_DIV;
+            else if (s.regionMatches(true, i, "</h", 0, 3)) mask |= SM_H;
+            else if (s.regionMatches(true, i, "<li", 0, 3)) mask |= SM_LI;
+        }
+        return mask;
+    }
+
     static String stripHtml(String html) {
-        String s = P_COMMENT.matcher(html).replaceAll("");
-        s = P_STRIP0.matcher(s).replaceAll(" ");
-        s = P_STRIP1.matcher(s).replaceAll(" ");
-        s = P_STRIP2.matcher(s).replaceAll(" ");
-        s = P_STRIP3.matcher(s).replaceAll("\n");
-        s = P_STRIP4.matcher(s).replaceAll("\n\n");
-        s = P_STRIP5.matcher(s).replaceAll("\n");
-        s = P_STRIP6.matcher(s).replaceAll("\n\n");
-        s = P_STRIP7.matcher(s).replaceAll("\n· ");
-        s = P_STRIP8.matcher(s).replaceAll(" ");
+        String s = html.indexOf("<!--") >= 0 ? P_COMMENT.matcher(html).replaceAll("") : html;
+        int m = stripMask(s);
+        if ((m & SM_HEAD) != 0) s = P_STRIP0.matcher(s).replaceAll(" ");
+        if ((m & SM_SCRIPT) != 0) s = P_STRIP1.matcher(s).replaceAll(" ");
+        if ((m & SM_STYLE) != 0) s = P_STRIP2.matcher(s).replaceAll(" ");
+        if ((m & SM_BR) != 0) s = P_STRIP3.matcher(s).replaceAll("\n");
+        if ((m & SM_P) != 0) s = P_STRIP4.matcher(s).replaceAll("\n\n");
+        if ((m & SM_DIV) != 0) s = P_STRIP5.matcher(s).replaceAll("\n");
+        if ((m & SM_H) != 0) s = P_STRIP6.matcher(s).replaceAll("\n\n");
+        if ((m & SM_LI) != 0) s = P_STRIP7.matcher(s).replaceAll("\n· ");
+        if ((m & SM_LT) != 0) s = P_STRIP8.matcher(s).replaceAll(" ");
         s = htmlToText(s);
-        s = P_STRIP9.matcher(s).replaceAll(" ");
-        s = P_STRIP10.matcher(s).replaceAll("\n");
-        s = P_STRIP11.matcher(s).replaceAll("\n\n");
+        if (s.indexOf(' ') >= 0 || s.indexOf('\t') >= 0 || s.indexOf('\u000b') >= 0 || s.indexOf('\f') >= 0) s = P_STRIP9.matcher(s).replaceAll(" ");
+        if (s.indexOf('\n') >= 0) {
+            s = P_STRIP10.matcher(s).replaceAll("\n");
+            s = P_STRIP11.matcher(s).replaceAll("\n\n");
+        }
         return s.trim();
     }
 

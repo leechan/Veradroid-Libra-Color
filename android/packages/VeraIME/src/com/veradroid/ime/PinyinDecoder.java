@@ -86,16 +86,159 @@ final class PinyinDecoder {
 
     PinyinDecoder(PinyinDict dict) { d = dict; }
 
-    void setUser(UserDict user) { u = user; }
+    void setUser(UserDict user) { u = user; cacheClear(); }
 
     static boolean isLetter(char c) { return c >= 'a' && c <= 'z'; }
+
+    // ---- bounded LRU cache of completed decodes (key = raw + context + user dictionary revision) ----
+    // Does not change what decode/has/get return: a snapshot keeps the sorted candidate descriptors and the
+    // prefix state, so has(i) / get(i) materialise the exact same lazy candidate list as a fresh decode.
+    private static final int CACHE_MAX = 256, CACHE_TAB = 512;
+    private static final int CACHE_CAP = 32;
+    private static final class Snapshot {
+        long[] pKey;
+        int[] pWord, pEdge, first, rawEnd;
+        int pN, firstN, n, visited;
+        ArrayList<Cand> cachedList;
+        String[] cachedTexts;
+        int sPNext, sPartialEnd, sPartials;
+    }
+    private static final class CacheEntry {
+        String raw; int ctx, rev, word;
+        Snapshot s;
+    }
+    private final CacheEntry[] cacheTab = new CacheEntry[CACHE_TAB];
+    private final CacheEntry[] cacheFifo = new CacheEntry[CACHE_MAX];
+    private static final CacheEntry TOMB = new CacheEntry();
+    private CacheEntry activeCache;
+    private Snapshot lazySnap;
+    private int cacheCount, cacheTomb, cacheUserRev = -1, fifoHead;
+    private final HashSet<String> seen = new HashSet<String>();
+
+    private static int cacheHash(String raw, int ctx, int rev, int word) {
+        int h = raw.hashCode() * 0x9E3779B1 ^ ctx * 0x85EBCA6B ^ rev * 0xC2B2AE35 ^ word * 0x27D4EB2F;
+        return h ^ (h >>> 16);
+    }
+    private void cacheClear() {
+        java.util.Arrays.fill(cacheTab, null);
+        java.util.Arrays.fill(cacheFifo, null);
+        activeCache = null; lazySnap = null; cacheCount = cacheTomb = fifoHead = 0; cacheUserRev = -1;
+    }
+    private CacheEntry cacheFind(String raw, int ctx, int rev, int word) {
+        int idx = cacheHash(raw, ctx, rev, word) & (CACHE_TAB - 1);
+        for (int probes = 0; probes < CACHE_TAB; probes++) {
+            CacheEntry e = cacheTab[idx];
+            if (e == null) return null;
+            if (e != TOMB && e.rev == rev && e.ctx == ctx && e.word == word && e.raw.equals(raw)) return e;
+            idx = (idx + 1) & (CACHE_TAB - 1);
+        }
+        return null;
+    }
+    private CacheEntry cachePut(String raw, int ctx, int rev, int word, Snapshot s) {
+        if (cacheCount >= CACHE_MAX) {
+            CacheEntry old = cacheFifo[fifoHead];
+            cacheFifo[fifoHead] = null;
+            fifoHead = (fifoHead + 1) & (CACHE_MAX - 1);
+            if (old != null) {
+                int idx = cacheHash(old.raw, old.ctx, old.rev, old.word) & (CACHE_TAB - 1);
+                for (int probes = 0; probes < CACHE_TAB; probes++) {
+                    CacheEntry e = cacheTab[idx];
+                    if (e == old) { cacheTab[idx] = TOMB; cacheTomb++; break; }
+                    if (e == null) break;
+                    idx = (idx + 1) & (CACHE_TAB - 1);
+                }
+            }
+            cacheCount--;
+            if (cacheTomb > 256) {
+                // compact tombstones by rehashing the live FIFO entries
+                java.util.Arrays.fill(cacheTab, null);
+                cacheTomb = 0;
+                for (int k = 0; k < cacheCount; k++) {
+                    CacheEntry e = cacheFifo[(fifoHead + k) & (CACHE_MAX - 1)];
+                    if (e == null) continue;
+                    int i = cacheHash(e.raw, e.ctx, e.rev, e.word) & (CACHE_TAB - 1);
+                    while (cacheTab[i] != null) i = (i + 1) & (CACHE_TAB - 1);
+                    cacheTab[i] = e;
+                }
+            }
+        }
+        CacheEntry e = new CacheEntry();
+        e.raw = raw; e.ctx = ctx; e.rev = rev; e.word = word; e.s = s;
+        int idx = cacheHash(raw, ctx, rev, word) & (CACHE_TAB - 1);
+        for (int probes = 0; probes < CACHE_TAB; probes++) {
+            if (cacheTab[idx] == null || cacheTab[idx] == TOMB) {
+                if (cacheTab[idx] == TOMB) cacheTomb--;
+                cacheTab[idx] = e;
+                break;
+            }
+            idx = (idx + 1) & (CACHE_TAB - 1);
+        }
+        cacheFifo[(fifoHead + cacheCount) & (CACHE_MAX - 1)] = e;
+        cacheCount++;
+        return e;
+    }
+    private static Cand copyCand(Cand c) {
+        Cand x = new Cand();
+        x.text = c.text; x.end = c.end; x.key = c.key; x.cost = c.cost; x.partial = c.partial;
+        if (c.ids != null) x.ids = c.ids.clone();
+        if (c.nodes != null) x.nodes = c.nodes.clone();
+        return x;
+    }
+    private Snapshot snapshot(ArrayList<Cand> out) {
+        Snapshot s = new Snapshot();
+        s.pN = pN; s.firstN = firstN; s.n = n; s.visited = visited;
+        s.pKey = java.util.Arrays.copyOf(pKey, pN);
+        s.pWord = java.util.Arrays.copyOf(pWord, pN);
+        s.pEdge = java.util.Arrays.copyOf(pEdge, pN);
+        s.first = java.util.Arrays.copyOf(first, firstN * 4);
+        s.rawEnd = java.util.Arrays.copyOf(rawEnd, n + 1);
+        int cap = Math.max(CACHE_CAP, out.size());
+        s.cachedList = new ArrayList<Cand>(cap);
+        s.cachedTexts = new String[cap];
+        for (int i = 0; i < out.size(); i++) {
+            s.cachedList.add(copyCand(out.get(i)));
+            s.cachedTexts[i] = out.get(i).text;
+        }
+        s.sPNext = 0; s.sPartialEnd = -1; s.sPartials = 0;
+        return s;
+    }
+    private ArrayList<Cand> restore(Snapshot s, int ctx) {
+        this.ctx = ctx;
+        n = s.n; visited = s.visited; firstN = s.firstN;
+        pN = s.pN; pNext = s.sPNext; partialEnd = s.sPartialEnd; partials = s.sPartials;
+        @SuppressWarnings("unchecked")
+        ArrayList<Cand> out = (ArrayList<Cand>) s.cachedList.clone();
+        list = out;
+        if (pNext >= pN) { lazySnap = null; seen.clear(); }
+        else lazySnap = s;      // descriptor arrays + seen are only restored if a caller asks past the cached list
+        return out;
+    }
+    private void materializeRestore() {
+        Snapshot s = lazySnap;
+        if (s == null) return;
+        lazySnap = null;
+        if (pKey.length < s.pN) { pKey = new long[s.pN]; pWord = new int[s.pN]; pEdge = new int[s.pN]; }
+        System.arraycopy(s.pKey, 0, pKey, 0, s.pN);
+        System.arraycopy(s.pWord, 0, pWord, 0, s.pN);
+        System.arraycopy(s.pEdge, 0, pEdge, 0, s.pN);
+        if (first.length < s.first.length) first = new int[s.first.length];
+        System.arraycopy(s.first, 0, first, 0, s.first.length);
+        System.arraycopy(s.rawEnd, 0, rawEnd, 0, s.n + 1);
+        seen.clear();
+        for (int i = 0, n = s.cachedList.size(); i < n; i++) seen.add(s.cachedTexts[i]);
+    }
 
     /**
      * @param raw  letters a-z and ' (syllable separator)
      * @param context  id of the word before the cursor, {@link PinyinDict#start} at the start of a sentence, -1 unknown
      */
     List<Cand> decode(String raw, int context) {
-        ArrayList<Cand> out = new ArrayList<Cand>();
+        int urev = u == null ? 0 : u.rev;
+        if (urev != cacheUserRev) { cacheClear(); cacheUserRev = urev; }
+        CacheEntry ce = cacheFind(raw, context, urev, WORD);
+        if (ce != null) { activeCache = ce; return restore(ce.s, context); }
+        lazySnap = null;
+        ArrayList<Cand> out = new ArrayList<Cand>(16);
         n = 0;
         boolean pending = false;
         for (int i = 0; i < raw.length() && n < MAX_LETTERS; i++) {
@@ -120,14 +263,26 @@ final class PinyinDecoder {
         for (int i = 0; i <= n; i++) bCount[i] = 0;
         bCount[0] = 1; bCost[0] = 0; bWord[0] = context; bNode[0] = 0; bPrev[0] = -1;
 
-        for (int p = 0; p < n; p++) for (int len = 1; len <= 6; len++) {
-            int i = p * 7 + len;
-            if (p + len > n) { sylAt[i] = -1; sylLo[i] = sylHi[i] = 0; continue; }
-            sylAt[i] = d.syllable(ch, p, len);
-            sylLo[i] = sylHi[i] = 0;
-            if (len <= 5) { sylLo[i] = d.syllableLower(ch, p, len); sylHi[i] = d.syllableUpper(ch, p, len); }
+        final int[] sNext = d.sylNext, sTerm = d.sylTerm, sLo = d.sylLoArr, sHi = d.sylHiArr;
+        for (int p = 0; p < n; p++) {
+            int tn = 0;
+            for (int len = 1; len <= 6; len++) {
+                int i = p * 7 + len, left = n - p;
+                if (tn >= 0) {
+                    if (len > left) { tn = -1; }
+                    else tn = sNext[tn * 26 + (ch[p + len - 1] - 'a')];
+                }
+                if (tn < 0) {
+                    sylAt[i] = -1; sylLo[i] = sylHi[i] = 0;
+                } else {
+                    sylAt[i] = sTerm[tn];
+                    if (len <= 5) { sylLo[i] = sLo[tn]; sylHi[i] = sHi[tn]; }
+                    else { sylLo[i] = sylHi[i] = 0; }
+                }
+            }
         }
         boolean userPhrases = u != null && u.hasOwn();
+        hasBoost = u != null && u.boostId.length > 0;
         for (int p = 0; p < n; p++) {
             int h = bCount[p];
             if (h == 0) continue;
@@ -149,14 +304,16 @@ final class PinyinDecoder {
         for (Cand c : firstUser) if (c.end == rawEnd[n] && seen.add(c.text)) out.add(c);
         // 2. the best chains of words
         if (e > 0) {
-            Integer[] order = new Integer[bCount[e]];
-            for (int k = 0; k < order.length; k++) order[k] = k;
-            final int base = e * BEAM;
-            java.util.Arrays.sort(order, new Comparator<Integer>() {
-                @Override public int compare(Integer a, Integer b) { return bCost[base + a] - bCost[base + b]; }
-            });
+            int cnt = bCount[e], base = e * BEAM;
+            int[] order = ord;
+            for (int k = 0; k < cnt; k++) {
+                order[k] = k;
+                for (int j = k; j > 0 && bCost[base + order[j]] < bCost[base + order[j - 1]]; j--) {
+                    int t = order[j]; order[j] = order[j - 1]; order[j - 1] = t;
+                }
+            }
             int best = bCost[base + order[0]];
-            for (int i = 0; i < order.length && i < 3; i++) {
+            for (int i = 0; i < cnt && i < 3; i++) {
                 if (bCost[base + order[i]] > best + 40) break;
                 Cand c = chain(e, order[i]);
                 if (seen.add(c.text)) out.add(c);
@@ -179,24 +336,26 @@ final class PinyinDecoder {
         }
         java.util.Arrays.sort(pKey, 0, pN);
         list = out;
+        activeCache = cachePut(raw, context, urev, WORD, snapshot(out));
         return out;
     }
 
     // words still to be turned into candidates: key = letters left | guessed | cost | index, and the word of each
+    private boolean hasBoost;
     private long[] pKey = new long[512];
     private int[] pWord = new int[512], pEdge = new int[512];
     private int pN, pNext, partialEnd, partials, cRow, cBow;
     private boolean cTail;
-    private final HashSet<String> seen = new HashSet<String>();
+    private final int[] ord = new int[BEAM];
     private ArrayList<Cand> list = new ArrayList<Cand>();
 
     private void pend(int edge, int w, int end, int depth, int pen) {
         if (pN == pKey.length) {
             pKey = java.util.Arrays.copyOf(pKey, pN * 2); pWord = java.util.Arrays.copyOf(pWord, pN * 2); pEdge = java.util.Arrays.copyOf(pEdge, pN * 2);
         }
-        int f = d.follow(cRow, w);
-        int cu = d.cost(w, depth), t = f >= 0 ? f : cBow + cu;
-        int cost = (cTail ? mix(t, cu) : t) + pen - (u != null ? u.bonusOf(w) : 0);
+        int f = cRow >= 0 ? d.follow(cRow, w) : -1;
+        int cu = d.wordCostA[w] & 0xff, t = f >= 0 ? f : cBow + cu;
+        int cost = (cTail ? mix(t, cu) : t) + pen - (hasBoost ? u.bonusOf(w) : 0);
         pKey[pN] = ((long) (n - end) << 44) | ((pen > 0 ? 1L : 0L) << 43) | ((long) (cost + 4096) << 24) | pN;
         pWord[pN] = w; pEdge[pN] = edge;
         pN++;
@@ -204,6 +363,9 @@ final class PinyinDecoder {
 
     /** true when the last decode has a candidate i (makes it if needed) */
     boolean has(int i) {
+        if (i < list.size()) return true;
+        if (pNext >= pN) return false;
+        if (lazySnap != null) materializeRestore();
         while (list.size() <= i && pNext < pN) {
             long key = pKey[pNext++];
             int idx = (int) (key & 0xffffff), edge = pEdge[idx], pen = first[4 * edge + 3], end = first[4 * edge + 1];
@@ -220,11 +382,21 @@ final class PinyinDecoder {
             c.cost = (int) ((key >>> 24) & 0x7ffff) - 4096;
             c.partial = pen > 0;
             list.add(c);
+            CacheEntry ac = activeCache;
+            if (ac != null) {
+                Snapshot s = ac.s;
+                int cn = s.cachedList.size();
+                if (cn < CACHE_CAP) {
+                    s.cachedList.add(copyCand(c));
+                    s.cachedTexts[cn] = c.text;
+                    s.sPNext = pNext; s.sPartialEnd = partialEnd; s.sPartials = partials;
+                }
+            }
         }
         return i < list.size();
     }
 
-    Cand get(int i) { return has(i) ? list.get(i) : null; }
+    Cand get(int i) { return i < list.size() ? list.get(i) : (has(i) ? list.get(i) : null); }
 
     private static final Comparator<Cand> BY_COST = new Comparator<Cand>() {
         @Override public int compare(Cand a, Cand b) { return a.cost - b.cost; }
@@ -295,7 +467,8 @@ final class PinyinDecoder {
 
     /** Follow the trie from `node` (depth syllables, reached at letter pos); the word starts at letter `start`. */
     private void walk(int start, int node, int pos, int depth, int pen) {
-        if (depth > 0 && d.wordStart(node + 1) > d.wordStart(node)) {
+        int[] nw = d.nodeWord, nc = d.nodeChild;
+        if (depth > 0 && nw[node + 1] > nw[node]) {
             relax(start, pos, node, depth, pen);
             if (start == 0) {
                 if (4 * firstN + 4 > first.length) first = java.util.Arrays.copyOf(first, first.length * 2);
@@ -303,7 +476,7 @@ final class PinyinDecoder {
                 firstN++;
             }
         }
-        if (pos == n || depth == d.maxLen || d.childStart(node + 1) == d.childStart(node)) return;
+        if (pos == n || depth == d.maxLen || nc[node + 1] == nc[node]) return;
         if (--budget < 0) return;
         int left = n - pos, exactLeft = -1;
         boolean any = false;
@@ -332,9 +505,11 @@ final class PinyinDecoder {
     private void range(int start, int node, int pos, int len, int next, int depth, int pen, int skip) {
         int lo = sylLo[pos * 7 + len], hi = sylHi[pos * 7 + len];
         if (lo >= hi) return;
-        int end = d.childStart(node + 1);
-        for (int c = d.childLower(node, lo); c < end; c++) {
-            int s = d.nodeSyl(c);
+        int end = d.nodeChild[node + 1];
+        char[] ns = d.nodeSyl;
+        int c = d.childLower(node, lo);
+        for (; c < end; c++) {
+            int s = ns[c];
             if (s >= hi) break;
             if (s == skip) continue;
             walk(start, c, next, depth + 1, pen);
@@ -344,25 +519,31 @@ final class PinyinDecoder {
 
     /** Words of `node` span the letters [start, end): extend the beam entries at start with the ones worth it. */
     private void relax(int start, int end, int node, int depth, int pen) {
-        int w0 = d.wordStart(node), w1 = d.wordStart(node + 1), h = bCount[start], base = start * BEAM;
+        int w0 = d.nodeWord[node], w1 = d.nodeWord[node + 1], h = bCount[start], base = start * BEAM;
+        byte[] wc = d.wordCostA;
         // the most frequent words of the node, after any entry
-        for (int w = w0; w < w1 && w < w0 + TOP; w++) best(start, end, node, w, d.cost(w, depth), pen);
+        for (int w = w0; w < w1 && w < w0 + TOP; w++) best(start, end, node, w, wc[w] & 0xff, pen);
         // words an entry's last word is known to be followed by (on the guessed paths of abbreviations, which are
         // many, only after the best entry)
+        int[] bo = d.biOff, be = d.biE;
         for (int k = pen == 0 ? 0 : minK, kEnd = pen == 0 ? h : minK + 1; k < kEnd; k++) {
             int row = hRow[k];
             if (row < 0) continue;
-            int re = d.rowEnd(row);
-            for (int i = d.entryLower(d.rowStart(row), re, w0); i < re; i++) {
-                int v = d.entry(i), w = v >>> 8;
+            int rs = bo[row], re = bo[row + 1], lo = rs, hi = re;
+            while (lo < hi) {
+                int mid = (lo + hi) >>> 1;
+                if ((be[mid] >>> 8) < w0) lo = mid + 1; else hi = mid;
+            }
+            for (int i = lo; i < re; i++) {
+                int v = be[i], w = v >>> 8;
                 if (w >= w1) break;
                 int f = v & 0xff;
-                if (hTail[k]) f = mix(f, d.cost(w, depth));
-                add(end, bCost[base + k] + f + pen - (u != null ? u.bonusOf(w) : 0), w, node, base + k);
+                if (hTail[k]) f = mix(f, wc[w] & 0xff);
+                add(end, bCost[base + k] + f + pen - (hasBoost ? u.bonusOf(w) : 0), w, node, base + k);
             }
         }
         // words the user chose before
-        if (u != null && u.boostId.length > 0)
+        if (hasBoost)
             for (int j = u.boostLower(w0 + Math.min(TOP, w1 - w0)); j < u.boostId.length && u.boostId[j] < w1; j++)
                 best(start, end, node, u.boostId[j], d.cost(u.boostId[j], depth), pen);
     }
@@ -375,16 +556,25 @@ final class PinyinDecoder {
         int h = bCount[start], base = start * BEAM, bc = INF, bk = 0;
         if (pen > 0) {                      // a guessed path: no bigram lookups
             int c = bCost[base + minK] + (hTail[minK] ? mix(hBow[minK] + cu, cu) : hBow[minK] + cu);
-            add(end, c + pen - (u != null ? u.bonusOf(w) : 0), w, node, base + minK);
+            add(end, c + pen - (hasBoost ? u.bonusOf(w) : 0), w, node, base + minK);
             return;
         }
+        int[] bo = d.biOff, be = d.biE;
         for (int k = 0; k < h; k++) {
-            int f = d.follow(hRow[k], w);
+            int row = hRow[k], f = -1;
+            if (row >= 0) {
+                int lo = bo[row], e = bo[row + 1];
+                while (lo < e) {
+                    int mid = (lo + e) >>> 1;
+                    if ((be[mid] >>> 8) < w) lo = mid + 1; else e = mid;
+                }
+                if (lo < bo[row + 1] && (be[lo] >>> 8) == w) f = be[lo] & 0xff;
+            }
             int t = f >= 0 ? f : hBow[k] + cu;
             int c = bCost[base + k] + (hTail[k] ? mix(t, cu) : t);
             if (c < bc) { bc = c; bk = k; }
         }
-        add(end, bc + pen - (u != null ? u.bonusOf(w) : 0), w, node, base + bk);
+        add(end, bc + pen - (hasBoost ? u.bonusOf(w) : 0), w, node, base + bk);
     }
 
     private void add(int end, int cost, int word, int node, int prev) {

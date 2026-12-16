@@ -136,16 +136,26 @@ final class SaverFormat {
         ih.write(8); ih.write(alpha != null ? 4 : 0); ih.write(0); ih.write(0); ih.write(0);
         chunk(out, "IHDR", ih.toByteArray(), ih.size());
         Deflater d = new Deflater(6);
-        ByteArrayOutputStream z = new ByteArrayOutputStream(w * h / 3 + 1024);
-        byte[] row = new byte[1 + w * ch], buf = new byte[65536];
+        ByteArrayOutputStream z = new ByteArrayOutputStream(65536);
+        int rowLen = 1 + w * ch;
+        // feed several scanlines per setInput() call; deflate still emits normal zlib blocks (no flush between rows)
+        int cap = Math.max(65536, rowLen * 4);
+        cap -= cap % rowLen;
+        byte[] in = new byte[cap], buf = new byte[65536];
+        int pos = 0;
         for (int y = 0; y < h; y++) {
-            row[0] = 0;
+            if (pos + rowLen > cap) {
+                d.setInput(in, 0, pos);
+                while (!d.needsInput()) { int k = d.deflate(buf); z.write(buf, 0, k); }
+                pos = 0;
+            }
+            in[pos] = 0;
             int o = y * w;
-            if (ch == 1) System.arraycopy(gray, o, row, 1, w);
-            else for (int x = 0; x < w; x++) { row[1 + 2 * x] = gray[o + x]; row[2 + 2 * x] = alpha[o + x]; }
-            d.setInput(row);
-            while (!d.needsInput()) { int k = d.deflate(buf); z.write(buf, 0, k); }
+            if (ch == 1) System.arraycopy(gray, o, in, pos + 1, w);
+            else for (int x = 0; x < w; x++) { in[pos + 1 + 2 * x] = gray[o + x]; in[pos + 2 + 2 * x] = alpha[o + x]; }
+            pos += rowLen;
         }
+        if (pos > 0) d.setInput(in, 0, pos);
         d.finish();
         while (!d.finished()) { int k = d.deflate(buf); z.write(buf, 0, k); }
         d.end();

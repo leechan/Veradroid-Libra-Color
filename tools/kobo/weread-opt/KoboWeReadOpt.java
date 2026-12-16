@@ -126,14 +126,57 @@ public final class KoboWeReadOpt {
      * ======================================================================== */
     static final class OpenBoost implements Application.ActivityLifecycleCallbacks {
         private static final long BOOST_MS = 2500;
+        /* Libra Colour / dual-core: opening a book also needs OkHttp/Rx/MPool/WRNetworkPool at normal
+           priority to load the first chapter; throttling them to nice 16 for 2.5 s made the main thread
+           wait on futex while SurfaceFlinger (nice -10) kept the CPU. Keep them normal during the open
+           window and restore the reading priority ladder after it. */
+        private static final long OPEN_BOOST_MS = 10000;
+        private static final boolean MULTICORE = Runtime.getRuntime().availableProcessors() >= 2;
         private final Handler handler = new Handler(Looper.getMainLooper());
+        private final java.io.File nonReader;
+        private volatile boolean boosting;
         private final Runnable restore = new Runnable() {
-            @Override public void run() { applyPoolNice(10, 0); }
+            @Override public void run() {
+                boosting = false;
+                if (nonReader.exists()) nonReader.delete();
+                applyPoolNice(10, 0);
+            }
         };
 
+        OpenBoost(Application app) {
+            nonReader = new java.io.File(app.getFilesDir(), ".kobo_nonreader");
+            nonReader.delete();   /* cold start: default to reading priority until an Activity says otherwise */
+        }
+
         static void start(Application app) {
-            app.registerActivityLifecycleCallbacks(new OpenBoost());
+            app.registerActivityLifecycleCallbacks(new OpenBoost(app));
             Log.i(TAG, "OPEN_BOOST ready ms=" + BOOST_MS);
+        }
+
+        private static boolean isReaderActivity(Activity a) {
+            return a != null && "com.tencent.weread.ReaderFragmentActivity".equals(a.getClass().getName());
+        }
+
+        /** 书城/书架/我的/详情等非阅读页：只恢复网络/下载相关线程池，WRCommonPool 仍保持 nice 10。 */
+        private static void applyNetNice(int nice) {
+            File taskDir = new File("/proc/self/task");
+            String[] tids = taskDir.list();
+            if (tids == null) return;
+            for (String s : tids) {
+                int tid;
+                try { tid = Integer.parseInt(s); } catch (NumberFormatException e) { continue; }
+                BufferedReader br = null;
+                try {
+                    br = new BufferedReader(new FileReader("/proc/self/task/" + s + "/comm"));
+                    String comm = br.readLine();
+                    if (comm == null) continue;
+                    if (comm.startsWith("WRNetworkPool") || comm.startsWith("OkHttp") || comm.startsWith("MPool"))
+                        Process.setThreadPriority(tid, nice);
+                } catch (Throwable ignored) {
+                } finally {
+                    try { if (br != null) br.close(); } catch (Throwable ignored) {}
+                }
+            }
         }
 
         private static void applyPoolNice(int poolNice, int rxNice) {
@@ -162,14 +205,39 @@ public final class KoboWeReadOpt {
         }
 
         @Override public void onActivityCreated(Activity a, Bundle b) {
-            if (a != null && "com.tencent.weread.ReaderFragmentActivity".equals(a.getClass().getName())) {
-                applyPoolNice(16, 16);
+            if (isReaderActivity(a)) {
+                boosting = true;
                 handler.removeCallbacks(restore);
-                handler.postDelayed(restore, BOOST_MS);
+                if (MULTICORE) {
+                    /* keep network/IO/loading pools at normal priority while the first page loads */
+                    try { if (!nonReader.exists()) nonReader.createNewFile(); } catch (Throwable ignored) {}
+                    applyPoolNice(10, 0);
+                    applyNetNice(0);
+                    handler.postDelayed(restore, OPEN_BOOST_MS);
+                } else {
+                    applyPoolNice(16, 16);
+                    handler.postDelayed(restore, BOOST_MS);
+                }
             }
         }
         @Override public void onActivityStarted(Activity a) {}
-        @Override public void onActivityResumed(Activity a) {}
+        @Override public void onActivityResumed(Activity a) {
+            if (isReaderActivity(a)) {
+                if (MULTICORE && boosting) {
+                    /* activity just created: OPEN_BOOST_MS window keeps the network marker for libkobo */
+                } else {
+                    if (nonReader.exists()) nonReader.delete();
+                    if (!boosting) applyPoolNice(10, 0);
+                }
+            } else {
+                boosting = false;
+                handler.removeCallbacks(restore);
+                try { if (!nonReader.exists()) nonReader.createNewFile(); } catch (Throwable ignored) {}
+                /* WRCommonPool stays nice 10; network/download pools go to normal priority on 书城/书架/我的 */
+                applyPoolNice(10, 0);
+                applyNetNice(0);
+            }
+        }
         @Override public void onActivityPaused(Activity a) {}
         @Override public void onActivityStopped(Activity a) {}
         @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
@@ -859,6 +927,9 @@ public final class KoboWeReadOpt {
                             Log.i(TAG, "FONT_MAP mapped key=" + key);
                         } else if (old != face) {
                             Log.i(TAG, "FONT_MAP loaded_from_asset key=" + key);
+                            return;
+                        } else {
+                            Log.i(TAG, "FONT_MAP already_mapped key=" + key);
                             return;
                         }
                     }

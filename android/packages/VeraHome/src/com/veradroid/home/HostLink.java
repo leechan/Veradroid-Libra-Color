@@ -44,7 +44,7 @@ final class HostLink {
 
     private static void writeCmd(String line) {
         byte[] b = (line + "\n").getBytes();
-        long deadline = android.os.SystemClock.uptimeMillis() + CMD_TIMEOUT_MS;
+        long t0 = android.os.SystemClock.uptimeMillis(), deadline = t0 + CMD_TIMEOUT_MS;
         while (true) {
             java.io.FileDescriptor fd = null;
             try {
@@ -58,9 +58,10 @@ final class HostLink {
                         off += w;
                     } catch (android.system.ErrnoException we) {
                         if (we.errno != android.system.OsConstants.EAGAIN && we.errno != android.system.OsConstants.EINTR) return;
-                        long left = deadline - android.os.SystemClock.uptimeMillis();
+                        long now = android.os.SystemClock.uptimeMillis(), left = deadline - now;
                         if (left <= 0) return;
-                        try { Thread.sleep(Math.min(50L, left)); } catch (InterruptedException ie) { return; }
+                        long step = now - t0 < 200 ? 5L : 50L;
+                        try { Thread.sleep(Math.min(step, left)); } catch (InterruptedException ie) { return; }
                     }
                 }
                 return;
@@ -76,9 +77,10 @@ final class HostLink {
             } finally {
                 if (fd != null) try { android.system.Os.close(fd); } catch (Throwable ignored) { }
             }
-            long left = deadline - android.os.SystemClock.uptimeMillis();
+            long now = android.os.SystemClock.uptimeMillis(), left = deadline - now;
             if (left <= 0) return;
-            try { Thread.sleep(Math.min(50L, left)); } catch (InterruptedException e) { return; }
+            long step = now - t0 < 200 ? 5L : 50L;
+            try { Thread.sleep(Math.min(step, left)); } catch (InterruptedException e) { return; }
         }
     }
 

@@ -152,15 +152,16 @@ saver_pick_image() {
     fi
 }
 
-# 锁屏前趁 Android 还没冻结，让桌面按当前方向把“马上要显示的那张”转好（最多等 4 秒）。
+# 锁屏前趁 Android 还没冻结，让桌面按当前方向把“马上要显示的那张”转好（最多等 6 秒）。
 # 这样改完方向立刻锁屏也能画对；成功的结果顺便写进 .vd-cache，下次直接命中。
+# 单张 1264x1680 PNG 在 A53 上实测要 3.4–3.9 秒，4 秒上限太贴近，机器稍忙就会超时画成未旋转的图。
 saver_prepare_rotation() {
     _img=$1
     [ -n "$_img" ] && [ -f "$_img" ] || return 0
     _r=$(saver_rot)
     [ "$_r" != 0 ] || return 0
     [ "$(saver_resolve_img "$_img")" = "$_img" ] || return 0    # 已经有缓存
-    # 桌面最近一次没响应（被杀/冻结）：10 分钟内不要再让锁屏等 4 秒
+    # 桌面最近一次没响应（被杀/冻结）：10 分钟内不要再让锁屏等 6 秒
     _ft=$(cat "$W/saver.rotate.fail" 2>/dev/null)
     case "$_ft" in ''|*[!0-9]*) _ft=0 ;; esac
     [ $(( $(date +%s) - _ft )) -lt 600 ] && return 0
@@ -172,7 +173,7 @@ saver_prepare_rotation() {
     printf '%s\n' "$_r" > "$X/ctl/saver.once.tmp" 2>/dev/null || { rm -f "$_in"; return 0; }
     mv -f "$X/ctl/saver.once.tmp" "$X/ctl/saver.once" 2>/dev/null || { rm -f "$_in"; return 0; }
     _i=0
-    while [ "$_i" -lt 40 ] && [ ! -f "$_done" ]; do
+    while [ "$_i" -lt 60 ] && [ ! -f "$_done" ]; do
         usleep 100000; _i=$((_i + 1))
     done
     if [ -f "$_png" ]; then
@@ -517,7 +518,7 @@ kobo_deep_suspend() {
     [ -w /sys/power/state-extended ] && echo 0 > /sys/power/state-extended 2>/dev/null || true
     usleep 250000
     if [ "$rc" -ne 0 ]; then
-        err=$(tr '\n' ' ' < "$W/suspend.err" 2>/dev/null)
+        err=$(tr '\n' ' ' 2>/dev/null < "$W/suspend.err")
         t "sleep: left deep suspend (rc=$rc err=${err:-charger_or_retry})"
     fi
     t "sleep: deep suspend $suspend_state ended rc=$rc after $(( $(date +%s) - _dst0 ))s, battery ${_bat0}% -> $(kobo_battery)%"
@@ -535,13 +536,13 @@ kobo_enter_sleep() {
     usleep 250000
     cur_fl=$(kobo_light_get)
     if [ "${cur_fl:-0}" -eq 0 ] && [ -f "$W/fl.dimmed" ]; then
-        dim_fl=$(tr -cd '0-9' < "$W/fl.dimmed" 2>/dev/null)
+        dim_fl=$(tr -cd '0-9' 2>/dev/null < "$W/fl.dimmed")
         [ "${dim_fl:-0}" -gt 0 ] && cur_fl=$dim_fl
         rm -f "$W/fl.dimmed"
     fi
     # 驱动刚休眠/刚被别的东西关过灯时读到 0：用最后一次非零亮度兜底
     if [ "${cur_fl:-0}" -eq 0 ] && [ -f "$W/fl.last" ]; then
-        last_fl=$(tr -cd '0-9' < "$W/fl.last" 2>/dev/null)
+        last_fl=$(tr -cd '0-9' 2>/dev/null < "$W/fl.last")
         [ "${last_fl:-0}" -gt 0 ] && cur_fl=$last_fl
     fi
     echo "${cur_fl:-0}" > "$W/sleep.fl"
@@ -591,7 +592,7 @@ kobo_exit_sleep() {
     fi
     rm -f "$W/saver_frozen" "$W/sleeping"
     if [ -f "$W/sleep.fl" ]; then
-        want_fl=$(tr -cd '0-9' < "$W/sleep.fl" 2>/dev/null)
+        want_fl=$(tr -cd '0-9' 2>/dev/null < "$W/sleep.fl")
         kobo_light_set "${want_fl:-0}"
         rm -f "$W/sleep.fl"
         # 唤醒后驱动有时会再把亮度写回 0（或 Android 关屏时写 0）：3 秒 / 8 秒后各检查一次
@@ -628,8 +629,30 @@ sleep_watch() {
     MEM_WAKE_TS=0
     SUSPEND_BACKOFF_UNTIL=0
     while :; do
-        # Non-blocking check with 15s timeout (FIFO events still wake immediately with 0ms latency)
-        if read -t 15 -r ev <&4 2>/dev/null; then
+        # Sleep until the FIFO event or the exact idle deadline instead of waking every 15 s: while reading,
+        # thousands of host wakeups a day are avoided (sleep timeout changed -> cmd sends "reload").
+        rw_to=15
+        if [ ! -f "$W/sleeping" ]; then
+            _to=$(sleep_timeout_get)
+            case "$_to" in
+                ''|0|*[!0-9]*) rw_to=600 ;;
+                *)
+                    _last=$(stat -c %Y "$W/lastinput" 2>/dev/null || echo 0)
+                    _now=$(date +%s)
+                    if [ "$_last" -gt "$_now" ]; then
+                        touch "$W/lastinput" "$X/lasttouch" 2>/dev/null || true
+                        chmod 644 "$X/lasttouch" 2>/dev/null || true
+                        _last=$_now
+                    fi
+                    if [ "$_last" -gt 0 ]; then
+                        _rem=$(( _last + _to - _now ))
+                        [ "$_rem" -lt 1 ] && _rem=1
+                        [ "$_rem" -gt 600 ] && _rem=600
+                        rw_to=$_rem
+                    else rw_to=60; fi ;;
+            esac
+        fi
+        if read -t "$rw_to" -r ev <&4 2>/dev/null; then
             case "$ev" in
                 toggle|power)
                     if [ -f "$W/sleeping" ] || [ -f "$W/saver_frozen" ]; then
@@ -646,6 +669,7 @@ sleep_watch() {
                     fi ;;
                 sleep) SUSPEND_BACKOFF_UNTIL=0; kobo_enter_sleep ;;
                 wake)  SUSPEND_BACKOFF_UNTIL=0; kobo_exit_sleep ;;
+                reload) ;;   # settings changed (e.g. SLEEP_TIMEOUT): recompute the next deadline
             esac
             continue
         fi

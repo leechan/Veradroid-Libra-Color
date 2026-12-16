@@ -279,6 +279,18 @@ container_start() {
                 && t "container: installed Kobo VeraHome.apk (cleared stale odex)"
         fi
     fi
+    # Install updated VeraIME.apk when staged in $VD/bin/VeraIME.apk (IME close repaint / first-show fixes)
+    if [ -f "$VD/bin/VeraIME.apk" ] && [ -d "$R/system/app/VeraIME" ]; then
+        if ! cmp -s "$VD/bin/VeraIME.apk" "$R/system/app/VeraIME/VeraIME.apk"; then
+            t "container: VeraIME.apk differs (src $(wc -c < "$VD/bin/VeraIME.apk" 2>/dev/null || echo ?) bytes, installed $(wc -c < "$R/system/app/VeraIME/VeraIME.apk" 2>/dev/null || echo ?) bytes)"
+            cp "$VD/bin/VeraIME.apk" "$R/system/app/VeraIME/VeraIME.apk.new" \
+                && chmod 644 "$R/system/app/VeraIME/VeraIME.apk.new" \
+                && mv -f "$R/system/app/VeraIME/VeraIME.apk.new" "$R/system/app/VeraIME/VeraIME.apk" \
+                && rm -rf "$R/system/app/VeraIME/oat" \
+                && rm -f "$SYS/data/dalvik-cache/arm/system@app@VeraIME@VeraIME.apk@classes.dex" \
+                && t "container: installed Kobo VeraIME.apk (cleared stale odex)"
+        fi
+    fi
     # Install Wi-Fi-transport-enabled ethernet-service.jar so apps (WeRead offline book
     # download, etc.) see TYPE_WIFI + TRANSPORT_WIFI on shared hostnet wlan0
     if [ -f "$VD/bin/ethernet-service-wifi.jar" ] && [ -d "$R/system/framework" ]; then
@@ -355,7 +367,7 @@ container_start() {
             if [ "$wr_jm" = 2 ]; then
                 # Periodic offline WAL checkpoint(TRUNCATE) + PRAGMA optimize when -wal >= 2MB or >= 7 days
                 wr_name=$(basename "$wr_db")
-                wr_wal_sz=$(wc -c < "${wr_db}-wal" 2>/dev/null || echo 0)
+                wr_wal_sz=$(wc -c 2>/dev/null < "${wr_db}-wal" || echo 0)
                 wr_stamp="$SYS/data/local/tmp/kobo-db-maint.$wr_name.stamp"
                 wr_now=$(date +%s 2>/dev/null || echo 0)
                 wr_last=$(stat -c %Y "$wr_stamp" 2>/dev/null || echo 0)
@@ -428,7 +440,7 @@ io.write(m)
     fi
     docs_snapshot
     if [ -f "$SYS/data/system/uiderrors.txt" ]; then
-        wc -l < "$SYS/data/system/uiderrors.txt" 2>/dev/null | tr -d ' ' > "$W/uiderr.lines"
+        wc -l 2>/dev/null < "$SYS/data/system/uiderrors.txt" | tr -d ' ' > "$W/uiderr.lines"
     else
         echo 0 > "$W/uiderr.lines"
     fi

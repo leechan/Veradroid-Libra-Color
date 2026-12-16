@@ -43,6 +43,8 @@ final class UserDict {
     private final HashMap<String, Entry> phrases = new HashMap<String, Entry>();
     private final HashMap<String, Entry> pairs = new HashMap<String, Entry>();
     private int clock;
+    /** bumped whenever the derived lookup tables change (learn / load / clear) so decode caches can invalidate */
+    int rev;
     boolean dirty;
 
     // derived by rebuild()
@@ -121,6 +123,7 @@ final class UserDict {
     };
 
     private void rebuild() {
+        rev++;
         own.clear(); prefixes.clear(); after.clear();
         ArrayList<Entry> sys = new ArrayList<Entry>();
         for (Entry e : phrases.values()) {

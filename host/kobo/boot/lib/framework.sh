@@ -12,6 +12,21 @@ done
 
 framework_paused() { [ -f "$FWD/paused" ]; }
 
+fb_canonical_rota() {
+    [ -x "$FBINK" ] || return 1
+    _fe=$("$FBINK" -e 2>/dev/null) || return 1
+    _cr=$(printf '%s\n' "$_fe" | tr ';' '\n' | sed -n 's/^currentRota=//p' | head -1)
+    _rm=$(printf '%s\n' "$_fe" | tr ';' '\n' | sed -n "s/^rotationMap='{ *\([^}]*\) *}'/\1/p" | head -1 | tr -d ',')
+    case "$_cr" in 0|1|2|3) ;; *) return 1 ;; esac
+    set -- $_rm
+    case "$_cr" in
+        0) echo "${1:-}" ;;
+        1) echo "${2:-}" ;;
+        2) echo "${3:-}" ;;
+        3) echo "${4:-}" ;;
+    esac
+}
+
 kobo_find_ui_pids() {
     # Prefer pausing KOReader if running (luajit reader.lua)
     kpids=
@@ -108,16 +123,20 @@ framework_stop() {
 
         orig_rot=$(cat "$FB/rotate" 2>/dev/null || true)
         [ -n "$orig_rot" ] && echo "$orig_rot" > "$FWD/rot"
+        _crota=$(fb_canonical_rota 2>/dev/null || true)
+        [ -n "$_crota" ] && echo "$_crota" > "$FWD/canonical_rot"
         # Save current screen content on disk ($VD/state) instead of /tmp tmpfs to save 2.1 MB RAM
         fb_geom
         echo "$FB_STRIDE $FB_PANY $FB_ROWS" > "$FWD/geom"
         mkdir -p "$VD/state" 2>/dev/null || true
         SCR_BAK="$VD/state/kobo-screen.raw"
         dd if=/dev/fb0 of="$SCR_BAK" bs="$FB_STRIDE" skip="$FB_PANY" count="$FB_ROWS" 2>/dev/null || true
-        if [ -x "$FBDEPTH" ]; then
+        if [ "$_crota" = 2 ]; then
+            touch "$FWD/rot_defer"
+        elif [ -x "$FBDEPTH" ]; then
             "$FBDEPTH" -R UR >/dev/null 2>&1 && echo 1 > "$FWD/rot_changed" || true
         fi
-        t "fw: screen saved (${FB_STRIDE}x${FB_ROWS}, pan=$FB_PANY, orig_rot=${orig_rot:-?})"
+        t "fw: screen saved (${FB_STRIDE}x${FB_ROWS}, pan=$FB_PANY, orig_rot=${orig_rot:-?}, crota=${_crota:-?})"
     elif [ "$ui" = nickel ]; then
         npid=$(pidof -s nickel 2>/dev/null || echo "${1:-}")
         kobo_save_nickel_env "$npid"
@@ -125,6 +144,8 @@ framework_stop() {
         orig_rot=$(cat "$FB/rotate" 2>/dev/null || true)
         [ -n "$orig_bpp" ] && echo "$orig_bpp" > "$FWD/bpp"
         [ -n "$orig_rot" ] && echo "$orig_rot" > "$FWD/rot"
+        _crota=$(fb_canonical_rota 2>/dev/null || true)
+        [ -n "$_crota" ] && echo "$_crota" > "$FWD/canonical_rot"
         sync
         # Cleanly terminate Nickel stack so event0 (power/page keys/kx122) EVIOCGRAB and ~90 MB RAM are freed
         killall -q -TERM nickel hindenburg sickel fickel strickel fontickel adobehost foxitpdf iink QtWebEngineProcess 2>/dev/null || true
@@ -138,17 +159,23 @@ framework_stop() {
             usleep 300000
         fi
         rm -f /tmp/nickel-hardware-status
-        # Always enforce canonical Upright Portrait (UR) on fb0 before VeraDroid starts:
-        # if Nickel was upside-down or landscape when launching VeraDroid, leaving fb0 rotated
-        # causes display and raw touchscreen coordinates to be permanently out of phase.
+        # Always enforce canonical Upright Portrait (UR) on fb0 before Android draws:
+        # if Nickel was upside-down (canonicalRota=2, same portrait geometry), defer UR reset
+        # until splash_end() so the boot splash follows Nickel's orientation seamlessly;
+        # landscape (1/3) is normalized immediately since splash layout is portrait-only.
         # Keep 32bpp untouched on MTK colour panels (FB_DEPTH_LOCK=1).
-        if [ "${FB_DEPTH_LOCK:-0}" != 1 ] && [ "$orig_bpp" != "8" ] && [ -x "$FBDEPTH" ]; then
+        if [ "$_crota" = 2 ]; then
+            if [ "${FB_DEPTH_LOCK:-0}" != 1 ] && [ "$orig_bpp" != "8" ] && [ -x "$FBDEPTH" ]; then
+                "$FBDEPTH" -d 8 >/dev/null 2>&1 && echo 1 > "$FWD/bpp_changed" || true
+            fi
+            touch "$FWD/rot_defer"
+        elif [ "${FB_DEPTH_LOCK:-0}" != 1 ] && [ "$orig_bpp" != "8" ] && [ -x "$FBDEPTH" ]; then
             "$FBDEPTH" -d 8 -R UR >/dev/null 2>&1 && { echo 1 > "$FWD/bpp_changed"; echo 1 > "$FWD/rot_changed"; } || true
         elif [ -x "$FBDEPTH" ]; then
             "$FBDEPTH" -R UR >/dev/null 2>&1 && echo 1 > "$FWD/rot_changed" || true
         fi
         new_rot=$(cat "$FB/rotate" 2>/dev/null || true)
-        t "fw: stopped nickel cleanly (orig_bpp=${orig_bpp:-?}, orig_rot=${orig_rot:-?}->${new_rot:-?}, depth_lock=${FB_DEPTH_LOCK:-0}, freed event0 + RAM)"
+        t "fw: stopped nickel cleanly (orig_bpp=${orig_bpp:-?}, orig_rot=${orig_rot:-?}->${new_rot:-?}, crota=${_crota:-?}, depth_lock=${FB_DEPTH_LOCK:-0}, freed event0 + RAM)"
     else
         t "fw: no foreground Kobo UI detected (headless/SSH launch)"
     fi

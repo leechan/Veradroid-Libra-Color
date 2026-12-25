@@ -205,6 +205,16 @@ t "settings: reloaded after storage mount (rotate=${KFB_ROTATE} keyswap=${PAGE_K
 
 FRAMEWORK_AFTER_SAVE='splash_begin 正在准备 3'
 framework_stop || { t "cannot pause kobo ui"; exit 1; }
+# 开启自动旋转时，在竖屏下按 Nickel 启动前的方向对齐初始角度（0° / 180°），开机画面与首帧桌面无缝同向
+if [ "${KFB_AUTO_ROTATE:-0}" = 1 ]; then
+    case "$(rot_deg)" in
+        0|180)
+            case "$(cat "$FWD/canonical_rot" 2>/dev/null)" in
+                0) KFB_ROTATE=0 ;;
+                2) KFB_ROTATE=180 ;;
+            esac ;;
+    esac
+fi
 # 开机恢复上次的前光亮度（驱动默认是 0，Kobo 自己的系统会记住；/tmp 掉电会丢，state 里还有一份）
 kobo_light_restore
 [ -f "$W/splash.on" ] || splash_begin 正在准备 3

@@ -1373,7 +1373,7 @@ static int push(const uint8_t *rgba, int x, int y, int w, int h, int mode)
     if (y + h > H) h = H - y;
     if (w <= 0 || h <= 0) return 0;
 
-    if (g_color && cur_rgba) {
+    if (g_color && cur_rgba && !g_invert) {
         if (cur_rgba_mono)
             rgba_copy_region(rgba, W * 4, 0, 0, W, H, cur_rgba);
         else
@@ -1396,6 +1396,8 @@ static int push(const uint8_t *rgba, int x, int y, int w, int h, int mode)
             }
             return push_color(cbuf, x, y, w, h, mode);
         }
+    } else if (g_color && cur_rgba) {
+        cur_rgba_mono = 1;
     }
 
     uint8_t *buf = malloc((size_t)w * h);
@@ -2031,7 +2033,7 @@ static void push_region(int x0, int y0, int x1, int y1, int mode)
         w = x1 - x0;
         if (w <= 0) return;
     }
-    if (g_color && cur_rgba && !cur_rgba_mono && rgba_region_has_color(cur_rgba, x0, y0, w, h)) {
+    if (g_color && cur_rgba && !g_invert && !cur_rgba_mono && rgba_region_has_color(cur_rgba, x0, y0, w, h)) {
         static uint8_t *reg_rgba = NULL;
         static size_t reg_rgba_cap = 0;
         const uint8_t *cbuf = cur_rgba + (size_t)y0 * W * 4;
@@ -2154,9 +2156,11 @@ static void flash_page_now(const uint8_t *shm, int page)
     } else {
         rgba_to_y8_opaque(pg, W * 4, 0, 0, W, H, cur_y8);
         lightf_pass(cur_y8, W, W, H, 0, H);
-        if (g_color && cur_rgba) {
+        if (g_color && cur_rgba && !g_invert) {
             rgba_copy_region(pg, W * 4, 0, 0, W, H, cur_rgba);
             cur_rgba_mono = 0;
+        } else if (g_color && cur_rgba) {
+            cur_rgba_mono = 1;
         }
     }
     push_region(0, 0, W, H, M_FULL);
@@ -2172,7 +2176,8 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
     last_page = page;
     int color_panel = 0;
 #ifdef FBINK_FOR_KOBO
-    color_panel = (g_color && cur_rgba);
+    color_panel = (g_color && cur_rgba && !g_invert);
+    if (!color_panel && g_color && cur_rgba) cur_rgba_mono = 1;
     if (color_panel) {
         const uint8_t *pg = page_at(shm, page, (size_t)(g_rot ? LW * LH * 4 : W * H * 4));
         int prev_mono = cur_rgba_mono;

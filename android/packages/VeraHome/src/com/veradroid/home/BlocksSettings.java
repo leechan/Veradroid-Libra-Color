@@ -186,6 +186,9 @@ final class BlocksSettings {
         final Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         final Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
         LinearLayout g = group(c, "刷新与画质");
+        final boolean invOn = HostLink.num(st, "invert", 0) == 1;
+        add(g, Blocks.row(a, "夜间模式（黑白反转）", "Dark mode / invert screen", toggle(invOn, new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { host("KFB_INVERT=" + (on ? 1 : 0)); } })));
         int sm = Math.max(0, Math.min(3, HostLink.num(cfg, "KFB_SMOOTH", 0)));
         LinearLayout smRow = new LinearLayout(a);
         smRow.setOrientation(LinearLayout.VERTICAL);
@@ -319,16 +322,20 @@ final class BlocksSettings {
         c.addView(Blocks.header(a, "手势与按键"), Blocks.gap(a, 14));
         // 左手模式：只转屏幕；翻页键保持机型默认（Libra Colour 上键=上一页，下键=下一页）
         Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
-        final boolean left = "180".equals(cfg.get("KFB_ROTATE"));
+        final int[] rotVals = { 0, 90, 180, 270 };
+        final String[] rotLabels = { "竖屏（0°）", "横屏（90°）", "倒竖屏（180°）", "倒横屏（270°）" };
+        final int curRot = HostLink.num(cfg, "KFB_ROTATE", 0);
+        int rotIdx = 0;
+        for (int i = 0; i < rotVals.length; i++) if (rotVals[i] == curRot) rotIdx = i;
         LinearLayout hand = group(c, "屏幕与翻页键");
-        add(hand, Blocks.row(a, "屏幕旋转（使用手）", "右手：保持当前方向；左手：屏幕转 180°，触摸随屏幕旋转。翻页键保持系统默认（上键上一页、下键下一页）。",
-            new Blocks.Stepper(a, new String[] { "右手（0°）", "左手（180°）" }, left ? 1 : 0, new Blocks.Stepper.Listener() {
+        add(hand, Blocks.row(a, "屏幕方向", "同向翻转（0°↔180° / 90°↔270°）1 秒实时生效；横竖屏切换会自动重启 Android（约 15 秒）。下拉面板中短按「旋转」为 180° 翻转，长按为横竖屏切换。",
+            new Blocks.Stepper(a, rotLabels, rotIdx, new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) {
-                    // 只改屏幕方向，不动翻页键：Libra Colour 的机型默认是 PAGE_KEYS_SWAP=1
-                    //（上键上一页、下键下一页）。以前这里强行写 0，把正确映射翻反了。
-                    String kv = i == 0 ? "KFB_ROTATE=0\n" : "KFB_ROTATE=180\n";
-                    if (!HostLink.settings(kv)) { VeraToast.show(a, "保存失败"); return; }
-                    h.show(BlocksHome.S_CONTROLS);
+                    int next = rotVals[i];
+                    if ((next % 180) != (curRot % 180)) {
+                        VeraToast.show(a, (next == 90 || next == 270) ? "正在切换横屏（约 15 秒）…" : "正在切换竖屏（约 15 秒）…");
+                    }
+                    HostLink.cmd("rotate " + next);
                 }
             })));
         LinearLayout cat = (LinearLayout) a.blocksCategory(2);

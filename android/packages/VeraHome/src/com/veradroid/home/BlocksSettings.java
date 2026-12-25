@@ -186,6 +186,9 @@ final class BlocksSettings {
         final Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         final Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
         LinearLayout g = group(c, "刷新与画质");
+        final boolean invOn = HostLink.num(st, "invert", 0) == 1;
+        add(g, Blocks.row(a, "夜间模式（黑白反转）", "Dark mode / invert screen", toggle(invOn, new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { host("KFB_INVERT=" + (on ? 1 : 0)); } })));
         int sm = Math.max(0, Math.min(3, HostLink.num(cfg, "KFB_SMOOTH", 0)));
         LinearLayout smRow = new LinearLayout(a);
         smRow.setOrientation(LinearLayout.VERTICAL);
@@ -320,7 +323,10 @@ final class BlocksSettings {
         // 左手模式：只转屏幕；翻页键保持机型默认（Libra Colour 上键=上一页，下键=下一页）
         Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
         final boolean left = "180".equals(cfg.get("KFB_ROTATE"));
+        final boolean autoRotOn = HostLink.num(cfg, "KFB_AUTO_ROTATE", 0) == 1;
         LinearLayout hand = group(c, "屏幕与翻页键");
+        add(hand, Blocks.row(a, "自动旋转", "Auto-rotate 180°", toggle(autoRotOn, new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { host("KFB_AUTO_ROTATE=" + (on ? 1 : 0)); } })));
         add(hand, Blocks.row(a, "屏幕旋转（使用手）", "右手：保持当前方向；左手：屏幕转 180°，触摸随屏幕旋转。翻页键保持系统默认（上键上一页、下键下一页）。",
             new Blocks.Stepper(a, new String[] { "右手（0°）", "左手（180°）" }, left ? 1 : 0, new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) {

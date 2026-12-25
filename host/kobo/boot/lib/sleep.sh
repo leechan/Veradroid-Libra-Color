@@ -10,7 +10,7 @@ saver_resolve_img() {
     # 用户在运行中切换“左手/右手”时，只有 cmd 进程会重新 settings_load，sleep_watch 里
     # 的变量还是开机时的旧值，会导致屏幕转了、休眠壁纸仍然用 0° 的原图。
     _r=$(sed -n 's/^KFB_ROTATE=//p' "$X/settings" 2>/dev/null | tail -n 1)
-    case "$_r" in 90|180|270) ;; *) _r=$(rot_deg 2>/dev/null || echo 0) ;; esac
+    case "$_r" in 0|90|180|270) ;; *) _r=$(rot_deg 2>/dev/null || echo 0) ;; esac
     case "$_r" in 90|180|270) ;; *) _r=0 ;; esac
     _base=
     case "$1" in
@@ -47,7 +47,7 @@ saver_resolve_img() {
 # 运行中切换“左手/右手”不会更新它，直接用会出现“屏幕转了、锁屏壁纸没转”。
 saver_rot() {
     _r=$(sed -n 's/^KFB_ROTATE=//p' "$X/settings" 2>/dev/null | tail -n 1)
-    case "$_r" in 90|180|270) echo "$_r" ;; *) rot_deg 2>/dev/null || echo 0 ;; esac
+    case "$_r" in 0|90|180|270) echo "$_r" ;; *) rot_deg 2>/dev/null || echo 0 ;; esac
 }
 
 saver_resolve_img() {

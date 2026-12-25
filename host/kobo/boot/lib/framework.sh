@@ -106,13 +106,18 @@ framework_stop() {
         done
         t "fw: paused koreader (pids: $*)"
 
+        orig_rot=$(cat "$FB/rotate" 2>/dev/null || true)
+        [ -n "$orig_rot" ] && echo "$orig_rot" > "$FWD/rot"
         # Save current screen content on disk ($VD/state) instead of /tmp tmpfs to save 2.1 MB RAM
         fb_geom
         echo "$FB_STRIDE $FB_PANY $FB_ROWS" > "$FWD/geom"
         mkdir -p "$VD/state" 2>/dev/null || true
         SCR_BAK="$VD/state/kobo-screen.raw"
         dd if=/dev/fb0 of="$SCR_BAK" bs="$FB_STRIDE" skip="$FB_PANY" count="$FB_ROWS" 2>/dev/null || true
-        t "fw: screen saved (${FB_STRIDE}x${FB_ROWS}, pan=$FB_PANY)"
+        if [ -x "$FBDEPTH" ]; then
+            "$FBDEPTH" -R UR >/dev/null 2>&1 && echo 1 > "$FWD/rot_changed" || true
+        fi
+        t "fw: screen saved (${FB_STRIDE}x${FB_ROWS}, pan=$FB_PANY, orig_rot=${orig_rot:-?})"
     elif [ "$ui" = nickel ]; then
         npid=$(pidof -s nickel 2>/dev/null || echo "${1:-}")
         kobo_save_nickel_env "$npid"
@@ -133,13 +138,17 @@ framework_stop() {
             usleep 300000
         fi
         rm -f /tmp/nickel-hardware-status
-        # Switch fb0 from 32bpp to 8bpp while VeraDroid runs (matches KOReader & saves 4x fb bandwidth).
-        # Not on MTK colour panels: hwtcon expects 32bpp and fbdepth does not
-        # support the CFA pipeline (FB_DEPTH_LOCK=1 in the model profile).
+        # Always enforce canonical Upright Portrait (UR) on fb0 before VeraDroid starts:
+        # if Nickel was upside-down or landscape when launching VeraDroid, leaving fb0 rotated
+        # causes display and raw touchscreen coordinates to be permanently out of phase.
+        # Keep 32bpp untouched on MTK colour panels (FB_DEPTH_LOCK=1).
         if [ "${FB_DEPTH_LOCK:-0}" != 1 ] && [ "$orig_bpp" != "8" ] && [ -x "$FBDEPTH" ]; then
-            "$FBDEPTH" -d 8 >/dev/null 2>&1 && echo 1 > "$FWD/bpp_changed" || true
+            "$FBDEPTH" -d 8 -R UR >/dev/null 2>&1 && { echo 1 > "$FWD/bpp_changed"; echo 1 > "$FWD/rot_changed"; } || true
+        elif [ -x "$FBDEPTH" ]; then
+            "$FBDEPTH" -R UR >/dev/null 2>&1 && echo 1 > "$FWD/rot_changed" || true
         fi
-        t "fw: stopped nickel cleanly (orig_bpp=${orig_bpp:-?}, depth_lock=${FB_DEPTH_LOCK:-0}, freed event0 + RAM)"
+        new_rot=$(cat "$FB/rotate" 2>/dev/null || true)
+        t "fw: stopped nickel cleanly (orig_bpp=${orig_bpp:-?}, orig_rot=${orig_rot:-?}->${new_rot:-?}, depth_lock=${FB_DEPTH_LOCK:-0}, freed event0 + RAM)"
     else
         t "fw: no foreground Kobo UI detected (headless/SSH launch)"
     fi
@@ -162,6 +171,10 @@ framework_start() {
     [ -f "$FWD/core_pattern" ] && [ -w /proc/sys/kernel/core_pattern ] && cat "$FWD/core_pattern" > /proc/sys/kernel/core_pattern 2>/dev/null || true
 
     if [ "$ui" = koreader ]; then
+        orig_rot=$(cat "$FWD/rot" 2>/dev/null || true)
+        if [ -f "$FWD/rot_changed" ] && [ -n "$orig_rot" ] && [ -x "$FBDEPTH" ]; then
+            "$FBDEPTH" -r "$orig_rot" >/dev/null 2>&1 || true
+        fi
         set -- $(cat "$FWD/geom" 2>/dev/null)
         SCR_BAK="$VD/state/kobo-screen.raw"
         [ -f "$SCR_BAK" ] || SCR_BAK="$W/kobo-screen.raw"
@@ -177,11 +190,15 @@ framework_start() {
     elif [ "$ui" = nickel ]; then
         orig_bpp=$(cat "$FWD/bpp" 2>/dev/null || true)
         orig_rot=$(cat "$FWD/rot" 2>/dev/null || true)
-        if [ -f "$FWD/bpp_changed" ] && [ -n "$orig_bpp" ] && [ -x "$FBDEPTH" ]; then
-            if [ -n "$orig_rot" ]; then
-                "$FBDEPTH" -d "$orig_bpp" -r "$orig_rot" >/dev/null 2>&1 || true
-            else
-                "$FBDEPTH" -d "$orig_bpp" >/dev/null 2>&1 || true
+        if [ -x "$FBDEPTH" ]; then
+            if [ -f "$FWD/bpp_changed" ] && [ -n "$orig_bpp" ]; then
+                if [ -n "$orig_rot" ]; then
+                    "$FBDEPTH" -d "$orig_bpp" -r "$orig_rot" >/dev/null 2>&1 || true
+                else
+                    "$FBDEPTH" -d "$orig_bpp" >/dev/null 2>&1 || true
+                fi
+            elif [ -f "$FWD/rot_changed" ] && [ -n "$orig_rot" ]; then
+                "$FBDEPTH" -r "$orig_rot" >/dev/null 2>&1 || true
             fi
         fi
         rm -f /tmp/nickel-hardware-status

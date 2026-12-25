@@ -614,7 +614,7 @@ watchdog() {
             case "$_ioff" in ''|*[!0-9]*) _ioff=0 ;; esac
             [ "$_isz" -lt "$_ioff" ] && _ioff=0
             if [ "$_isz" -gt "$_ioff" ]; then
-                tail -c +$((_ioff + 1)) $W/input.log 2>/dev/null | grep -a -E 'edge swipe|back button|edge thirds|gconf:|top edge|bottom edge' | tail -6 | while IFS= read -r _il; do t "input: $_il"; done
+                tail -c +$((_ioff + 1)) $W/input.log 2>/dev/null | grep -a -E 'edge swipe|back button|edge thirds|gconf:|top edge|bottom edge|gyro:' | tail -6 | while IFS= read -r _il; do t "input: $_il"; done
                 echo "$_isz" > $W/input.log.off
             fi
         fi

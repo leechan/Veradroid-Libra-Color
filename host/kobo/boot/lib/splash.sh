@@ -94,8 +94,14 @@ splash_update() {   # $1 = 百分比  $2 = 文字
     $FBINK -q -P $1 -y -5
 }
 
-# 开机完成：放开显示桥，整屏闪刷把 Android 桌面画出来
+# 开机完成：如果开机画面沿用了 Nickel 的 180° 倒竖屏，此时先把硬件 fb0 归正为 UR，再放开显示桥整屏闪刷
 splash_end() {
+    _fwd=${FWD:-$W/fw}
+    if [ -f "$_fwd/rot_defer" ]; then
+        _fd=${FBDEPTH:-$VD/bin/fbdepth}
+        [ -x "$_fd" ] && "$_fd" -R UR >/dev/null 2>&1 && echo 1 > "$_fwd/rot_changed" || true
+        rm -f "$_fwd/rot_defer"
+    fi
     rm -f $X/ctl/sleep $W/splash.on
     epd_send FULL
 }

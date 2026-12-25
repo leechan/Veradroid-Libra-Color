@@ -70,7 +70,7 @@ final class BlocksPanel {
     private LinearLayout notesBox, notesList;
     private TextView notesHead;
     private final java.util.Map<String, Tile> tiles = new java.util.LinkedHashMap<String, Tile>();
-    private int wifiOn = 1, invertOn = 0, btOn = 0, animOn = 0, animLast = 1, lightfOn = 0;
+    private int wifiOn = 1, invertOn = 0, autoRotOn = 0, btOn = 0, animOn = 0, animLast = 1, lightfOn = 0;
     private String panelName = "";
     private String seen;
     private long seenStamp = -1;
@@ -482,6 +482,7 @@ final class BlocksPanel {
         if ("wifi".equals(id)) return Icons.Kind.WIFI;
         if ("bt".equals(id)) return Icons.Kind.BLUETOOTH;
         if ("invert".equals(id)) return Icons.Kind.MOON;
+        if ("rotate".equals(id)) return Icons.Kind.REFRESH;
         if ("clear".equals(id)) return Icons.Kind.SPARKLE;
         if ("xfer".equals(id)) return Icons.Kind.TRANSFER;
         if ("shot".equals(id)) return Icons.Kind.CAMERA;
@@ -501,6 +502,11 @@ final class BlocksPanel {
         if ("wifi".equals(id)) { wifiOn = wifiOn == 1 ? 0 : 1; HostLink.cmd("wifi " + wifiOn); paintTiles(); }
         else if ("bt".equals(id)) { finish(); BluetoothActivity.open(ctx); }
         else if ("invert".equals(id)) { invertOn = invertOn == 1 ? 0 : 1; HostLink.cmd("invert"); paintTiles(); }
+        else if ("rotate".equals(id)) {
+            autoRotOn = autoRotOn == 1 ? 0 : 1;
+            HostLink.settings("KFB_AUTO_ROTATE=" + autoRotOn + "\n");
+            paintTiles();
+        }
         else if ("clear".equals(id)) {
             // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影
             finish();
@@ -654,6 +660,7 @@ final class BlocksPanel {
             if (wifiMarkIcon.getVisibility() != v) wifiMarkIcon.setVisibility(v);
         }
         invertOn = HostLink.num(st, "invert", 0);
+        autoRotOn = HostLink.num(cfg, "KFB_AUTO_ROTATE", 0);
         btOn = HostLink.num(st, "bton", 0);
         try { animOn = Integer.parseInt(cfg.get("KFB_ANIM_MODE")); } catch (Throwable ignored) { animOn = 0; }
         if (animOn > 0) animLast = animOn;
@@ -668,6 +675,7 @@ final class BlocksPanel {
         tile("wifi", wifiOn == 1);
         tile("bt", btOn == 1);
         tile("invert", invertOn == 1);
+        tile("rotate", autoRotOn == 1);
         tile("anim", animOn > 0);
         tile("lightf", lightfOn > 0);
         tile("xfer", false);   // 只是快捷入口，没有开关状态

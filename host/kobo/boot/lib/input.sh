@@ -53,6 +53,7 @@ input_touch_start() {
     [ "${TOUCH_FLIP_Y:-0}" = 1 ] && extra="$extra --flip-y"
     [ -n "$HW_KEYS" ] && extra="$extra --keydev $HW_KEYS --key-map ${PAGE_KEYS_MAP:-volume}"
     [ -n "$PWR_KEYS" ] && extra="$extra --keydev2 $PWR_KEYS"
+    [ "${GYRO_KX122:-0}" = 1 ] && extra="$extra --gyro-kx122"
     [ "${PAGE_KEYS_SWAP:-0}" = 1 ] && extra="$extra --key-swap"
 
     "$VD/bin/veradroid-input" "$REAL" "$W/input.log" "$VD/boot/action.sh" \

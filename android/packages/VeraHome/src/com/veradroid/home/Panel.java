@@ -107,8 +107,8 @@ final class Panel {
 
     // 第一屏的圆形开关（设置里可以自己挑 3 到 6 个、排顺序，键 quick）：id -> 开关
     private final java.util.Map<String, Round> quick = new java.util.LinkedHashMap<String, Round>();
-    static final String[] QUICK_ID = { "wifi", "bt", "clear", "clean", "settings", "xfer", "shot", "kindle", "anim", "switch", "restart", "stop", "lightf", "home" };
-    static final String[] QUICK_NAME = { "Wi-Fi", "蓝牙", "清残影", "清后台", "设置", "传输", "截图", "回 Kobo", "翻页动画", "切换应用", "重启", "关机", "浅色过滤", "回桌面" };
+    static final String[] QUICK_ID = { "wifi", "invert", "rotate", "bt", "clear", "clean", "settings", "xfer", "shot", "kindle", "anim", "switch", "restart", "stop", "lightf", "home" };
+    static final String[] QUICK_NAME = { "Wi-Fi", "夜间", "自动旋转", "蓝牙", "清残影", "清后台", "设置", "传输", "截图", "回 Kobo", "翻页动画", "切换应用", "重启", "关机", "浅色过滤", "回桌面" };
     /** 浅色过滤（宿主 KFB_LIGHTF）：比阈值浅的颜色变纯白（epd.c build_lut）；深色加深（KFB_DARKEN）：其余部分再压深一档 */
     static final String[] LIGHTF_L = { "关", "弱", "中", "强" };
     static final String[] LIGHTF_V = { "0", "1", "2", "3" };
@@ -117,14 +117,14 @@ final class Panel {
     static final String DARKEN_DESC = "没有被滤成白的部分再压深一档：浅灰的字变黑，更清楚；图片会偏暗。";
     static int lightfLast = 2;       // 快捷开关重新打开时用的档位（上次用过的，默认“中”）
     /** 默认这一排和 Kobo 的一样是五个：联网、蓝牙、深色、（同步换成）清残影、全部设置。没有蓝牙的机型不显示蓝牙。 */
-    static final String QUICK_DEFAULT = "wifi,xfer,clear,clean,settings";   // 面板最多 5 个
+    static final String QUICK_DEFAULT = "wifi,invert,rotate,clear,settings";   // 面板最多 5 个
 
     private String panelName = "", builtConf = "";
     private boolean btOk;            // 宿主说这台机器有 Kobo 的蓝牙栈（status 里 btsupported=1）
     private int btOn = 0;
     private Seg mode, flash, sleep, font;
     private Icons.Toggle animToggle, xferToggle;
-    private int wifiOn = 1, invertOn = 0;
+    private int wifiOn = 1, invertOn = 0, autoRotOn = 0;
     private int contrastIdx = 1;
     private int lightfOn = 0;        // 宿主的 KFB_LIGHTF（全局）：0 = 关
     private int animOn = 0;          // 宿主的 KFB_ANIM_MODE：0 = 关，1–5 = 开（跟随手势 / 左右上下滑）
@@ -588,6 +588,7 @@ final class Panel {
         if ("wifi".equals(id)) return Icons.Kind.WIFI;
         if ("bt".equals(id)) return Icons.Kind.BLUETOOTH;
         if ("invert".equals(id)) return Icons.Kind.INVERT;
+        if ("rotate".equals(id)) return Icons.Kind.REFRESH;
         if ("clear".equals(id)) return Icons.Kind.REFRESH;
         if ("xfer".equals(id)) return Icons.Kind.UPLOAD;
         if ("shot".equals(id)) return Icons.Kind.CAMERA;
@@ -606,6 +607,11 @@ final class Panel {
         if ("wifi".equals(id)) { wifiOn = wifiOn == 1 ? 0 : 1; HostLink.cmd("wifi " + wifiOn); paintToggles(); }
         else if ("bt".equals(id)) toggleBt();
         else if ("invert".equals(id)) { invertOn = invertOn == 1 ? 0 : 1; HostLink.cmd("invert"); paintToggles(); }
+        else if ("rotate".equals(id)) {
+            autoRotOn = autoRotOn == 1 ? 0 : 1;
+            HostLink.settings("KFB_AUTO_ROTATE=" + autoRotOn + "\n");
+            paintToggles();
+        }
         else if ("clear".equals(id)) {
             // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影
             finish();
@@ -870,6 +876,7 @@ final class Panel {
         if (nowUptime >= warmGuardUntil && warm.getValue() != HostLink.num(st, "warmth", 0)) warm.setValue(HostLink.num(st, "warmth", 0));
         wifiOn = HostLink.num(st, "wifi", 1);
         invertOn = HostLink.num(st, "invert", 0);
+        autoRotOn = HostLink.num(cfg, "KFB_AUTO_ROTATE", 0);
         btOn = HostLink.num(st, "bton", 0);
         try { animOn = Integer.parseInt(cfg.get("KFB_ANIM_MODE")); } catch (Throwable ignored) { animOn = 0; }
         if (animOn > 0) animLast = animOn;
@@ -915,6 +922,7 @@ final class Panel {
         on("wifi", wifiOn == 1);
         on("bt", btOn == 1);
         on("invert", invertOn == 1);
+        on("rotate", autoRotOn == 1);
         on("anim", animOn > 0);
         on("lightf", lightfOn > 0);
         on("xfer", t.running());

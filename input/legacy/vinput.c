@@ -92,8 +92,11 @@
  * Build (armhf, static): arm-linux-gnueabihf-gcc -O2 -static vinput.c -o veradroid-input
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/i2c.h>
+#include <linux/i2c-dev.h>
 #include <linux/input.h>
 #include <linux/uinput.h>
 #include <poll.h>
@@ -175,6 +178,10 @@ static const char *const EB_DEF[4] = { "appopt", "home", "back", "switch" };
 static int ROT = 0, ROT_ON = 0, PW = 0, PH = 0, VW = 0;   /* FLAGF exists -> gestures are off (only bottom-edge back stays) */
 static int gconf_rot = -1;                                /* last ROTATE= seen in --gconf, so unrelated gconf reloads don't override gyro */
 static int G_AUTO_ROTATE = 0;                             /* Kobo kx122 accelerometer auto-rotate (live 0<->180 or 90<->270) */
+static int GYRO_KX122 = 0;                                /* --gyro-kx122: poll KX122 I2C TSCP register (Libra Colour N428) */
+static int kx_fd = -1, kx_last_tscp = -1;
+static long long kx_last_poll = 0, kx_retry_after = 0;
+#define KX_POLL_MS 250
 static int gyro_want = -1;                                /* pending gyro target degrees, or -1 if none */
 static long long gyro_since = 0;                          /* monotonic ms when gyro_want was first seen */
 #define GYRO_SETTLE_MS 500
@@ -230,6 +237,7 @@ static void gconf_load(void)
     BOOST_MS = 150; BOOST_KHZ = 0; SCROLL_PX = 20; PASS_PX = 12; FAST_DRAG = 1; HELD_REPLAY = 0; TAP_PX = 36;
     IDLE_CAP_MS = 10000; IDLE_CAP_KHZ = 792000; FL_TIMEOUT = 0;
     G_EDGE_THIRDS = 0; G_EB_HOLD_MS = 500; G_BACK_REVEAL = 1; G_BACK_REVEAL_MS = 4000; back_armed_until = 0;
+    int prev_auto_rot = G_AUTO_ROTATE;
     G_AUTO_ROTATE = 0; KEY_SWAP = KEY_SWAP_CLI;
     snprintf(KEY_NEXT_LONG, sizeof(KEY_NEXT_LONG), "clear");
     snprintf(KEY_PREV_LONG, sizeof(KEY_PREV_LONG), "back");
@@ -283,7 +291,7 @@ static void gconf_load(void)
             else if (!strcmp(line, "G_CORNERS")) snprintf(G_CORNERS, sizeof(G_CORNERS), "%s", strcmp(v, "none") ? v : "");
             else if (!strcmp(line, "G_EDGE_HOME")) G_EDGE_HOME = b;
             else if (!strcmp(line, "G_BACK_EXCLUDE")) { snprintf(G_BACK_EXCLUDE, sizeof(G_BACK_EXCLUDE), "%s", strcmp(v, "none") ? v : ""); }
-            else if (!strcmp(line, "AUTO_ROTATE")) { G_AUTO_ROTATE = b; if (!G_AUTO_ROTATE) gyro_want = -1; }
+            else if (!strcmp(line, "AUTO_ROTATE")) { G_AUTO_ROTATE = b; }
             else if (!strcmp(line, "KEY_SWAP")) { KEY_SWAP = b; }
             else if (!strcmp(line, "KEY_NEXT_LONG")) { snprintf(KEY_NEXT_LONG, sizeof(KEY_NEXT_LONG), "%.31s", v); }
             else if (!strcmp(line, "KEY_PREV_LONG")) { snprintf(KEY_PREV_LONG, sizeof(KEY_PREV_LONG), "%.31s", v); }
@@ -304,6 +312,8 @@ static void gconf_load(void)
         }
         fclose(f);
     }
+    if (!G_AUTO_ROTATE) { gyro_want = -1; kx_last_tscp = -1; }
+    else if (!prev_auto_rot) { kx_last_tscp = -1; kx_last_poll = 0; }
     if (EDGE_BASE > 0) {   /* low: narrower strip, longer swipe; high: wider strip, shorter swipe */
         static const int strip_pct[3] = { 67, 100, 140 }, swipe_pct[3] = { 150, 100, 60 };
         EDGE = EDGE_BASE * strip_pct[G_EDGE_SENS] / 100;
@@ -1925,6 +1935,8 @@ static void inject_cmd(int fd)
         last_hw_ms = now_ms();
         if (!strncmp(line, "reset", 5) && (line[5] == 0 || line[5] == ' ')) {
             touch_reset(line[5] ? line + 6 : "host");
+        } else if (!strcmp(line, "reload")) {
+            gconf_load();
         } else if (sscanf(line, "gyro %d", &x1) == 1) {
             logf_("inject gyro %d", x1);
             gyro_report(x1, 0);
@@ -2009,6 +2021,87 @@ static void gyro_report(int deg, int raw)
         gyro_since = now_ms();
         logf_("gyro: pending rotate %d -> %d (raw=0x%x)", ROT, deg, raw);
     }
+}
+
+static void kx_close(void)
+{
+    if (kx_fd >= 0) { close(kx_fd); kx_fd = -1; }
+    kx_last_tscp = -1;
+}
+
+static int kx_read_reg(uint8_t reg)
+{
+    if (kx_fd < 0) return -1;
+    struct i2c_smbus_ioctl_data args;
+    union i2c_smbus_data data;
+    args.read_write = I2C_SMBUS_READ;
+    args.command = reg;
+    args.size = I2C_SMBUS_BYTE_DATA;
+    args.data = &data;
+    if (ioctl(kx_fd, I2C_SMBUS, &args) < 0) return -1;
+    return data.byte & 0xff;
+}
+
+static int kx_open(void)
+{
+    DIR *d = opendir("/sys/bus/i2c/drivers/kx122");
+    if (!d) return -1;
+    unsigned short bus = 0, addr = 0;
+    int found = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (sscanf(de->d_name, "%hu-%hx", &bus, &addr) == 2 && addr >= 0x08 && addr <= 0x77) {
+            found = 1;
+            break;
+        }
+    }
+    closedir(d);
+    if (!found) return -1;
+    char devp[64];
+    snprintf(devp, sizeof(devp), "/dev/i2c-%hu", bus);
+    int fd = open(devp, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    if (ioctl(fd, I2C_SLAVE_FORCE, addr) < 0) { close(fd); return -1; }
+    kx_fd = fd;
+    int who = kx_read_reg(0x0f), cntl1 = kx_read_reg(0x18);
+    logf_("gyro: kx122 I2C %s addr=0x%02x who=0x%02x cntl1=0x%02x", devp, addr, who, cntl1);
+    return 0;
+}
+
+static void kx_poll(void)
+{
+    if (!GYRO_KX122) return;
+    if (!G_AUTO_ROTATE || paused || is_sleeping()) {
+        if (kx_fd >= 0) kx_close();
+        return;
+    }
+    long long now = now_ms();
+    if (kx_last_poll && now - kx_last_poll < KX_POLL_MS) return;
+    kx_last_poll = now;
+    if (kx_fd < 0) {
+        if (now < kx_retry_after) return;
+        if (kx_open() < 0) { kx_retry_after = now + 5000; return; }
+    }
+    int tscp = kx_read_reg(0x10);
+    if (tscp < 0) {
+        logf_("gyro: kx122 read TSCP failed (%s), will retry", strerror(errno));
+        kx_close();
+        kx_retry_after = now + 2000;
+        return;
+    }
+    if (tscp == kx_last_tscp) return;
+    kx_last_tscp = tscp;
+    /* Libra Colour (N428) KX122 TSCP mapping (verified on hardware):
+       0x08 (DO) = 0° (buttons right), 0x10 (RI) = 90° (buttons top),
+       0x04 (UP) = 180° (buttons left), 0x20 (LE) = 270° (buttons bottom),
+       0x01 (FU) / 0x02 (FD) = flat on table -> cancel pending rotate. */
+    int deg = -1;
+    if (tscp & 0x08) deg = 0;
+    else if (tscp & 0x10) deg = 90;
+    else if (tscp & 0x04) deg = 180;
+    else if (tscp & 0x20) deg = 270;
+    if (deg >= 0) gyro_report(deg, tscp);
+    else gyro_want = -1;
 }
 
 static void gyro_check(void)
@@ -2181,6 +2274,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--flip-y")) FLIP_Y = 1;
         else if (!strcmp(argv[i], "--keydev") && i + 1 < argc) KEYDEV = argv[++i];
         else if (!strcmp(argv[i], "--keydev2") && i + 1 < argc) KEYDEV2 = argv[++i];
+        else if (!strcmp(argv[i], "--gyro-kx122")) GYRO_KX122 = 1;
         else if (!strcmp(argv[i], "--key-swap")) { KEY_SWAP = KEY_SWAP_CLI = 1; }
         else if (!strcmp(argv[i], "--key-map") && i + 1 < argc) { KEY_MAP_PAGE = !strcmp(argv[++i], "page"); }
         else if (!strcmp(argv[i], "--sleep-flag") && i + 1 < argc) SLEEP_FLAG = argv[++i];
@@ -2275,6 +2369,7 @@ int main(int argc, char **argv)
             idle_cap_end();
             fl_timeout_wake();
             gyro_want = -1;
+            kx_close();
             if (!paused) { release_android(1, "released to the Kindle"); ioctl(tfd, EVIOCGRAB, 0); if (tapfd >= 0) ioctl(tapfd, EVIOCGRAB, 0); if (keyfd >= 0) ioctl(keyfd, EVIOCGRAB, 0); if (keyfd2 >= 0) ioctl(keyfd2, EVIOCGRAB, 0); paused = 1; md = IDLE; nheld = 0; nf = 0; slots_reset(); memset(as_, 0, sizeof(as_)); st_btn = 0; logf_("released"); }
         }
         if (want_grab) {
@@ -2310,6 +2405,7 @@ int main(int argc, char **argv)
                 }
             }
         }
+        kx_poll();
         gyro_check();
         pk_check();
         struct pollfd pf[5] = { { tfd, POLLIN, 0 }, { ifd, POLLIN, 0 }, { tapfd, POLLIN, 0 }, { keyfd, POLLIN, 0 }, { keyfd2, POLLIN, 0 } };
@@ -2344,6 +2440,11 @@ int main(int argc, char **argv)
         if (G_AUTO_ROTATE && gyro_want >= 0 && gyro_want != ROT) {
             long long left = GYRO_SETTLE_MS - (now_t - gyro_since);
             if (left < 1) left = 1;
+            if (pto < 0 || left < pto) pto = (int)(left > 60000 ? 60000 : left);
+        }
+        if (GYRO_KX122 && G_AUTO_ROTATE && !paused && !is_sleeping()) {
+            long long left = kx_last_poll ? (KX_POLL_MS - (now_t - kx_last_poll)) : 10;
+            if (left < 10) left = 10;
             if (pto < 0 || left < pto) pto = (int)(left > 60000 ? 60000 : left);
         }
         for (int i = 0; i < 2; i++) {
@@ -2480,6 +2581,7 @@ int main(int argc, char **argv)
     if (tapfd >= 0) ioctl(tapfd, EVIOCGRAB, 0);
     if (keyfd >= 0) ioctl(keyfd, EVIOCGRAB, 0);
     if (keyfd2 >= 0) ioctl(keyfd2, EVIOCGRAB, 0);
+    kx_close();
     ioctl(ufd, UI_DEV_DESTROY);
     if (kfd >= 0) ioctl(kfd, UI_DEV_DESTROY);
     logf_("boost: %lu times, scroll hints: %lu, idle thaws: %lu, compacted: %lu, dz_taps: %lu, dz_drops: %lu", n_boost, n_scroll, n_thaw, n_compact, n_dz_taps, n_dz_drops);

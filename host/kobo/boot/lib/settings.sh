@@ -336,6 +336,9 @@ gestures_write() {
     # 留一份在 logs/ 里：插 USB 就能确认底边上滑到底是“直接返回”还是“先弹按钮”
     mkdir -p "$VD/logs" 2>/dev/null || true
     cp -f "$W/gestures" "$VD/logs/gestures.txt" 2>/dev/null || true
+    # 通知 veradroid-input 立即重载 gconf（例如刚开启自动旋转但尚未再次触摸屏幕）
+    _ipid=$(cat "$W/input.pid" 2>/dev/null)
+    [ -p "$W/inject" ] && [ -n "$_ipid" ] && kill -0 "$_ipid" 2>/dev/null && echo reload 1<>"$W/inject" 2>/dev/null || true
 }
 
 # Android 当前默认网络的 netId（dumpsys 里 NetworkAgentInfo 的 network{NNN}）。

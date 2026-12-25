@@ -324,6 +324,7 @@ cmd_listen() {
                 grep -v "^KFB_ROTATE=" "$SYS/settings.conf" > "$SYS/settings.conf.tmp" 2>/dev/null || true
                 echo "KFB_ROTATE=$a" >> "$SYS/settings.conf.tmp"; mv -f "$SYS/settings.conf.tmp" "$SYS/settings.conf"
                 echo "$a" > "$W/rotate"
+                epd_send ROT "$a"
                 settings_load; settings_publish; gestures_write ;;
             esac ;;
         invert)
